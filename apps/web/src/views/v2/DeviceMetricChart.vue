@@ -32,6 +32,7 @@ const series = computed(() =>
     time: Date.parse(point.at),
     value: point.payload[props.metric],
     peak: point.payload.peaks?.[props.metric],
+    samples: point.payload.metricCounts?.[props.metric],
     gap:
       point.kind === 'normal'
         ? (point.payload.intervalSeconds ?? 10) * 2500

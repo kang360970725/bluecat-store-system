@@ -19,6 +19,13 @@ import { V2DeviceMonitorService } from './v2-device-monitor.service';
 export class V2DeviceMonitorController {
   constructor(private readonly monitor: V2DeviceMonitorService) {}
 
+  @Get('retention-status')
+  @Header('Cache-Control', 'no-store')
+  @UseGuards(JwtAuthGuard)
+  retentionStatus(@CurrentUserInfo() user: CurrentUser) {
+    return this.monitor.retentionStatus(user);
+  }
+
   @Get('stores')
   @Header('Cache-Control', 'no-store')
   @UseGuards(JwtAuthGuard)
@@ -43,9 +50,10 @@ export class V2DeviceMonitorController {
   points(
     @CurrentUserInfo() user: CurrentUser,
     @Param('id') id: string,
-    @Query('capture') capture?: string
+    @Query('capture') capture?: string,
+    @Query('range') range?: string
   ) {
-    return this.monitor.points(user, id, capture);
+    return this.monitor.points(user, id, capture, range);
   }
 
   @Post('terminals/:id/diagnostic')

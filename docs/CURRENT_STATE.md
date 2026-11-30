@@ -1,6 +1,6 @@
 # Current State
 
-Last updated: 2026-11-28
+Last updated: 2026-11-30
 
 ## Repository baseline
 
@@ -36,8 +36,15 @@ Last updated: 2026-11-28
 - The 0.2.0 Windows x64 pilot adds one-second in-memory sampling, ten-second averages and peaks by default, automatic incident captures, and remote five-minute diagnostics. The Windows service installer and signed, opt-in worker updater remain available.
 - Store's separate Device Operations module supports per-seat credentials, recent curves for six CPU/memory/GPU metrics, incident review, and start/stop auditing for remote diagnostics. Pilot administration is super-admin only and limited to operating stores. The add-only migration creates three device-specific tables. The module is independent of DATAN.
 - Local verification covered the Windows x64 build, capture tests, package checksum, all 67 migrations on an isolated MySQL instance, and device pairing, ingest, diagnostic controls and revocation through Nest and MySQL.
-- Target: store 23 (中海国际店), with diskless NVIDIA PCs and both AMD and Intel CPUs. Windows installation, hardware readings, restart persistence, resource impact, and live signed update acceptance remain pending. The Store feature and migration have not been deployed to production. See the [pilot runbook](../apps/windows-terminal/PILOT.md).
-- FPS, Windows hardware-event capture, automatic root-cause attribution, wallpaper changes and desktop notifications remain future work.
+- The owner-approved PR #9 commit `7f9dd86d` was deployed directly from its release branch on 2026-11-30. Production applied only `20261130120000_add_v2_device_monitor`, bringing the ledger to 74 migrations. HTTPS, the new frontend asset, all seven API routes, anonymous access rejection, private task storage preflight, and PM2 health passed. The verified backup is `/opt/bluecat-store-system/.release-backups/device-monitor-before.borszq`. Its database restored successfully to an isolated instance, where the same migration passed. Application rollback can leave the three additive device tables in place.
+- A standalone Windows x64 console installer packages the same 0.2.0 terminal with interactive elevation, protected credential entry and Windows service setup. It uses the production HTTPS ingest URL. Cross-compilation and artifact checks passed. Windows Authenticode signing and real Windows installation verification remain pending.
+- The device-monitor machine list web update was deployed on 2026-11-30 from `eaf75456`. The page opens on the machine list and fetches telemetry only while a machine is selected. Public HTTPS assets matched the build, the protected API still rejected anonymous access, and a Chromium fixture passed the list-to-detail and return flow against the deployed assets. Rollback archive: `/opt/bluecat-store-system/.release-backups/device-list-web-before-eaf75456.kKEQSr`.
+- The responsive machine cards and detail modal were deployed as a web-only release on 2026-11-30 from `4926bcc8`. Public HTTPS assets matched the build, and Chromium verified five and six columns at desktop widths, narrow-screen modal scrolling, keyboard and button dismissal, and stopping detail polling when closed. Rollback archive: `/opt/bluecat-store-system/.release-backups/device-cards-web-before-4926bcc8.Oxupco`.
+- The global card modal sizing fix was deployed as a web-only release on 2026-11-30 from `427a6bfa`. Chromium verified the 560px default, 1040px device detail, explicit size presets, and a 358px scrolling dialog at a 390px viewport. Production HTML and assets matched the build. Rollback archive: `/opt/bluecat-store-system/.release-backups/modal-width-web-before-427a6bfa.F47BOo`.
+- Device health assessment and expanded telemetry charts were deployed on 2026-11-30 from `0ea3b4b5`. The assessment covers the latest 15 minutes or selected incident/diagnostic capture, shows evidence, potential causes and checks, and identifies missing data. V2 regression, production frontend and backend hashes, HTTPS/API health, PM2, and Chromium using fixture telemetry verified the release. The migration ledger remains at 74. Rollback archive: `/opt/bluecat-store-system/.release-backups/device-health-before-0ea3b4b5.9bV154`.
+- The next release adds configurable Redis hot retention, three durable MySQL history tiers, separate capture TTL and summaries, and the 0.3 Windows terminal’s device-staggered 30-second batching with 15-second heartbeats. Deployment is pending migration review and a suitable AOF-enabled Redis endpoint. See [telemetry retention and load test](device-telemetry-retention.md).
+- Target: store 23 (中海国际店), with diskless NVIDIA PCs and both AMD and Intel CPUs. Windows installation, real telemetry, remote diagnostics, resource impact, restart persistence, and live signed update acceptance remain pending. See the [pilot runbook](../apps/windows-terminal/PILOT.md).
+- FPS, Windows hardware-event capture, confirmed root-cause attribution, wallpaper changes and desktop notifications remain future work.
 
 ## In progress: employee mini-program attendance
 

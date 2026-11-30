@@ -2713,6 +2713,7 @@ model V2DeviceTelemetry {
 
   @@id([terminalId, at, kind, captureId])
   @@index([at])
+  @@index([kind, at])
   @@map("v2_device_telemetry")
 }
 
@@ -2727,5 +2728,33 @@ model V2DeviceDiagnostic {
   stoppedBy   String?          @map("stopped_by")
 
   @@index([terminalId, startedAt])
+  @@index([expiresAt])
   @@map("v2_device_diagnostics")
+}
+
+model V2DeviceTelemetryBucket {
+  terminalId String   @map("terminal_id")
+  deviceId   String   @map("device_id") @db.Char(32)
+  seconds    Int
+  at         DateTime
+  samples    Int
+  stats      Json
+
+  @@id([terminalId, seconds, at, deviceId])
+  @@index([seconds, at])
+  @@map("v2_device_telemetry_buckets")
+}
+
+model V2DeviceCaptureSummary {
+  terminalId String   @map("terminal_id")
+  captureId  String   @map("capture_id") @db.VarChar(64)
+  kind       String   @db.VarChar(16)
+  trigger    String?  @db.VarChar(40)
+  firstAt    DateTime @map("first_at")
+  lastAt     DateTime @map("last_at")
+
+  @@id([terminalId, captureId])
+  @@index([terminalId, lastAt])
+  @@index([lastAt])
+  @@map("v2_device_capture_summaries")
 }

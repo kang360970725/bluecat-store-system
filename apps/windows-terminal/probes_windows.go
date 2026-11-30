@@ -49,6 +49,7 @@ func (p *probeMonitor) gatewayProbe() func() {
 	var previousAddress, previousIndex uint32
 	var loss []bool
 	var failures int
+	var sent, missed uint64
 	return func() {
 		address, index := defaultRoute()
 		if address != previousAddress || index != previousIndex {
@@ -62,6 +63,10 @@ func (p *probeMonitor) gatewayProbe() func() {
 			result.Gateway = ip.String()
 			rtt, attempted := ping(address)
 			if attempted {
+				sent++
+				if rtt == nil {
+					missed++
+				}
 				result.GatewayRTT = rtt
 				loss = append(loss, rtt == nil)
 				if len(loss) > 12 {
@@ -85,6 +90,7 @@ func (p *probeMonitor) gatewayProbe() func() {
 			}
 			result.GatewayProbes, result.GatewayFailures = len(loss), failures
 		}
+		result.probesSent, result.probesFailed = sent, missed
 		p.gateway.Store(result)
 	}
 }
@@ -97,4 +103,11 @@ func (p *probeMonitor) apply(data *networkSample) {
 	if result := p.public.Load(); result != nil {
 		data.PublicTarget, data.PublicStatus, data.PublicRTT = result.PublicTarget, result.PublicStatus, result.PublicRTT
 	}
+}
+
+func (p *probeMonitor) totals() (uint64, uint64) {
+	if result := p.gateway.Load(); result != nil {
+		return result.probesSent, result.probesFailed
+	}
+	return 0, 0
 }

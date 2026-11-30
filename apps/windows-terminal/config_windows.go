@@ -22,8 +22,9 @@ type config struct {
 	PublicProbe   string            `json:"publicProbe"`
 	Games         map[string]string `json:"games"`
 	Management    struct {
-		IngestURL string `json:"ingestUrl"`
-		Token     string `json:"token"`
+		IngestURL     string `json:"ingestUrl"`
+		Token         string `json:"token"`
+		UploadSeconds int    `json:"uploadSeconds"`
 	} `json:"management"`
 	Updates struct {
 		ManifestURL     string `json:"manifestUrl"`
@@ -58,6 +59,12 @@ func loadConfig(root string) (config, error) {
 			cfg.Updates.MaintenanceHour > 23 {
 			return cfg, errors.New("invalid update URL, public key, or maintenance hour")
 		}
+	}
+	if cfg.Management.UploadSeconds == 0 {
+		cfg.Management.UploadSeconds = 30
+	}
+	if cfg.Management.UploadSeconds < 15 || cfg.Management.UploadSeconds > 60 || cfg.Management.UploadSeconds%15 != 0 {
+		return cfg, errors.New("management uploadSeconds must be 15, 30, 45, or 60")
 	}
 	if cfg.Management.IngestURL != "" || cfg.Management.Token != "" {
 		token, err := hex.DecodeString(cfg.Management.Token)
