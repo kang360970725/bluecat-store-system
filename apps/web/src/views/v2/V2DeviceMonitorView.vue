@@ -184,6 +184,7 @@ function command(action: 'diagnostic' | 'stop' | 'revoke') {
 }
 
 function openDetails(id: string) {
+  error.value = '';
   capture.value = 'normal';
   timeline.value = undefined;
   terminalId.value = id;
@@ -216,98 +217,88 @@ onUnmounted(() => {
 <template>
   <section class="space-y-4">
     <h1 class="text-xl font-semibold">设备运维</h1>
-    <n-alert v-if="error" type="error">{{ error }}</n-alert>
-    <template v-if="!terminal">
-      <n-card size="small">
-        <n-space align="center">
-          <NSelect
-            v-model:value="selectedStore"
-            :options="
-              stores.map((item) => ({ value: item.id, label: item.name }))
-            "
-            placeholder="选择门店"
-            style="min-width: 190px"
-          />
-          <n-input
-            v-model:value="seat"
-            placeholder="输入试点机位号"
-            maxlength="64"
-            @keyup.enter="pair"
-          />
-          <n-button
-            type="primary"
-            :disabled="!secure || !seat.trim() || busy || !!issued"
-            @click="pair"
-            >生成配对凭证</n-button
-          >
-        </n-space>
-        <n-alert v-if="issued" class="mt-3" type="info" title="凭证仅展示一次">
-          <code class="credential">{{ issued.secret }}</code>
-          <n-button size="small" class="ml-3" @click="issued = undefined"
-            >关闭凭证</n-button
-          >
-        </n-alert>
-      </n-card>
+    <n-alert v-if="error && !terminal" type="error">{{ error }}</n-alert>
+    <n-card size="small">
+      <n-space align="center">
+        <NSelect
+          v-model:value="selectedStore"
+          :options="
+            stores.map((item) => ({ value: item.id, label: item.name }))
+          "
+          placeholder="选择门店"
+          style="min-width: 190px"
+        />
+        <n-input
+          v-model:value="seat"
+          placeholder="输入试点机位号"
+          maxlength="64"
+          @keyup.enter="pair"
+        />
+        <n-button
+          type="primary"
+          :disabled="!secure || !seat.trim() || busy || !!issued"
+          @click="pair"
+          >生成配对凭证</n-button
+        >
+      </n-space>
+      <n-alert v-if="issued" class="mt-3" type="info" title="凭证仅展示一次">
+        <code class="credential">{{ issued.secret }}</code>
+        <n-button size="small" class="ml-3" @click="issued = undefined"
+          >关闭凭证</n-button
+        >
+      </n-alert>
+    </n-card>
 
-      <n-card title="机器列表" size="small">
-        <n-empty v-if="!terminals.length" description="该门店暂无试点机位" />
-        <div v-else class="machine-table-scroll">
-          <table class="machine-table">
-            <thead>
-              <tr>
-                <th scope="col">机位</th>
-                <th scope="col">状态</th>
-                <th scope="col">终端版本</th>
-                <th scope="col">最后上报</th>
-                <th scope="col">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="device in terminals" :key="device.id">
-                <th scope="row">{{ device.seat }}</th>
-                <td>
-                  <n-tag
-                    size="small"
-                    :type="
-                      state(device) === '在线'
-                        ? 'success'
-                        : state(device) === '失联'
-                          ? 'warning'
-                          : 'default'
-                    "
-                  >
-                    {{ state(device) }}
-                  </n-tag>
-                </td>
-                <td>{{ device.version || '—' }}</td>
-                <td>
-                  {{
-                    device.lastSeenAt
-                      ? format.format(Date.parse(device.lastSeenAt))
-                      : '—'
-                  }}
-                </td>
-                <td>
-                  <n-button
-                    size="small"
-                    text
-                    type="primary"
-                    :aria-label="device.seat + ' · 查看详情'"
-                    @click="openDetails(device.id)"
-                  >
-                    查看详情
-                  </n-button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </n-card>
-    </template>
+    <n-card title="机器列表" size="small">
+      <n-empty v-if="!terminals.length" description="该门店暂无试点机位" />
+      <div v-else class="machine-grid">
+        <button
+          v-for="device in terminals"
+          :key="device.id"
+          type="button"
+          class="machine-tile"
+          :aria-label="device.seat + ' · ' + state(device) + ' · 查看详情'"
+          aria-haspopup="dialog"
+          @click="openDetails(device.id)"
+        >
+          <span class="machine-tile-header">
+            <strong>{{ device.seat }}</strong>
+            <n-tag
+              size="small"
+              :bordered="false"
+              :type="
+                state(device) === '在线'
+                  ? 'success'
+                  : state(device) === '失联'
+                    ? 'warning'
+                    : 'default'
+              "
+            >
+              {{ state(device) }}
+            </n-tag>
+          </span>
+          <span class="machine-tile-time">
+            {{
+              device.lastSeenAt
+                ? '最后上报 ' + format.format(Date.parse(device.lastSeenAt))
+                : '暂无上报'
+            }}
+          </span>
+        </button>
+      </div>
+    </n-card>
 
-    <template v-else>
-      <n-button size="small" @click="closeDetails">返回机器列表</n-button>
-      <n-card :title="terminal.seat + ' · 设备详情'" size="small">
+    <n-modal
+      :show="!!terminal"
+      preset="card"
+      closable
+      :title="terminal ? terminal.seat + ' · 设备详情' : '设备详情'"
+      class="device-details-modal"
+      :content-style="{ overflowY: 'auto' }"
+      @update:show="!$event && closeDetails()"
+    >
+      <template v-if="terminal">
+        <n-alert v-if="error" class="mb-3" type="error">{{ error }}</n-alert>
         <n-space align="center">
           <n-tag size="small">{{ state(terminal) }}</n-tag>
           <span v-if="terminal.version">版本 {{ terminal.version }}</span>
@@ -439,8 +430,8 @@ onUnmounted(() => {
             </div>
           </dl>
         </template>
-      </n-card>
-    </template>
+      </template>
+    </n-modal>
   </section>
 </template>
 
@@ -448,22 +439,54 @@ onUnmounted(() => {
 .credential {
   overflow-wrap: anywhere;
 }
-.machine-table-scroll {
-  overflow-x: auto;
+.machine-grid {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(100%, max(142px, calc((100% - 60px) / 6))), 1fr)
+  );
+  gap: 12px;
 }
-.machine-table {
-  width: 100%;
-  border-collapse: collapse;
-  white-space: nowrap;
+.machine-tile {
+  min-width: 0;
+  min-height: 76px;
+  padding: 10px;
+  border: 1px solid #e1e6eb;
+  border-radius: 8px;
+  background: var(--n-color, #fff);
+  color: inherit;
+  cursor: pointer;
   text-align: left;
 }
-.machine-table th,
-.machine-table td {
-  padding: 10px 12px;
-  border-bottom: 1px solid #e6e9ed;
+.machine-tile:hover,
+.machine-tile:focus-visible {
+  border-color: var(--n-color-target, #18a058);
 }
-.machine-table tbody tr:last-child > * {
-  border-bottom: 0;
+.machine-tile:focus-visible {
+  outline: 2px solid #18a058;
+  outline-offset: 2px;
+}
+.machine-tile-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+.machine-tile-header strong {
+  overflow-wrap: anywhere;
+}
+.machine-tile-header :deep(.n-tag) {
+  flex-shrink: 0;
+}
+.machine-tile-time {
+  color: #5d6978;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.device-details-modal {
+  width: min(1040px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
 }
 .charts,
 .latest {
