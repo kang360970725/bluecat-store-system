@@ -18,21 +18,26 @@ const maxQueued = 512
 
 type diagnosticLease struct {
 	ID          string    `json:"id"`
+	StartedAt   time.Time `json:"startedAt"`
 	ExpiresAt   time.Time `json:"expiresAt"`
 	deadline    time.Time
 	clockOffset time.Duration
 }
 
 type uploader struct {
-	in      chan devicePoint
-	control atomic.Pointer[diagnosticLease]
+	in        chan devicePoint
+	frames    chan frameWindow
+	wallpaper atomic.Pointer[wallpaperLease]
+	control   atomic.Pointer[diagnosticLease]
 }
 
 func startUploader(ctx context.Context, root string, cfg config, device string) *uploader {
 	if cfg.Management.IngestURL == "" {
 		return nil
 	}
-	u := &uploader{in: make(chan devicePoint, maxQueued)}
+	u := &uploader{in: make(chan devicePoint, maxQueued), frames: make(chan frameWindow, 64)}
+	go frameManager(ctx, root, cfg, u)
+	go wallpaperManager(ctx, root, cfg, device, u)
 	go u.run(ctx, root, cfg, device)
 	return u
 }
@@ -62,7 +67,8 @@ func (u *uploader) run(ctx context.Context, root string, cfg config, device stri
 	client := &http.Client{Timeout: 4 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
-	phase := time.Duration(crc32.ChecksumIEEE([]byte(device))%15_000) * time.Millisecond
+	started := time.Now()
+	phase := time.Duration(crc32.ChecksumIEEE([]byte(device))%30_000) * time.Millisecond
 	timer := time.NewTimer(phase)
 	defer timer.Stop()
 	var clock <-chan time.Time = timer.C
@@ -74,11 +80,22 @@ func (u *uploader) run(ctx context.Context, root string, cfg config, device stri
 	}()
 	normal := make([]devicePoint, 0, maxQueued)
 	captures := make([]devicePoint, 0, maxQueued)
-	var nextHeartbeat, nextNormal, lastError time.Time
+	var frameQueue []frameWindow
+	normalInterval := time.Duration(cfg.Management.UploadSeconds) * time.Second
+	heartbeatInterval := 30 * time.Second
+	phaseSlots := uint32(max(1, normalInterval/heartbeatInterval))
+	normalPhase := time.Duration(1+crc32.ChecksumIEEE([]byte("normal:"+device))%phaseSlots) * heartbeatInterval
+	nextNormal := started.Add(phase + normalPhase)
+	var nextHeartbeat, lastError time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case frame := <-u.frames:
+			if len(frameQueue) >= 60 {
+				frameQueue = frameQueue[1:]
+			}
+			frameQueue = append(frameQueue, frame)
 		case p := <-u.in:
 			queue := &normal
 			if p.Kind != "normal" {
@@ -91,14 +108,17 @@ func (u *uploader) run(ctx context.Context, root string, cfg config, device stri
 			*queue = append(*queue, p)
 		case now := <-clock:
 			if ticker == nil {
-				ticker = time.NewTicker(5 * time.Second)
+				ticker = time.NewTicker(10 * time.Second)
 				clock = ticker.C
 			}
-			urgent := len(captures) != 0 || u.diagnostic(now) != nil
-			if !urgent && now.Before(nextHeartbeat) {
+			urgent := len(captures) != 0 || len(frameQueue) != 0 || u.diagnostic(now) != nil
+			normalDue := !now.Before(nextNormal) && len(normal) != 0
+			if !urgent && !normalDue && now.Before(nextHeartbeat) {
 				continue
 			}
-			nextHeartbeat = now.Add(15*time.Second - 500*time.Millisecond)
+			if !now.Before(nextHeartbeat) {
+				nextHeartbeat = now.Add(heartbeatInterval - 500*time.Millisecond)
+			}
 			captureCount := min(batchSize, len(captures))
 			batch := make([]devicePoint, 0, batchSize)
 			batch = append(batch, captures[:captureCount]...)
@@ -106,17 +126,19 @@ func (u *uploader) run(ctx context.Context, root string, cfg config, device stri
 			if !now.Before(nextNormal) {
 				normalCount = min(batchSize-len(batch), len(normal))
 				batch = append(batch, normal[:normalCount]...)
-				if normalCount > 0 {
-					nextNormal = now.Add(time.Duration(cfg.Management.UploadSeconds)*time.Second - 500*time.Millisecond)
-				}
 			}
-			status, err := u.send(ctx, client, cfg, device, batch)
+			frameCount := min(len(frameQueue), 6)
+			status, err := u.send(ctx, client, cfg, device, batch, frameQueue[:frameCount])
 			if err == nil || status == http.StatusBadRequest {
+				if normalCount > 0 && normalCount == len(normal) {
+					nextNormal = now.Add(normalInterval - 500*time.Millisecond)
+				}
 				captureRemaining := copy(captures, captures[captureCount:])
 				clear(captures[captureRemaining:])
 				captures = captures[:captureRemaining]
 				normalRemaining := copy(normal, normal[normalCount:])
 				clear(normal[normalRemaining:])
+				frameQueue = frameQueue[frameCount:]
 				normal = normal[:normalRemaining]
 			}
 			if err != nil && time.Since(lastError) >= time.Minute {
@@ -127,13 +149,14 @@ func (u *uploader) run(ctx context.Context, root string, cfg config, device stri
 	}
 }
 
-func (u *uploader) send(ctx context.Context, client *http.Client, cfg config, device string, points []devicePoint) (int, error) {
+func (u *uploader) send(ctx context.Context, client *http.Client, cfg config, device string, points []devicePoint, frames []frameWindow) (int, error) {
 	body, err := json.Marshal(struct {
 		Schema  int           `json:"schema"`
 		Device  string        `json:"device"`
 		Version string        `json:"version"`
 		Points  []devicePoint `json:"points"`
-	}{1, device, version, points})
+		Frames  []frameWindow `json:"frames,omitempty"`
+	}{1, device, version, points, frames})
 	if err != nil {
 		return 0, err
 	}
@@ -151,6 +174,7 @@ func (u *uploader) send(ctx context.Context, client *http.Client, cfg config, de
 	status := response.StatusCode
 	if status == http.StatusUnauthorized || status == http.StatusConflict {
 		u.control.Store(nil)
+		u.wallpaper.Store(nil)
 	}
 	data, err := release.ReadResponse(response, 8192)
 	if err != nil {
@@ -161,6 +185,7 @@ func (u *uploader) send(ctx context.Context, client *http.Client, cfg config, de
 		Data *struct {
 			ServerAt   time.Time        `json:"serverAt"`
 			Diagnostic *diagnosticLease `json:"diagnostic"`
+			Wallpaper  *wallpaperLease  `json:"wallpaper"`
 		} `json:"data"`
 	}
 	if json.Unmarshal(data, &result) != nil || result.Code != 0 || result.Data == nil {
@@ -175,5 +200,6 @@ func (u *uploader) send(ctx context.Context, client *http.Client, cfg config, de
 		lease = nil
 	}
 	u.control.Store(lease)
+	u.wallpaper.Store(result.Data.Wallpaper)
 	return status, nil
 }

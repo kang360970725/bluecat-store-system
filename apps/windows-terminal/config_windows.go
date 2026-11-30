@@ -61,10 +61,10 @@ func loadConfig(root string) (config, error) {
 		}
 	}
 	if cfg.Management.UploadSeconds == 0 {
-		cfg.Management.UploadSeconds = 30
+		cfg.Management.UploadSeconds = 180
 	}
-	if cfg.Management.UploadSeconds < 15 || cfg.Management.UploadSeconds > 60 || cfg.Management.UploadSeconds%15 != 0 {
-		return cfg, errors.New("management uploadSeconds must be 15, 30, 45, or 60")
+	if cfg.Management.UploadSeconds < 15 || cfg.Management.UploadSeconds > 180 || cfg.Management.UploadSeconds%15 != 0 {
+		return cfg, errors.New("management uploadSeconds must be a multiple of 15 between 15 and 180")
 	}
 	if cfg.Management.IngestURL != "" || cfg.Management.Token != "" {
 		token, err := hex.DecodeString(cfg.Management.Token)

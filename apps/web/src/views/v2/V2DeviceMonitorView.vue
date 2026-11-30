@@ -8,13 +8,17 @@ import type {
 import { request } from '@/api/http';
 import { NSelect } from '@/components/Select';
 import DeviceMetricChart from './DeviceMetricChart.vue';
+import DeviceWallpaperManager from './DeviceWallpaperManager.vue';
 
 type Terminal = {
   id: string;
   seat: string;
   enabled: boolean;
+  deviceId?: string | null;
   lastSeenAt: string | null;
   version: string | null;
+  wallpaperId?: string | null;
+  wallpaperStatus?: string | null;
 };
 type Store = {
   id: string;
@@ -25,6 +29,29 @@ type Store = {
 type Timeline = {
   points: DeviceMonitorPoint[];
   assessment?: DeviceHealthAssessment;
+  diagnosticReport?: {
+    state: 'recording' | 'finalizing' | 'complete';
+    receivedWindows: number;
+    expectedWindows: number;
+    hostSamples: number;
+    games: {
+      application: string;
+      windows: number;
+      frames: number;
+      avgFps: number;
+      p95Ms: number;
+      p99Ms: number;
+      maxMs: number;
+    }[];
+    worst: {
+      at: string;
+      application: string;
+      p99Ms: number;
+      maxMs: number;
+      cpuPercent: number | null;
+      gpuTemperatureC: number | null;
+    }[];
+  } | null;
   history?: { from: string; to: string; seconds: number } | null;
   captureSummary?: {
     rawAvailable?: boolean;
@@ -45,12 +72,14 @@ type Timeline = {
     kind: DeviceMonitorPoint['kind'];
     trigger: string | null;
     rawAvailable?: boolean;
+    hasData?: boolean;
     _max: { at: string };
   }[];
   active: { id: string; expiresAt: string } | null;
 };
 
 const base = '/v2/device-monitor';
+const showWallpaper = ref(false);
 const stores = ref<Store[]>([]);
 const selectedStore = ref<string | null>(null);
 const terminalId = ref<string | null>(null);
@@ -133,7 +162,7 @@ const series = computed(() => {
 const ranges = computed(() => [
   {
     value: 'live',
-    label: `实时 · 最近 ${timeline.value?.retention?.hotMinutes ?? 20} 分钟`
+    label: `最近 ${timeline.value?.retention?.hotMinutes ?? 20} 分钟`
   },
   { value: 'day', label: '最近 24 小时' },
   { value: 'week', label: '最近 7 天' },
@@ -146,7 +175,7 @@ const ranges = computed(() => [
 function state(device: Terminal) {
   if (!device.enabled) return '凭证已吊销';
   if (!device.lastSeenAt) return '待安装';
-  return now.value - Date.parse(device.lastSeenAt) < 45_000 ? '在线' : '失联';
+  return now.value - Date.parse(device.lastSeenAt) < 90_000 ? '在线' : '失联';
 }
 function display(value: number | null | undefined, unit = '') {
   return value == null ? '—' : `${Number(value.toFixed(1))}${unit}`;
@@ -183,7 +212,10 @@ async function refresh() {
   if (terminalId.value && !terminal.value) closeDetails();
   now.value = Date.now();
   const live = capture.value === 'normal' && viewRange.value === 'live';
-  const recording = timeline.value?.active?.id === capture.value;
+  const recording =
+    timeline.value?.active?.id === capture.value ||
+    timeline.value?.diagnosticReport?.state === 'recording' ||
+    timeline.value?.diagnosticReport?.state === 'finalizing';
   if (terminalId.value && (live || recording)) await detail();
 }
 
@@ -272,77 +304,90 @@ onUnmounted(() => {
 
 <template>
   <section class="space-y-4">
-    <h1 class="text-xl font-semibold">设备运维</h1>
-    <n-alert v-if="error && !terminal" type="error">{{ error }}</n-alert>
-    <n-card size="small">
-      <n-space align="center">
-        <NSelect
-          v-model:value="selectedStore"
-          :options="
-            stores.map((item) => ({ value: item.id, label: item.name }))
-          "
-          placeholder="选择门店"
-          style="min-width: 190px"
-        />
-        <n-input
-          v-model:value="seat"
-          placeholder="输入试点机位号"
-          maxlength="64"
-          @keyup.enter="pair"
-        />
-        <n-button
-          type="primary"
-          :disabled="!secure || !seat.trim() || busy || !!issued"
-          @click="pair"
-          >生成配对凭证</n-button
-        >
-      </n-space>
-      <n-alert v-if="issued" class="mt-3" type="info" title="凭证仅展示一次">
-        <code class="credential">{{ issued.secret }}</code>
-        <n-button size="small" class="ml-3" @click="issued = undefined"
-          >关闭凭证</n-button
-        >
-      </n-alert>
-    </n-card>
+    <div class="device-heading">
+      <h1 class="text-xl font-semibold">设备运维</h1>
+      <n-button size="small" @click="showWallpaper = !showWallpaper">{{
+        showWallpaper ? '返回机器列表' : '壁纸管理'
+      }}</n-button>
+    </div>
+    <DeviceWallpaperManager
+      v-if="showWallpaper"
+      :stores="stores"
+      :default-store="selectedStore"
+      @refresh="run(refresh)"
+    />
+    <template v-else>
+      <n-alert v-if="error && !terminal" type="error">{{ error }}</n-alert>
+      <n-card size="small">
+        <n-space align="center">
+          <NSelect
+            v-model:value="selectedStore"
+            :options="
+              stores.map((item) => ({ value: item.id, label: item.name }))
+            "
+            placeholder="选择门店"
+            style="min-width: 190px"
+          />
+          <n-input
+            v-model:value="seat"
+            placeholder="输入试点机位号"
+            maxlength="64"
+            @keyup.enter="pair"
+          />
+          <n-button
+            type="primary"
+            :disabled="!secure || !seat.trim() || busy || !!issued"
+            @click="pair"
+            >生成配对凭证</n-button
+          >
+        </n-space>
+        <n-alert v-if="issued" class="mt-3" type="info" title="凭证仅展示一次">
+          <code class="credential">{{ issued.secret }}</code>
+          <n-button size="small" class="ml-3" @click="issued = undefined"
+            >关闭凭证</n-button
+          >
+        </n-alert>
+      </n-card>
 
-    <n-card title="机器列表" size="small">
-      <n-empty v-if="!terminals.length" description="该门店暂无试点机位" />
-      <div v-else class="machine-grid">
-        <button
-          v-for="device in terminals"
-          :key="device.id"
-          type="button"
-          class="machine-tile"
-          :aria-label="device.seat + ' · ' + state(device) + ' · 查看详情'"
-          aria-haspopup="dialog"
-          @click="openDetails(device.id)"
-        >
-          <span class="machine-tile-header">
-            <strong>{{ device.seat }}</strong>
-            <n-tag
-              size="small"
-              :bordered="false"
-              :type="
-                state(device) === '在线'
-                  ? 'success'
-                  : state(device) === '失联'
-                    ? 'warning'
-                    : 'default'
-              "
-            >
-              {{ state(device) }}
-            </n-tag>
-          </span>
-          <span class="machine-tile-time">
-            {{
-              device.lastSeenAt
-                ? '最后上报 ' + format.format(Date.parse(device.lastSeenAt))
-                : '暂无上报'
-            }}
-          </span>
-        </button>
-      </div>
-    </n-card>
+      <n-card title="机器列表" size="small">
+        <n-empty v-if="!terminals.length" description="该门店暂无试点机位" />
+        <div v-else class="machine-grid">
+          <button
+            v-for="device in terminals"
+            :key="device.id"
+            type="button"
+            class="machine-tile"
+            :aria-label="device.seat + ' · ' + state(device) + ' · 查看详情'"
+            aria-haspopup="dialog"
+            @click="openDetails(device.id)"
+          >
+            <span class="machine-tile-header">
+              <strong>{{ device.seat }}</strong>
+              <n-tag
+                size="small"
+                :bordered="false"
+                :type="
+                  state(device) === '在线'
+                    ? 'success'
+                    : state(device) === '失联'
+                      ? 'warning'
+                      : 'default'
+                "
+              >
+                {{ state(device) }}
+              </n-tag>
+            </span>
+            <span class="machine-tile-time">
+              {{
+                device.lastSeenAt
+                  ? '最后上报 ' + format.format(Date.parse(device.lastSeenAt))
+                  : '暂无上报'
+              }}
+            </span>
+          </button>
+        </div>
+      </n-card>
+    </template>
 
     <n-modal
       :show="!!terminal"
@@ -369,7 +414,7 @@ onUnmounted(() => {
           <n-tag size="small">{{ state(terminal) }}</n-tag>
           <span v-if="terminal.version">版本 {{ terminal.version }}</span>
           <span v-if="terminal.lastSeenAt"
-            >最后上报 {{ format.format(Date.parse(terminal.lastSeenAt)) }}</span
+            >最近通信 {{ format.format(Date.parse(terminal.lastSeenAt)) }}</span
           >
           <n-button
             v-if="!timeline?.active"
@@ -389,7 +434,9 @@ onUnmounted(() => {
         <p v-if="!expandedChart && timeline?.active" class="mt-2">
           {{
             timeline.captures.some(
-              (item) => item.captureId === timeline?.active?.id
+              (item) =>
+                item.captureId === timeline?.active?.id &&
+                item.hasData !== false
             )
               ? '诊断采集中'
               : '等待终端开始采集'
@@ -436,6 +483,64 @@ onUnmounted(() => {
           </p>
         </n-alert>
         <section
+          v-if="!expandedChart && timeline?.diagnosticReport"
+          class="health-panel mt-3"
+          aria-label="诊断报告"
+        >
+          <div class="health-title">
+            <strong>诊断报告</strong>
+            <n-tag size="small">{{
+              {
+                recording: '采集中',
+                finalizing: '等待末批数据',
+                complete: '已生成'
+              }[timeline.diagnosticReport.state]
+            }}</n-tag>
+          </div>
+          <p class="muted">
+            帧时间覆盖 {{ timeline.diagnosticReport.receivedWindows }} /
+            {{ timeline.diagnosticReport.expectedWindows }} 个 10 秒窗口 ·
+            主机采样 {{ timeline.diagnosticReport.hostSamples }} 条
+          </p>
+          <p v-if="!timeline.diagnosticReport.games.length" class="muted">
+            暂无游戏帧数据。请运行支持识别的游戏并确认终端的 PresentMon 已可用。
+          </p>
+          <ul v-else class="health-findings">
+            <li
+              v-for="game in timeline.diagnosticReport.games"
+              :key="game.application"
+            >
+              <strong>{{ game.application }}</strong>
+              <p>
+                平均 {{ game.avgFps }} FPS · {{ game.frames }} 帧 ·
+                {{ game.windows }} 个窗口
+              </p>
+              <p>
+                帧时间 P95 {{ game.p95Ms === 250 ? '250+' : game.p95Ms }} ms ·
+                P99 {{ game.p99Ms === 250 ? '250+' : game.p99Ms }} ms · 最长
+                {{ display(game.maxMs, ' ms') }}
+              </p>
+            </li>
+          </ul>
+          <ul
+            v-if="timeline.diagnosticReport.worst.length"
+            class="health-findings"
+          >
+            <li
+              v-for="window in timeline.diagnosticReport.worst"
+              :key="window.at"
+            >
+              {{ format.format(Date.parse(window.at)) }} ·
+              {{ window.application }} · 最长帧
+              {{ display(window.maxMs, ' ms') }}
+              <p class="muted">
+                同一窗口 CPU 峰值 {{ display(window.cpuPercent, '%') }} · GPU
+                最高温 {{ display(window.gpuTemperatureC, '°C') }}
+              </p>
+            </li>
+          </ul>
+        </section>
+        <section
           v-if="!expandedChart && health"
           class="health-panel mt-3"
           aria-label="设备健康分析"
@@ -477,7 +582,7 @@ onUnmounted(() => {
             v-if="capture === 'normal' && !timeline.history"
             class="mt-3 muted"
           >
-            绿线为均值，紫色虚线为峰值。时间轴使用北京时间。
+            日常曲线随终端批量上报更新。绿线为均值，紫色虚线为峰值。时间轴使用北京时间。
           </p>
           <DeviceMetricChart
             v-if="expandedChart"
@@ -579,6 +684,12 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.device-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
 .credential {
   overflow-wrap: anywhere;
 }

@@ -1,17 +1,21 @@
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   HttpException,
   Injectable,
   NotFoundException,
   UnauthorizedException
 } from '@nestjs/common';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import type { CurrentUser } from '@bluecat/shared';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
 import { assessDeviceHealth, type DeviceHealthPoint } from './device-health';
+import {
+  frameReport,
+  readFrameWindows,
+  type DeviceFrameWindow
+} from './device-frame-report';
 import { parseDeviceIngest } from './device-ingest';
 
 import { DAY, historyRange } from './device-retention-policy';
@@ -20,16 +24,13 @@ import {
   type DeviceSample
 } from './device-telemetry-store';
 
-const operating = { deletedAt: null, status: 'OPERATING' } as const;
-
-function hash(token: string) {
-  return createHash('sha256').update(token).digest('hex');
-}
-
-function authorize(user: CurrentUser) {
-  if (!user.roles.includes('super_admin'))
-    throw new ForbiddenException('只有超级管理员可管理试点设备');
-}
+import {
+  deviceOperatingStore as operating,
+  requireDeviceAdmin as authorize,
+  deviceCredentialHash,
+  hashDeviceCredential as hash,
+  DEVICE_OFFLINE_MS
+} from './device-access';
 
 @Injectable()
 export class V2DeviceMonitorService {
@@ -64,6 +65,9 @@ export class V2DeviceMonitorService {
             version: true,
             deviceId: true,
             activeDiagnosticId: true,
+            wallpaperId: true,
+            wallpaperStatus: true,
+            wallpaperUpdatedAt: true,
             credentialHash: true
           }
         }
@@ -166,7 +170,7 @@ export class V2DeviceMonitorService {
       trigger: true,
       payload: true
     } as const;
-    const [recent, summaries, legacy, active, states, history] =
+    const [recent, summaries, legacy, active, states, history, diagnostics] =
       await Promise.all([
         capture
           ? this.prisma.v2DeviceTelemetry.findMany({
@@ -207,7 +211,16 @@ export class V2DeviceMonitorService {
         ),
         !capture && range !== 'live' && terminal.deviceId
           ? this.telemetry.history(id, terminal.deviceId, range, now)
-          : null
+          : null,
+        this.prisma.v2DeviceDiagnostic.findMany({
+          where: {
+            terminalId: id,
+            startedAt: { gte: new Date(+now - policy.summaryDays * DAY) }
+          },
+          orderBy: { startedAt: 'desc' },
+          take: 20,
+          select: { id: true, startedAt: true }
+        })
       ]);
     // Recent pilot rows already on disk remain visible during their original lifetime.
     const points =
@@ -242,7 +255,10 @@ export class V2DeviceMonitorService {
       }
     );
     const captures = new Map(
-      legacy.map((row) => [row.captureId, { ...row, rawAvailable: true }])
+      legacy.map((row) => [
+        row.captureId,
+        { ...row, rawAvailable: true, hasData: true }
+      ])
     );
     for (const item of summaries)
       captures.set(item.captureId, {
@@ -250,9 +266,32 @@ export class V2DeviceMonitorService {
         kind: item.kind,
         trigger: item.trigger,
         _max: { at: item.lastAt },
-        rawAvailable: +item.lastAt >= +rawCutoff
+        rawAvailable: +item.lastAt >= +rawCutoff,
+        hasData: true
       });
+    for (const item of diagnostics) {
+      if (!captures.has(item.id))
+        captures.set(item.id, {
+          captureId: item.id,
+          kind: 'diagnostic',
+          trigger: null,
+          _max: { at: item.startedAt },
+          rawAvailable: +item.startedAt >= +rawCutoff,
+          hasData: false
+        });
+    }
     const selectedSummary = capture ? captures.get(capture) : undefined;
+    const session = capture
+      ? await this.prisma.v2DeviceDiagnostic.findFirst({
+          where: { id: capture, terminalId: id },
+          select: {
+            startedAt: true,
+            stoppedAt: true,
+            expiresAt: true,
+            frameWindows: { select: { slot: true, payload: true } }
+          }
+        })
+      : null;
     return {
       points: history?.points ?? points.reverse(),
       captures: [...captures.values()]
@@ -260,6 +299,17 @@ export class V2DeviceMonitorService {
         .slice(0, 20),
       active,
       assessment,
+      diagnosticReport: session
+        ? frameReport(
+            session,
+            session.frameWindows,
+            points.map(({ at, payload }) => ({
+              at,
+              payload: payload as Prisma.InputJsonObject
+            })),
+            now
+          )
+        : null,
       history: history
         ? { from: history.from, to: history.to, seconds: history.seconds }
         : null,
@@ -283,7 +333,7 @@ export class V2DeviceMonitorService {
     if (!id) return null;
     return db.v2DeviceDiagnostic.findFirst({
       where: { id, expiresAt: { gt: now }, stoppedAt: null },
-      select: { id: true, expiresAt: true }
+      select: { id: true, startedAt: true, expiresAt: true }
     });
   }
 
@@ -298,7 +348,7 @@ export class V2DeviceMonitorService {
         ? (states.get(terminal.credentialHash)?.seen ??
           +(terminal.lastSeenAt ?? 0))
         : 0;
-      if (!seen || Date.now() - seen > 45_000) {
+      if (!seen || Date.now() - seen > DEVICE_OFFLINE_MS) {
         throw new ConflictException('终端离线，暂时无法开始诊断');
       }
       if (await this.active(tx, terminal.activeDiagnosticId, new Date())) {
@@ -358,16 +408,21 @@ export class V2DeviceMonitorService {
   }
 
   async ingest(authorization: string | undefined, raw: unknown) {
-    const token = /^Bearer ([a-f0-9]{64})$/.exec(authorization ?? '')?.[1];
-    if (!token) throw new UnauthorizedException('终端凭证无效');
-    const credentialHash = hash(token);
+    const credentialHash = deviceCredentialHash(authorization);
     const now = new Date();
     const registered = await this.prisma.v2DeviceTerminal.findFirst({
       where: { credentialHash, store: operating },
-      select: { id: true, deviceId: true, activeDiagnosticId: true }
+      select: {
+        id: true,
+        deviceId: true,
+        activeDiagnosticId: true,
+        wallpaperRevision: true,
+        wallpaperId: true
+      }
     });
     if (!registered) throw new UnauthorizedException('终端凭证无效');
     const { device, version, points } = parseDeviceIngest(raw, now);
+    const frames = readFrameWindows((raw as { frames?: unknown }).frames);
     if (registered.deviceId && registered.deviceId !== device)
       throw new ConflictException('终端身份已变化，请重新配对');
     if (!(await this.telemetry.allowRequest(credentialHash)))
@@ -388,6 +443,7 @@ export class V2DeviceMonitorService {
 
     const [diagnostic] = await Promise.all([
       this.active(this.prisma, registered.activeDiagnosticId, now),
+      this.writeFrames(registered.id, frames, now),
       this.writeCaptures(
         registered.id,
         points.filter(({ kind }) => kind !== 'normal'),
@@ -402,7 +458,52 @@ export class V2DeviceMonitorService {
       now,
       points.filter(({ kind }) => kind === 'normal')
     );
-    return { serverAt: now, diagnostic };
+    return {
+      serverAt: now,
+      diagnostic,
+      wallpaper: registered.wallpaperRevision
+        ? {
+            revision: registered.wallpaperRevision,
+            assetId: registered.wallpaperId
+          }
+        : null
+    };
+  }
+
+  private async writeFrames(
+    terminalId: string,
+    windows: DeviceFrameWindow[],
+    now: Date
+  ) {
+    if (!windows.length) return;
+    const sessions = await this.prisma.v2DeviceDiagnostic.findMany({
+      where: {
+        terminalId,
+        id: {
+          in: [...new Set(windows.map(({ diagnosticId }) => diagnosticId))]
+        },
+        expiresAt: {
+          gte: new Date(+now - this.telemetry.policy.captureDays * DAY)
+        }
+      },
+      select: { id: true, startedAt: true, stoppedAt: true, expiresAt: true }
+    });
+    const accepted = windows.flatMap(({ diagnosticId, slot, ...payload }) => {
+      const session = sessions.find(({ id }) => id === diagnosticId);
+      if (!session) return [];
+      const start = +session.startedAt + slot * 10_000;
+      if (
+        start >= +(session.stoppedAt ?? session.expiresAt) ||
+        start > +now + 5_000
+      )
+        return [];
+      return [{ diagnosticId, slot, payload }];
+    });
+    if (accepted.length)
+      await this.prisma.v2DeviceFrameWindow.createMany({
+        data: accepted,
+        skipDuplicates: true
+      });
   }
 
   private async writeCaptures(
@@ -473,7 +574,7 @@ export class V2DeviceMonitorService {
           skipDuplicates: true
         });
         await tx.$executeRaw`
-          INSERT INTO v2_device_capture_summaries (terminal_id, capture_id, kind, trigger, first_at, last_at)
+          INSERT INTO v2_device_capture_summaries (terminal_id, capture_id, kind, \`trigger\`, first_at, last_at)
           VALUES (${terminalId}, ${captureId}, ${kind}, ${trigger ?? null}, ${firstAt}, ${lastAt})
           AS incoming
           ON DUPLICATE KEY UPDATE

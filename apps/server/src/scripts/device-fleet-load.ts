@@ -278,15 +278,26 @@ async function main() {
     })();
     const snapshots: unknown[] = [];
     try {
-      for (const scenario of [
-        { name: 'legacy-5s', interval: 5000, upload: 10000, seconds: 70 },
-        {
-          name: 'batch-30s-heartbeat-15s',
-          interval: 15000,
-          upload: 30000,
-          seconds: 130
-        }
-      ]) {
+      const scenarios =
+        process.env.DEVICE_FLEET_CADENCE === '0.4'
+          ? [
+              {
+                name: 'batch-180s-heartbeat-30s',
+                interval: 30000,
+                upload: 180000,
+                seconds: 210
+              }
+            ]
+          : [
+              { name: 'legacy-5s', interval: 5000, upload: 10000, seconds: 70 },
+              {
+                name: 'batch-30s-heartbeat-15s',
+                interval: 15000,
+                upload: 30000,
+                seconds: 130
+              }
+            ];
+      for (const scenario of scenarios) {
         const duration = scenario.seconds * 1000;
         const start = Date.now();
         const groups = scenario.interval / 50;
@@ -321,12 +332,16 @@ async function main() {
           const group = slot % groups;
           const cycle = Math.floor(slot / groups);
           for (let index = group; index < FLEET; index += groups) {
-            const batch = scenario.upload === 30_000;
-            const full = (cycle + (index % 2)) % 2 === 0;
+            const cycles = scenario.upload / scenario.interval;
+            const phase = Math.floor(index / groups) + group;
+            const full = (cycle + phase) % cycles === 0;
             const timestamps = full
-              ? batch
-                ? [target - 20_000, target - 10_000, target]
-                : [target]
+              ? Array.from(
+                  { length: Math.max(1, scenario.upload / 10_000) },
+                  (_, i) =>
+                    target -
+                    (Math.max(1, scenario.upload / 10_000) - 1 - i) * 10_000
+                )
               : [];
             const at = performance.now();
             const request = report(index, timestamps)

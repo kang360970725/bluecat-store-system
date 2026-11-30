@@ -54,7 +54,7 @@ assert.equal(
 assert.equal(
   assessDeviceHealth(healthy, {
     ...options,
-    lastSeenAt: new Date(+now - 45_000)
+    lastSeenAt: new Date(+now - 90_000)
   }).status,
   'offline'
 );

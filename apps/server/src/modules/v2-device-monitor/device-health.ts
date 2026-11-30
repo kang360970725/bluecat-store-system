@@ -1,3 +1,4 @@
+import { DEVICE_OFFLINE_MS } from './device-access';
 import type {
   DeviceHealthAssessment,
   DeviceHealthFinding,
@@ -193,7 +194,7 @@ export function assessDeviceHealth(
     scope === 'recent' &&
     options.enabled &&
     options.lastSeenAt &&
-    +now - +options.lastSeenAt >= 45_000
+    +now - +options.lastSeenAt >= DEVICE_OFFLINE_MS
   ) {
     return {
       ...base,
@@ -202,7 +203,7 @@ export function assessDeviceHealth(
         {
           code: 'offline',
           title: '机位失联',
-          evidence: '超过 45 秒未收到终端上报。',
+          evidence: '超过 90 秒未收到终端上报。',
           possibleCause: '客机关机、终端服务停止或网络中断。',
           nextCheck: '检查客机是否开机、Windows 服务状态和到管理后台的网络。'
         }

@@ -36,6 +36,12 @@ foreach ($sid in @('S-1-5-18', 'S-1-5-32-544')) {
 }
 Set-Acl -LiteralPath $root -AclObject $acl
 Copy-Item -LiteralPath $source -Destination $binary
+foreach ($frameFile in @('PresentMon.exe', 'PresentMon-LICENSE.txt')) {
+    $frameSource = Join-Path $PSScriptRoot $frameFile
+    if (Test-Path -LiteralPath $frameSource -PathType Leaf) {
+        Copy-Item -LiteralPath $frameSource -Destination (Join-Path $root $frameFile)
+    }
+}
 $config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'config.example.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $config.seat = $Seat
 $config.publicProbe = $PublicProbe

@@ -157,3 +157,8 @@ This is the current business-rule register. New decisions are appended with a da
 - A draft month can inherit the preceding published or locked schedule. Explicit work succession maps a former employee to one current store employment from an effective date so a replacement can inherit the former employee's schedule without rewriting historical assignments.
 - A shift definition already referenced by schedule history is versioned when edited: the historical definition is disabled and retained, while a new active definition is created. Published attendance history must not change because a store later edits its working hours.
 - Ordinary and overtime assignments are distinct. A person already working a regular shift that day cannot also be selected for overtime. Rest, work and overtime remain auditable and attendance only exposes published or locked non-rest assignments.
+
+## Device operations pilot
+
+- The terminal samples host counters every second and uses 10-second summaries for normal detail. It sends normal batches every 180 seconds by default and checks for commands every 30 seconds. Diagnostic and anomaly batches are sent approximately every 10 seconds. A manual diagnostic expires after five minutes. Actual display-frame events for configured games are aggregated in 10-second frame-time windows during manual diagnostics. The report displays coverage.
+- Super administrators can upload private wallpaper assets and assign them to active paired seats in an operating store. The same control surface can restore the preceding assignment or the original user wallpaper. Closed stores are excluded. A device acknowledges whether the active local desktop applied the assignment.

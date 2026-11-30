@@ -28,6 +28,12 @@ import (
 //go:embed config.example.json
 var setupDefaults []byte
 
+//go:embed dist/pilot-windows-amd64/PresentMon.exe
+var setupPresentMon []byte
+
+//go:embed dist/pilot-windows-amd64/PresentMon-LICENSE.txt
+var setupPresentMonLicense []byte
+
 const pilotIngestURL = "https://store.lmsdclub.cn/api/v2/device-monitor/ingest"
 
 func init() {
@@ -174,6 +180,12 @@ func installTerminal(manager *mgr.Mgr, self, root string, cfg config) (result er
 
 	binary := filepath.Join(root, "bluecat-terminal.exe")
 	if err := copySetupExecutable(self, binary); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(root, "PresentMon.exe"), setupPresentMon, 0700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(root, "PresentMon-LICENSE.txt"), setupPresentMonLicense, 0600); err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")

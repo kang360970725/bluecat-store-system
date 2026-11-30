@@ -2695,6 +2695,12 @@ model V2DeviceTerminal {
   version             String?                  @db.VarChar(40)
   lastSeenAt          DateTime?                @map("last_seen_at")
   activeDiagnosticId  String?                  @map("active_diagnostic_id")
+  wallpaperId         String?                  @map("wallpaper_id")
+  previousWallpaperId String?                  @map("previous_wallpaper_id")
+  wallpaperRevision   String?                  @map("wallpaper_revision") @db.Char(36)
+  wallpaperStatus     String?                  @map("wallpaper_status") @db.VarChar(16)
+  wallpaperUpdatedAt  DateTime?                @map("wallpaper_updated_at")
+  wallpaperUpdatedBy  String?                  @map("wallpaper_updated_by")
   points              V2DeviceTelemetry[]
   diagnostics         V2DeviceDiagnostic[]
 
@@ -2727,6 +2733,8 @@ model V2DeviceDiagnostic {
   stoppedAt   DateTime?        @map("stopped_at")
   stoppedBy   String?          @map("stopped_by")
 
+  frameWindows V2DeviceFrameWindow[]
+
   @@index([terminalId, startedAt])
   @@index([expiresAt])
   @@map("v2_device_diagnostics")
@@ -2757,4 +2765,30 @@ model V2DeviceCaptureSummary {
   @@index([terminalId, lastAt])
   @@index([lastAt])
   @@map("v2_device_capture_summaries")
+}
+
+
+model V2DeviceWallpaperAsset {
+  id        String   @id @default(cuid())
+  name      String   @db.VarChar(100)
+  objectKey String   @unique @map("object_key") @db.VarChar(160)
+  sha256    String   @db.Char(64)
+  width     Int
+  height    Int
+  bytes     Int
+  createdAt DateTime @default(now()) @map("created_at")
+  createdBy String   @map("created_by")
+
+  @@index([createdAt])
+  @@map("v2_device_wallpaper_assets")
+}
+
+model V2DeviceFrameWindow {
+  diagnosticId String             @map("diagnostic_id")
+  diagnostic   V2DeviceDiagnostic @relation(fields: [diagnosticId], references: [id], onDelete: Cascade)
+  slot         Int
+  payload      Json
+
+  @@id([diagnosticId, slot])
+  @@map("v2_device_frame_windows")
 }

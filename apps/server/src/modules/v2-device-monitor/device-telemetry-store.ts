@@ -177,7 +177,7 @@ export class DeviceTelemetryStore implements OnModuleInit, OnModuleDestroy {
             const time = Math.floor(tick / size) * size;
             return {
               key: `${PREFIX}bucket:${id}:${device}:${seconds}:${time}`,
-              due: time + size + 15_000,
+              due: Math.max(time + size + 15_000, +now),
               expires: time + size + hotMs + HOUR
             };
           })
