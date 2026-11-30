@@ -73,3 +73,21 @@ export type DeviceMonitorPoint = {
     } | null;
   };
 };
+
+export type DeviceHealthFinding = {
+  code: string;
+  title: string;
+  evidence: string;
+  possibleCause: string;
+  nextCheck: string;
+};
+
+export type DeviceHealthAssessment = {
+  scope: 'recent' | 'capture';
+  status: 'normal' | 'attention' | 'insufficient' | 'offline';
+  from: string | null;
+  to: string | null;
+  sampleCount: number;
+  missing: string[];
+  findings: DeviceHealthFinding[];
+};

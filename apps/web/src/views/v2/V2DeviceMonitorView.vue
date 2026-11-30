@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import type {
+  DeviceHealthAssessment,
   DeviceMonitorCurveMetric,
   DeviceMonitorPoint
 } from '@bluecat/shared';
@@ -23,6 +24,7 @@ type Store = {
 };
 type Timeline = {
   points: DeviceMonitorPoint[];
+  assessment?: DeviceHealthAssessment;
   captures: {
     captureId: string;
     kind: DeviceMonitorPoint['kind'];
@@ -37,6 +39,7 @@ const stores = ref<Store[]>([]);
 const selectedStore = ref<string | null>(null);
 const terminalId = ref<string | null>(null);
 const capture = ref('normal');
+const expandedMetric = ref<DeviceMonitorCurveMetric | null>(null);
 const seat = ref('');
 const busy = ref(false);
 const error = ref('');
@@ -74,6 +77,22 @@ const metrics: {
   { key: 'vramUsedPercent', label: '显存使用率', unit: '%' },
   { key: 'gpuPowerWatts', label: 'GPU 功耗', unit: 'W' }
 ];
+const expandedChart = computed(() =>
+  metrics.find(({ key }) => key === expandedMetric.value)
+);
+const health = computed(() => timeline.value?.assessment);
+const healthLabels = {
+  normal: '已测指标未见异常',
+  attention: '发现异常信号',
+  insufficient: '数据不足',
+  offline: '机位失联'
+} as const;
+const healthColors = {
+  normal: 'success',
+  attention: 'warning',
+  insufficient: 'default',
+  offline: 'error'
+} as const;
 const reasons: Record<string, string> = {
   link_lost: '网卡链路丢失',
   gateway_loss: '连续网关探测失败',
@@ -192,6 +211,7 @@ function openDetails(id: string) {
 
 function closeDetails() {
   ++loadingTimeline;
+  expandedMetric.value = null;
   terminalId.value = null;
   timeline.value = undefined;
   capture.value = 'normal';
@@ -292,14 +312,24 @@ onUnmounted(() => {
       :show="!!terminal"
       preset="card"
       closable
-      :title="terminal ? terminal.seat + ' · 设备详情' : '设备详情'"
+      :title="
+        terminal
+          ? terminal.seat + ' · ' + (expandedChart?.label ?? '设备详情')
+          : '设备详情'
+      "
       class="device-details-modal"
       :content-style="{ overflowY: 'auto' }"
       @update:show="!$event && closeDetails()"
     >
       <template v-if="terminal">
         <n-alert v-if="error" class="mb-3" type="error">{{ error }}</n-alert>
-        <n-space align="center">
+        <n-button
+          v-if="expandedChart"
+          size="small"
+          @click="expandedMetric = null"
+          >返回设备详情</n-button
+        >
+        <n-space v-else align="center">
           <n-tag size="small">{{ state(terminal) }}</n-tag>
           <span v-if="terminal.version">版本 {{ terminal.version }}</span>
           <span v-if="terminal.lastSeenAt"
@@ -320,7 +350,7 @@ onUnmounted(() => {
             >吊销凭证</n-button
           >
         </n-space>
-        <p v-if="timeline?.active" class="mt-2">
+        <p v-if="!expandedChart && timeline?.active" class="mt-2">
           {{
             timeline.captures.some(
               (item) => item.captureId === timeline?.active?.id
@@ -336,6 +366,37 @@ onUnmounted(() => {
           class="mt-3"
           aria-label="选择记录"
         />
+        <section
+          v-if="!expandedChart && health"
+          class="health-panel mt-3"
+          aria-label="设备健康分析"
+        >
+          <div class="health-title">
+            <strong>健康分析</strong>
+            <n-tag size="small" :type="healthColors[health.status]">{{
+              healthLabels[health.status]
+            }}</n-tag>
+          </div>
+          <p class="muted">
+            {{ health.scope === 'recent' ? '最近 15 分钟' : '当前采集片段' }} ·
+            {{ health.sampleCount }} 条采样
+            <span v-if="health.from && health.to">
+              · {{ format.format(Date.parse(health.from)) }} 至
+              {{ format.format(Date.parse(health.to)) }}</span
+            >
+          </p>
+          <p v-if="health.missing.length" class="muted">
+            未完成检查：{{ health.missing.join('、') }}
+          </p>
+          <ul v-if="health.findings.length" class="health-findings">
+            <li v-for="finding in health.findings" :key="finding.code">
+              <strong>{{ finding.title }}</strong>
+              <p>{{ finding.evidence }}</p>
+              <p>可能原因：{{ finding.possibleCause }}</p>
+              <p>建议排查：{{ finding.nextCheck }}</p>
+            </li>
+          </ul>
+        </section>
         <n-spin v-if="!timeline && !error" class="mt-4" size="small" />
         <n-empty
           v-else-if="!timeline?.points.length"
@@ -346,7 +407,16 @@ onUnmounted(() => {
           <p v-if="capture === 'normal'" class="mt-3 muted">
             绿线为均值，紫色虚线为峰值。时间轴使用北京时间。
           </p>
-          <div class="charts mt-3">
+          <DeviceMetricChart
+            v-if="expandedChart"
+            class="mt-3"
+            expanded
+            :metric="expandedChart.key"
+            :label="expandedChart.label"
+            :unit="expandedChart.unit"
+            :points="timeline.points"
+          />
+          <div v-else class="charts mt-3">
             <DeviceMetricChart
               v-for="metric of metrics"
               :key="metric.key"
@@ -354,9 +424,10 @@ onUnmounted(() => {
               :label="metric.label"
               :unit="metric.unit"
               :points="timeline.points"
+              @expand="expandedMetric = metric.key"
             />
           </div>
-          <dl v-if="latest" class="latest mt-3">
+          <dl v-if="!expandedChart && latest" class="latest mt-3">
             <div>
               <dt>运行中游戏</dt>
               <dd>{{ latest.games?.join('、') || '—' }}</dd>
@@ -486,6 +557,31 @@ onUnmounted(() => {
 }
 .device-details-modal {
   max-height: calc(100dvh - 32px);
+}
+.health-panel {
+  display: grid;
+  gap: 5px;
+  padding: 12px;
+  border: 1px solid #e6e9ed;
+  border-radius: 8px;
+}
+.health-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.health-findings {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.health-findings li {
+  padding: 8px 0;
+  border-top: 1px solid #e6e9ed;
+}
+.health-findings p {
+  margin: 2px 0;
 }
 .charts,
 .latest {

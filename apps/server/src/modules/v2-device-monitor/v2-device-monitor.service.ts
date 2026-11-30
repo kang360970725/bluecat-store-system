@@ -14,6 +14,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { CurrentUser } from '@bluecat/shared';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
+import { assessDeviceHealth, type DeviceHealthPoint } from './device-health';
 import { parseDeviceIngest } from './device-ingest';
 
 const RETENTION_MS = 3 * 24 * 60 * 60 * 1000;
@@ -186,7 +187,22 @@ export class V2DeviceMonitorService implements OnModuleInit, OnModuleDestroy {
       }),
       this.active(this.prisma, terminal.activeDiagnosticId, new Date())
     ]);
-    return { points: points.reverse(), captures, active };
+    const assessment = assessDeviceHealth(
+      points.map((point) => ({
+        at: point.at,
+        kind: point.kind as DeviceHealthPoint['kind'],
+        trigger: point.trigger ?? undefined,
+        payload: point.payload as DeviceHealthPoint['payload']
+      })),
+      {
+        now: new Date(),
+        scope: capture ? 'capture' : 'recent',
+        deviceId: terminal.deviceId,
+        lastSeenAt: terminal.lastSeenAt,
+        enabled: terminal.credentialHash !== null
+      }
+    );
+    return { points: points.reverse(), captures, active, assessment };
   }
 
   private active(db: Prisma.TransactionClient, id: string | null, now: Date) {
