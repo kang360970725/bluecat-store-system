@@ -606,9 +606,13 @@ function dispatch() {
     const formCategory = category.value.trim() || undefined;
     const formCcUsernames = [...new Set(ccUsernames.value)];
     const formDescription = description.value.trim();
-    const checklist = checklistDrafts.value
-      .map((item) => ({ ...item, label: item.label.trim() }))
-      .filter((item) => item.label);
+    const checklist = checklistDrafts.value.map((item) => ({
+      ...item, label: item.label.trim()
+    }));
+    const emptyItem = checklist.findIndex((item) => !item.label);
+    if (emptyItem !== -1) {
+      throw new Error(`请填写任务项 ${emptyItem + 1} 的内容，或删除该项`);
+    }
     if (
       checklist.length > 20 ||
       checklist.some((item) => item.label.length > 120) ||
@@ -1249,7 +1253,7 @@ onUnmounted(() => {
           v-model:value="description"
           type="textarea"
           maxlength="3000"
-          placeholder="任务说明"
+          placeholder="整单说明，例如巡店范围或统一要求"
           :disabled="busy"
         />
         <label class="block">
@@ -1261,36 +1265,28 @@ onUnmounted(() => {
           清空图片
         </n-button>
         <n-alert v-if="referenceError" type="error">{{ referenceError }}</n-alert>
-        <strong>检查清单（选填）</strong>
-        <div
-          v-for="(item, index) in checklistDrafts"
-          :key="item.id"
-          class="grid gap-2 rounded border p-2 md:grid-cols-[1fr_180px_auto]"
-        >
-          <n-input
-            v-model:value="item.label"
-            :placeholder="`检查项 ${index + 1}`"
-            maxlength="120"
-            :disabled="busy"
-          />
-          <n-select
-            v-model:value="item.mode"
-            :options="[
-              { label: '直接确认', value: 'CONFIRM' },
-              { label: '必须拍照', value: 'PHOTO_REQUIRED' }
-            ]"
-            :disabled="busy"
-          />
-          <n-button :disabled="busy" @click="removeChecklistItem(item.id)"
-            >删除</n-button
-          >
-        </div>
-        <n-button
-          size="small"
-          :disabled="busy || checklistDrafts.length >= 20"
-          @click="addChecklistItem"
-          >添加检查项</n-button
-        >
+        <fieldset class="min-w-0 space-y-3 rounded-lg border p-3">
+          <legend class="px-1 font-semibold">任务项</legend>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <p class="m-0 text-sm">逐项添加要执行的内容和完成方式，最多 20 项，其中拍照项最多 12 项。</p>
+            <n-button size="small" type="primary" secondary
+              :disabled="busy || checklistDrafts.length >= 20" @click="addChecklistItem">
+              添加任务项
+            </n-button>
+          </div>
+          <div v-for="(item, index) in checklistDrafts" :key="item.id"
+            class="grid min-w-0 gap-2 rounded border p-2 md:grid-cols-[minmax(0,1fr)_auto]">
+            <n-input v-model:value="item.label" :placeholder="`任务项 ${index + 1}，例如检查收银台`"
+              :aria-label="`任务项 ${index + 1} 内容`" maxlength="120" :disabled="busy" />
+            <div class="flex flex-wrap items-center gap-2">
+              <n-radio-group v-model:value="item.mode" :aria-label="`任务项 ${index + 1} 完成方式`" :disabled="busy">
+                <n-radio-button value="CONFIRM">直接确认</n-radio-button>
+                <n-radio-button value="PHOTO_REQUIRED">需要照片</n-radio-button>
+              </n-radio-group>
+              <n-button :disabled="busy" :aria-label="`删除任务项 ${index + 1}`" @click="removeChecklistItem(item.id)">删除</n-button>
+            </div>
+          </div>
+        </fieldset>
         <n-select
           v-model:value="reviewMode"
           :options="[
