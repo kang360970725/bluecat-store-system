@@ -1216,7 +1216,6 @@ onMounted(() => void load());
 </script>
 <style scoped>
 .hidden-file-input { display: none; }
-.import-result-modal { width: min(680px, calc(100vw - 32px)); }
 .import-failure-list { margin-top: 16px; max-height: 360px; overflow-y: auto; }
 .employee-scope-toolbar {
   display: flex;

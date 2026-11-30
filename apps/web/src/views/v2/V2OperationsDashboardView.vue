@@ -65,7 +65,7 @@
         </div>
       </div>
     </n-spin>
-    <n-modal v-model:show="showGenerate" preset="card" title="生成报表" class="generate-modal">
+    <n-modal v-model:show="showGenerate" preset="card" title="生成报表">
       <p>请选择本次生成方式。重新同步会按当前周期重新获取 X 系统数据，耗时更长。</p>
       <n-space justify="end"><n-button @click="showGenerate = false">取消</n-button><n-button :loading="generating" @click="generate(false)">使用现有数据生成</n-button><n-button type="primary" :loading="generating" @click="generate(true)">重新同步后生成</n-button></n-space>
     </n-modal>

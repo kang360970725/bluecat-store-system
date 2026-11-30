@@ -485,7 +485,6 @@ onUnmounted(() => {
   font-variant-numeric: tabular-nums;
 }
 .device-details-modal {
-  width: min(1040px, calc(100vw - 32px));
   max-height: calc(100dvh - 32px);
 }
 .charts,

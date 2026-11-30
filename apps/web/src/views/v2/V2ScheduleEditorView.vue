@@ -1313,9 +1313,6 @@ onMounted(async () => {
   border: 1px solid #d8dee7;
   background: #fff;
 }
-.wide-modal {
-  width: min(780px, 92vw);
-}
 .shift-list {
   display: grid;
   gap: 9px;

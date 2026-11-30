@@ -195,37 +195,44 @@ textarea {
   font-size: 13px;
 }
 
-.edit-modal {
-  width: min(760px, calc(100vw - 32px));
-}
-
-.performance-edit-modal {
-  width: min(980px, calc(100vw - 32px));
+/* Naive UI cards default to 100% width, including when used as modal bodies. */
+.n-modal.n-card {
+  width: min(var(--bc-modal-width, 560px), calc(100vw - 32px));
 }
 
 .month-modal {
-  width: min(420px, calc(100vw - 32px));
-  max-width: 420px;
+  --bc-modal-width: 420px;
 }
 
-/*
- * Modal widths must live in the global stylesheet because Naive UI teleports
- * modal cards outside the page component. Reuse these classes for new dialogs
- * instead of declaring their width in a component's scoped styles.
- */
+.collector-login-modal {
+  --bc-modal-width: 460px;
+}
+
 .bc-modal-sm {
-  width: min(520px, calc(100vw - 32px));
-  max-width: 520px;
+  --bc-modal-width: 520px;
 }
 
+.import-result-modal,
+.message-dialog {
+  --bc-modal-width: 680px;
+}
+
+.edit-modal,
 .bc-modal-md {
-  width: min(760px, calc(100vw - 32px));
-  max-width: 760px;
+  --bc-modal-width: 760px;
 }
 
+.wide-modal {
+  --bc-modal-width: 780px;
+}
+
+.performance-edit-modal,
 .bc-modal-lg {
-  width: min(980px, calc(100vw - 32px));
-  max-width: 980px;
+  --bc-modal-width: 980px;
+}
+
+.device-details-modal {
+  --bc-modal-width: 1040px;
 }
 
 .bc-modal-sm,
@@ -305,21 +312,6 @@ textarea {
 
   .metric-value {
     font-size: 24px;
-  }
-
-  .edit-modal,
-  .performance-edit-modal,
-  .month-modal {
-    width: calc(100vw - 20px);
-    max-width: calc(100vw - 20px);
-  }
-
-  .bc-modal-sm,
-  .bc-modal-md,
-  .bc-modal-lg {
-    width: calc(100vw - 20px);
-    max-width: calc(100vw - 20px);
-    max-height: calc(100svh - 20px);
   }
 
   .n-modal {
