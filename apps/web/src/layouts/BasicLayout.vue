@@ -131,6 +131,7 @@ const routeMenuMap: Record<string, { key: string; parent?: string }> = {
     key: 'v2-recharge-contest',
     parent: 'business-group'
   },
+  '/v2/device-monitor': { key: 'v2-device-monitor', parent: 'system-group' },
   '/v2/attendance-settings': {
     key: 'v2-attendance-settings',
     parent: 'system-group'
@@ -339,6 +340,11 @@ const menuOptions = computed(() =>
                   { default: () => '角色与权限' }
                 ),
               key: 'v2-roles-permissions'
+            },
+            {
+              label: () =>
+                h(RouterLink, { to: '/v2/device-monitor' }, { default: () => '设备运维' }),
+              key: 'v2-device-monitor'
             },
             {
               label: () =>

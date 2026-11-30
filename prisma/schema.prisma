@@ -722,6 +722,7 @@ model V2OrganizationEmployment {
 }
 
 model V2Store {
+  deviceTerminals V2DeviceTerminal[]
   operationalTaskSchedules V2OperationalTaskSchedule[]
   operationalTasks V2OperationalTask[]
   operationalTaskExecutorGroups V2OperationalTaskExecutorGroup[]
@@ -2684,3 +2685,47 @@ model V2EmployeeTestAccess {
   @@map("v2_employee_test_access")
 }
 
+model V2DeviceTerminal {
+  id                  String                   @id @default(cuid())
+  storeId             String                   @map("store_id")
+  store               V2Store                  @relation(fields: [storeId], references: [id])
+  seat                String                   @db.VarChar(64)
+  credentialHash      String?                  @unique @map("credential_hash") @db.Char(64)
+  deviceId            String?                  @map("device_id") @db.Char(32)
+  version             String?                  @db.VarChar(40)
+  lastSeenAt          DateTime?                @map("last_seen_at")
+  activeDiagnosticId  String?                  @map("active_diagnostic_id")
+  points              V2DeviceTelemetry[]
+  diagnostics         V2DeviceDiagnostic[]
+
+  @@unique([storeId, seat])
+  @@map("v2_device_terminals")
+}
+
+model V2DeviceTelemetry {
+  terminalId   String           @map("terminal_id")
+  terminal     V2DeviceTerminal @relation(fields: [terminalId], references: [id])
+  at           DateTime
+  kind         String           @db.VarChar(16)
+  captureId    String           @map("capture_id") @db.VarChar(64)
+  trigger      String?          @db.VarChar(40)
+  payload      Json
+
+  @@id([terminalId, at, kind, captureId])
+  @@index([at])
+  @@map("v2_device_telemetry")
+}
+
+model V2DeviceDiagnostic {
+  id          String           @id @default(cuid())
+  terminalId  String           @map("terminal_id")
+  terminal    V2DeviceTerminal @relation(fields: [terminalId], references: [id])
+  startedAt   DateTime         @default(now()) @map("started_at")
+  startedBy   String           @map("started_by")
+  expiresAt   DateTime         @map("expires_at")
+  stoppedAt   DateTime?        @map("stopped_at")
+  stoppedBy   String?          @map("stopped_by")
+
+  @@index([terminalId, startedAt])
+  @@map("v2_device_diagnostics")
+}

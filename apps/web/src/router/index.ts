@@ -55,6 +55,12 @@ export const router = createRouter({
           redirect: '/v2/stores'
         },
         {
+          path: 'v2/device-monitor',
+          name: 'v2-device-monitor',
+          component: () => import('@/views/v2/V2DeviceMonitorView.vue'),
+          meta: { superAdminOnly: true }
+        },
+        {
           path: 'v2/attendance-settings',
           name: 'v2-attendance-settings',
           component: () => import('@/views/v2/V2AttendanceTerminalsView.vue'),

@@ -1,0 +1,417 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import type {
+  DeviceMonitorCurveMetric,
+  DeviceMonitorPoint
+} from '@bluecat/shared';
+import { request } from '@/api/http';
+import { NSelect } from '@/components/Select';
+import DeviceMetricChart from './DeviceMetricChart.vue';
+
+type Terminal = {
+  id: string;
+  seat: string;
+  enabled: boolean;
+  lastSeenAt: string | null;
+  version: string | null;
+};
+type Store = {
+  id: string;
+  name: string;
+  code: string;
+  deviceTerminals: Terminal[];
+};
+type Timeline = {
+  points: DeviceMonitorPoint[];
+  captures: {
+    captureId: string;
+    kind: DeviceMonitorPoint['kind'];
+    trigger: string | null;
+    _max: { at: string };
+  }[];
+  active: { id: string; expiresAt: string } | null;
+};
+
+const base = '/v2/device-monitor';
+const stores = ref<Store[]>([]);
+const selectedStore = ref<string | null>(null);
+const terminalId = ref<string | null>(null);
+const capture = ref('normal');
+const seat = ref('');
+const busy = ref(false);
+const error = ref('');
+const issued = ref<{ id: string; secret: string }>();
+const timeline = ref<Timeline>();
+const now = ref(Date.now());
+const store = computed(() =>
+  stores.value.find(({ id }) => id === selectedStore.value)
+);
+const terminals = computed(() => store.value?.deviceTerminals ?? []);
+const terminal = computed(() =>
+  terminals.value.find(({ id }) => id === terminalId.value)
+);
+const latest = computed(() => timeline.value?.points.at(-1)?.payload);
+const secure =
+  window.location.protocol === 'https:' ||
+  ['localhost', '127.0.0.1'].includes(window.location.hostname);
+const format = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit'
+});
+const metrics: {
+  key: DeviceMonitorCurveMetric;
+  label: string;
+  unit: string;
+}[] = [
+  { key: 'cpuPercent', label: 'CPU 使用率', unit: '%' },
+  { key: 'memoryPercent', label: '内存使用率', unit: '%' },
+  { key: 'gpuUsagePercent', label: 'GPU 使用率', unit: '%' },
+  { key: 'gpuTemperatureC', label: 'GPU 温度', unit: '°C' },
+  { key: 'vramUsedPercent', label: '显存使用率', unit: '%' },
+  { key: 'gpuPowerWatts', label: 'GPU 功耗', unit: 'W' }
+];
+const reasons: Record<string, string> = {
+  link_lost: '网卡链路丢失',
+  gateway_loss: '连续网关探测失败',
+  gpu_hot: 'GPU 持续高温'
+};
+const series = computed(() => {
+  const options = [
+    { value: 'normal', label: '日常记录' },
+    ...(timeline.value?.captures ?? []).map((item) => ({
+      value: item.captureId,
+      label: `${item.kind === 'diagnostic' ? '远程诊断' : (reasons[item.trigger ?? ''] ?? '异常')} · ${format.format(Date.parse(item._max.at))}`
+    }))
+  ];
+  const active = timeline.value?.active;
+  if (active && !options.some(({ value }) => value === active.id)) {
+    options.push({ value: active.id, label: '远程诊断 · 等待采样' });
+  }
+  return options;
+});
+
+function state(device: Terminal) {
+  if (!device.enabled) return '凭证已吊销';
+  if (!device.lastSeenAt) return '待安装';
+  return now.value - Date.parse(device.lastSeenAt) < 45_000 ? '在线' : '失联';
+}
+function display(value: number | null | undefined, unit = '') {
+  return value == null ? '—' : `${Number(value.toFixed(1))}${unit}`;
+}
+
+let loadingTimeline = 0;
+async function detail() {
+  const serial = ++loadingTimeline;
+  const id = terminalId.value;
+  if (!id) {
+    timeline.value = undefined;
+    return;
+  }
+  const query =
+    capture.value === 'normal'
+      ? ''
+      : `?capture=${encodeURIComponent(capture.value)}`;
+  const result = await request<Timeline>(
+    `${base}/terminals/${id}/points${query}`
+  );
+  if (serial === loadingTimeline && id === terminalId.value)
+    timeline.value = result;
+}
+async function refresh() {
+  const result = await request<Store[]>(`${base}/stores`);
+  stores.value = result;
+  if (!store.value) selectedStore.value = result[0]?.id ?? null;
+  if (!terminal.value) terminalId.value = terminals.value[0]?.id ?? null;
+  now.value = Date.now();
+  await detail();
+}
+
+async function run(action: () => Promise<void>) {
+  if (busy.value) return;
+  busy.value = true;
+  error.value = '';
+  try {
+    await action();
+  } catch (err) {
+    error.value = (err as Error).message;
+  } finally {
+    busy.value = false;
+  }
+}
+
+function pair() {
+  const target = selectedStore.value;
+  if (!target || !seat.value.trim() || !secure || issued.value) return;
+  void run(async () => {
+    issued.value = await request<{ id: string; secret: string }>(
+      `${base}/stores/${target}/pair`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ seat: seat.value })
+      }
+    );
+    terminalId.value = issued.value.id;
+    seat.value = '';
+    await refresh();
+  });
+}
+
+function command(action: 'diagnostic' | 'stop' | 'revoke') {
+  const id = terminalId.value;
+  if (!id || (action === 'revoke' && !window.confirm('吊销此机位的上报凭证？')))
+    return;
+  void run(async () => {
+    if (action === 'diagnostic') {
+      const session = await request<{ id: string }>(
+        `${base}/terminals/${id}/diagnostic`,
+        { method: 'POST' }
+      );
+      if (terminalId.value === id) capture.value = session.id;
+    } else {
+      await request(`${base}/terminals/${id}/${action}`, { method: 'POST' });
+    }
+    if (action === 'revoke' && issued.value?.id === id)
+      issued.value = undefined;
+    await refresh();
+  });
+}
+
+watch(selectedStore, () => {
+  if (!terminal.value) terminalId.value = terminals.value[0]?.id ?? null;
+});
+watch(terminalId, () => {
+  capture.value = 'normal';
+  timeline.value = undefined;
+  void detail().catch((err: Error) => {
+    error.value = err.message;
+  });
+});
+watch(
+  capture,
+  () =>
+    void detail().catch((err: Error) => {
+      error.value = err.message;
+    })
+);
+let timer: ReturnType<typeof setInterval> | undefined;
+onMounted(() => {
+  void run(refresh);
+  timer = setInterval(() => void run(refresh), 5000);
+});
+onUnmounted(() => {
+  if (timer) clearInterval(timer);
+});
+</script>
+
+<template>
+  <section class="space-y-4">
+    <h1 class="text-xl font-semibold">设备运维</h1>
+    <n-alert v-if="error" type="error">{{ error }}</n-alert>
+    <n-card size="small">
+      <n-space align="center">
+        <NSelect
+          v-model:value="selectedStore"
+          :options="
+            stores.map((item) => ({ value: item.id, label: item.name }))
+          "
+          placeholder="选择门店"
+          style="min-width: 190px"
+        />
+        <n-input
+          v-model:value="seat"
+          placeholder="输入试点机位号"
+          maxlength="64"
+          @keyup.enter="pair"
+        />
+        <n-button
+          type="primary"
+          :disabled="!secure || !seat.trim() || busy || !!issued"
+          @click="pair"
+          >生成配对凭证</n-button
+        >
+      </n-space>
+      <n-alert v-if="issued" class="mt-3" type="info" title="凭证仅展示一次">
+        <code class="credential">{{ issued.secret }}</code>
+        <n-button size="small" class="ml-3" @click="issued = undefined"
+          >关闭凭证</n-button
+        >
+      </n-alert>
+    </n-card>
+
+    <n-card title="机位状态" size="small">
+      <n-empty v-if="!terminals.length" description="该门店暂无试点机位" />
+      <div v-else class="seats">
+        <n-button
+          v-for="device of terminals"
+          :key="device.id"
+          :type="device.id === terminalId ? 'primary' : 'default'"
+          @click="terminalId = device.id"
+        >
+          {{ device.seat }} · {{ state(device) }}
+        </n-button>
+      </div>
+    </n-card>
+
+    <n-card v-if="terminal" :title="terminal.seat + ' · 设备详情'" size="small">
+      <n-space align="center">
+        <n-tag size="small">{{ state(terminal) }}</n-tag>
+        <span v-if="terminal.version">版本 {{ terminal.version }}</span>
+        <span v-if="terminal.lastSeenAt"
+          >最后上报 {{ format.format(Date.parse(terminal.lastSeenAt)) }}</span
+        >
+        <n-button
+          v-if="!timeline?.active"
+          :disabled="busy || state(terminal) !== '在线'"
+          @click="command('diagnostic')"
+          >开启 5 分钟诊断</n-button
+        >
+        <n-button v-else :disabled="busy" @click="command('stop')"
+          >停止诊断</n-button
+        >
+        <n-button
+          :disabled="busy || !terminal.enabled"
+          @click="command('revoke')"
+          >吊销凭证</n-button
+        >
+      </n-space>
+      <p v-if="timeline?.active" class="mt-2">
+        {{
+          timeline.captures.some(
+            (item) => item.captureId === timeline?.active?.id
+          )
+            ? '诊断采集中'
+            : '等待终端开始采集'
+        }}
+        · {{ format.format(Date.parse(timeline.active.expiresAt)) }} 到期
+      </p>
+      <NSelect
+        v-model:value="capture"
+        :options="series"
+        class="mt-3"
+        aria-label="选择记录"
+      />
+      <n-empty
+        v-if="!timeline?.points.length"
+        class="mt-4"
+        description="当前记录暂无采样"
+      />
+      <template v-else>
+        <p v-if="capture === 'normal'" class="mt-3 muted">
+          绿线为均值，紫色虚线为峰值。时间轴使用北京时间。
+        </p>
+        <div class="charts mt-3">
+          <DeviceMetricChart
+            v-for="metric of metrics"
+            :key="metric.key"
+            :metric="metric.key"
+            :label="metric.label"
+            :unit="metric.unit"
+            :points="timeline.points"
+          />
+        </div>
+        <dl v-if="latest" class="latest mt-3">
+          <div>
+            <dt>运行中游戏</dt>
+            <dd>{{ latest.games?.join('、') || '—' }}</dd>
+          </div>
+          <div>
+            <dt>开机时长</dt>
+            <dd>{{ display(latest.uptimeSeconds, ' 秒') }}</dd>
+          </div>
+          <div>
+            <dt>网关延迟 / 丢包</dt>
+            <dd>
+              {{ display(latest.network?.gatewayRttMs, ' ms') }} /
+              {{ display(latest.network?.gatewayProbeLossPercent, '%') }}
+            </dd>
+          </div>
+          <div>
+            <dt>公网连接延迟</dt>
+            <dd>
+              {{
+                latest.network?.publicProbeStatus === 'failed'
+                  ? '探测失败'
+                  : display(latest.network?.publicTcpConnectMs, ' ms')
+              }}
+            </dd>
+          </div>
+          <div>
+            <dt>上行 / 下行</dt>
+            <dd>
+              {{
+                display(
+                  latest.network?.uploadBps == null
+                    ? null
+                    : latest.network.uploadBps / 1e6,
+                  ' Mbps'
+                )
+              }}
+              /
+              {{
+                display(
+                  latest.network?.downloadBps == null
+                    ? null
+                    : latest.network.downloadBps / 1e6,
+                  ' Mbps'
+                )
+              }}
+            </dd>
+          </div>
+          <div>
+            <dt>网卡接收连接速率</dt>
+            <dd>
+              {{
+                display(
+                  latest.network?.receiveLinkBps == null
+                    ? null
+                    : latest.network.receiveLinkBps / 1e6,
+                  ' Mbps'
+                )
+              }}
+            </dd>
+          </div>
+          <div>
+            <dt>GPU 型号</dt>
+            <dd>{{ latest.gpu?.name || '—' }}</dd>
+          </div>
+          <div>
+            <dt>GPU 风扇 / 主频</dt>
+            <dd>
+              {{ display(latest.gpu?.fanPercent, '%') }} /
+              {{ display(latest.gpu?.graphicsClockMHz, ' MHz') }}
+            </dd>
+          </div>
+        </dl>
+      </template>
+    </n-card>
+  </section>
+</template>
+
+<style scoped>
+.credential {
+  overflow-wrap: anywhere;
+}
+.seats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.charts,
+.latest {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: 12px;
+}
+.latest dt,
+.muted {
+  color: #5d6978;
+}
+.latest dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+}
+</style>
