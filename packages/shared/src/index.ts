@@ -55,6 +55,9 @@ export type DeviceMonitorPoint = {
   trigger?: string;
   payload: Partial<Record<DeviceMonitorCurveMetric, number | null>> & {
     peaks?: Partial<Record<DeviceMonitorCurveMetric, number>>;
+    minima?: Partial<Record<DeviceMonitorCurveMetric, number>>;
+    metricCounts?: Partial<Record<DeviceMonitorCurveMetric, number>>;
+    sampleCount?: number;
     gpu?: { name?: string; fanPercent?: number | null; graphicsClockMHz?: number | null } | null;
     intervalSeconds?: number;
     uptimeSeconds?: number;

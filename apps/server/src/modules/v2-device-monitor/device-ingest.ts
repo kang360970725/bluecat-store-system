@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import type { DeviceMonitorCurveMetric } from '@bluecat/shared';
 import type { Prisma } from '@prisma/client';
+import type { DeviceSample } from './device-telemetry-store';
 
 type ObjectValue = Record<string, unknown>;
 
@@ -39,6 +40,8 @@ const networkNumbers = [
   'gatewayRttMs',
   'gatewayProbeLossPercent',
   'gatewayProbeCount',
+  'gatewaySentDelta',
+  'gatewayFailedDelta',
   'publicTcpConnectMs',
   'downloadBps',
   'uploadBps',
@@ -59,7 +62,7 @@ export function parseDeviceIngest(raw: unknown, now: Date) {
   ) {
     throw new BadRequestException('终端上报格式无效');
   }
-  const points = (body.points as unknown[]).map((rawPoint) => {
+  const points = (body.points as unknown[]).map((rawPoint): DeviceSample => {
     const point = record(rawPoint);
     const { kind, captureId, trigger } = point;
     if (
@@ -90,6 +93,14 @@ export function parseDeviceIngest(raw: unknown, now: Date) {
       ]),
       peaks: selectMetrics(
         payload.peaks == null ? {} : record(payload.peaks),
+        curveMetrics
+      ),
+      minima: selectMetrics(
+        payload.minima == null ? {} : record(payload.minima),
+        curveMetrics
+      ),
+      metricCounts: selectMetrics(
+        payload.metricCounts == null ? {} : record(payload.metricCounts),
         curveMetrics
       ),
       games: Array.isArray(payload.games)

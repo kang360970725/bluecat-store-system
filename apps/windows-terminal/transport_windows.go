@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
 	"net/http"
 	"sync/atomic"
 	"time"
@@ -61,37 +62,66 @@ func (u *uploader) run(ctx context.Context, root string, cfg config, device stri
 	client := &http.Client{Timeout: 4 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
-	queue := make([]devicePoint, 0, maxQueued)
-	var lastError time.Time
+	phase := time.Duration(crc32.ChecksumIEEE([]byte(device))%15_000) * time.Millisecond
+	timer := time.NewTimer(phase)
+	defer timer.Stop()
+	var clock <-chan time.Time = timer.C
+	var ticker *time.Ticker
+	defer func() {
+		if ticker != nil {
+			ticker.Stop()
+		}
+	}()
+	normal := make([]devicePoint, 0, maxQueued)
+	captures := make([]devicePoint, 0, maxQueued)
+	var nextHeartbeat, nextNormal, lastError time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case p := <-u.in:
-			if len(queue) == maxQueued {
-				copy(queue, queue[1:])
-				queue = queue[:maxQueued-1]
+			queue := &normal
+			if p.Kind != "normal" {
+				queue = &captures
 			}
-			queue = append(queue, p)
-		case <-ticker.C:
-			count := min(batchSize, len(queue))
-			batch := queue[:count]
-			if count == 0 {
-				batch = []devicePoint{}
+			if len(*queue) == maxQueued {
+				copy(*queue, (*queue)[1:])
+				*queue = (*queue)[:maxQueued-1]
+			}
+			*queue = append(*queue, p)
+		case now := <-clock:
+			if ticker == nil {
+				ticker = time.NewTicker(5 * time.Second)
+				clock = ticker.C
+			}
+			urgent := len(captures) != 0 || u.diagnostic(now) != nil
+			if !urgent && now.Before(nextHeartbeat) {
+				continue
+			}
+			nextHeartbeat = now.Add(15*time.Second - 500*time.Millisecond)
+			captureCount := min(batchSize, len(captures))
+			batch := make([]devicePoint, 0, batchSize)
+			batch = append(batch, captures[:captureCount]...)
+			normalCount := 0
+			if !now.Before(nextNormal) {
+				normalCount = min(batchSize-len(batch), len(normal))
+				batch = append(batch, normal[:normalCount]...)
+				if normalCount > 0 {
+					nextNormal = now.Add(time.Duration(cfg.Management.UploadSeconds)*time.Second - 500*time.Millisecond)
+				}
 			}
 			status, err := u.send(ctx, client, cfg, device, batch)
 			if err == nil || status == http.StatusBadRequest {
-				clear(queue[:count])
-				queue = queue[count:]
+				captureRemaining := copy(captures, captures[captureCount:])
+				clear(captures[captureRemaining:])
+				captures = captures[:captureRemaining]
+				normalRemaining := copy(normal, normal[normalCount:])
+				clear(normal[normalRemaining:])
+				normal = normal[:normalRemaining]
 			}
 			if err != nil && time.Since(lastError) >= time.Minute {
 				logEvent(root, "management upload: "+err.Error())
 				lastError = time.Now()
-			}
-			if len(queue) == 0 {
-				queue = make([]devicePoint, 0, maxQueued)
 			}
 		}
 	}

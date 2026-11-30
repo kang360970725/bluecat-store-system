@@ -6,7 +6,7 @@
     "cs2.exe": "Counter-Strike 2",
     "League of Legends.exe": "英雄联盟"
   },
-  "management": { "ingestUrl": "", "token": "" },
+  "management": { "ingestUrl": "", "token": "", "uploadSeconds": 30 },
   "updates": {
     "manifestUrl": "",
     "publicKey": "",

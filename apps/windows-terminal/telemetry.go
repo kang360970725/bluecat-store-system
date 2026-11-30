@@ -16,22 +16,27 @@ type sample struct {
 	GPUs            []gpuSample        `json:"gpus"`
 	IntervalSeconds int                `json:"intervalSeconds,omitempty"`
 	Peaks           map[string]float64 `json:"peaks,omitempty"`
+	Minima          map[string]float64 `json:"minima,omitempty"`
+	MetricCounts    map[string]int     `json:"metricCounts,omitempty"`
 }
 
 type networkSample struct {
-	Interface       uint32   `json:"interfaceIndex"`
-	ReceiveLink     uint64   `json:"receiveLinkBps"`
-	TransmitLink    uint64   `json:"transmitLinkBps"`
-	Download        *float64 `json:"downloadBps"`
-	Upload          *float64 `json:"uploadBps"`
-	Gateway         string   `json:"gateway,omitempty"`
-	GatewayRTT      *uint32  `json:"gatewayRttMs"`
-	GatewayLoss     *float64 `json:"gatewayProbeLossPercent"`
-	GatewayProbes   int      `json:"gatewayProbeCount"`
-	GatewayFailures int      `json:"gatewayConsecutiveFailures"`
-	PublicTarget    string   `json:"publicProbeTarget,omitempty"`
-	PublicRTT       *float64 `json:"publicTcpConnectMs"`
-	PublicStatus    string   `json:"publicProbeStatus,omitempty"`
+	Interface                uint32   `json:"interfaceIndex"`
+	ReceiveLink              uint64   `json:"receiveLinkBps"`
+	TransmitLink             uint64   `json:"transmitLinkBps"`
+	Download                 *float64 `json:"downloadBps"`
+	Upload                   *float64 `json:"uploadBps"`
+	Gateway                  string   `json:"gateway,omitempty"`
+	GatewayRTT               *uint32  `json:"gatewayRttMs"`
+	GatewayLoss              *float64 `json:"gatewayProbeLossPercent"`
+	GatewayProbes            int      `json:"gatewayProbeCount"`
+	GatewayFailures          int      `json:"gatewayConsecutiveFailures"`
+	GatewaySentDelta         uint64   `json:"gatewaySentDelta,omitempty"`
+	GatewayFailedDelta       uint64   `json:"gatewayFailedDelta"`
+	probesSent, probesFailed uint64
+	PublicTarget             string   `json:"publicProbeTarget,omitempty"`
+	PublicRTT                *float64 `json:"publicTcpConnectMs"`
+	PublicStatus             string   `json:"publicProbeStatus,omitempty"`
 }
 
 type gpuSample struct {

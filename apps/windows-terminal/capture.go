@@ -38,6 +38,8 @@ type pointPayload struct {
 	GPU             *gpuSample         `json:"gpu"`
 	IntervalSeconds int                `json:"intervalSeconds,omitempty"`
 	Peaks           map[string]float64 `json:"peaks,omitempty"`
+	Minima          map[string]float64 `json:"minima,omitempty"`
+	MetricCounts    map[string]int     `json:"metricCounts,omitempty"`
 	Uptime          uint64             `json:"uptimeSeconds"`
 	Network         *networkSample     `json:"network"`
 	Games           []string           `json:"games"`
@@ -45,7 +47,7 @@ type pointPayload struct {
 
 func makePoint(value sample, kind, id, trigger string) devicePoint {
 	data := pointPayload{
-		CPU: value.CPU, Memory: value.Memory, Peaks: value.Peaks, IntervalSeconds: value.IntervalSeconds,
+		CPU: value.CPU, Memory: value.Memory, Peaks: value.Peaks, Minima: value.Minima, MetricCounts: value.MetricCounts, IntervalSeconds: value.IntervalSeconds,
 		Uptime: value.Uptime, Network: value.Network, Games: value.Games,
 	}
 	if len(value.GPUs) > 0 {
@@ -116,13 +118,16 @@ func (c *captureTracker) detect(value sample) string {
 }
 
 type metricStat struct {
-	total, peak float64
-	count       int
+	total, peak, minimum float64
+	count                int
 }
 
 func (s *metricStat) add(value float64) {
 	s.total += value
 	s.peak = max(s.peak, value)
+	if s.count == 0 || value < s.minimum {
+		s.minimum = value
+	}
 	s.count++
 }
 func (s metricStat) avg() *float64 {
@@ -153,9 +158,12 @@ func summarize(latest sample, recent []sample) sample {
 		}
 	}
 	latest.Peaks = make(map[string]float64, len(keys))
+	latest.Minima = make(map[string]float64, len(keys))
+	latest.MetricCounts = make(map[string]int, len(keys))
 	for i, stat := range stats {
 		if stat.count > 0 {
 			latest.Peaks[keys[i]] = stat.peak
+			latest.Minima[keys[i]], latest.MetricCounts[keys[i]] = stat.minimum, stat.count
 		}
 	}
 	latest.CPU, latest.Memory = stats[0].avg(), stats[1].avg()

@@ -25,10 +25,26 @@ type Store = {
 type Timeline = {
   points: DeviceMonitorPoint[];
   assessment?: DeviceHealthAssessment;
+  history?: { from: string; to: string; seconds: number } | null;
+  captureSummary?: {
+    rawAvailable?: boolean;
+    kind?: string;
+    trigger?: string | null;
+    firstAt?: string;
+    _max?: { at?: string };
+  } | null;
+  retention?: {
+    hotMinutes: number;
+    hourlyDays: number;
+    captureDays: number;
+    summaryDays: number;
+  };
+
   captures: {
     captureId: string;
     kind: DeviceMonitorPoint['kind'];
     trigger: string | null;
+    rawAvailable?: boolean;
     _max: { at: string };
   }[];
   active: { id: string; expiresAt: string } | null;
@@ -39,6 +55,7 @@ const stores = ref<Store[]>([]);
 const selectedStore = ref<string | null>(null);
 const terminalId = ref<string | null>(null);
 const capture = ref('normal');
+const viewRange = ref('live');
 const expandedMetric = ref<DeviceMonitorCurveMetric | null>(null);
 const seat = ref('');
 const busy = ref(false);
@@ -103,7 +120,7 @@ const series = computed(() => {
     { value: 'normal', label: '日常记录' },
     ...(timeline.value?.captures ?? []).map((item) => ({
       value: item.captureId,
-      label: `${item.kind === 'diagnostic' ? '远程诊断' : (reasons[item.trigger ?? ''] ?? '异常')} · ${format.format(Date.parse(item._max.at))}`
+      label: `${item.kind === 'diagnostic' ? '远程诊断' : (reasons[item.trigger ?? ''] ?? '异常')} · ${format.format(Date.parse(item._max.at))}${item.rawAvailable === false ? '（仅摘要）' : ''}`
     }))
   ];
   const active = timeline.value?.active;
@@ -113,6 +130,19 @@ const series = computed(() => {
   return options;
 });
 
+const ranges = computed(() => [
+  {
+    value: 'live',
+    label: `实时 · 最近 ${timeline.value?.retention?.hotMinutes ?? 20} 分钟`
+  },
+  { value: 'day', label: '最近 24 小时' },
+  { value: 'week', label: '最近 7 天' },
+  { value: 'month', label: '最近 30 天' },
+  {
+    value: 'long',
+    label: `最长 ${timeline.value?.retention?.hourlyDays ?? 180} 天`
+  }
+]);
 function state(device: Terminal) {
   if (!device.enabled) return '凭证已吊销';
   if (!device.lastSeenAt) return '待安装';
@@ -132,7 +162,9 @@ async function detail() {
   }
   const query =
     capture.value === 'normal'
-      ? ''
+      ? viewRange.value === 'live'
+        ? ''
+        : `?range=${encodeURIComponent(viewRange.value)}`
       : `?capture=${encodeURIComponent(capture.value)}`;
   try {
     const result = await request<Timeline>(
@@ -150,7 +182,9 @@ async function refresh() {
   if (!store.value) selectedStore.value = result[0]?.id ?? null;
   if (terminalId.value && !terminal.value) closeDetails();
   now.value = Date.now();
-  if (terminalId.value) await detail();
+  const live = capture.value === 'normal' && viewRange.value === 'live';
+  const recording = timeline.value?.active?.id === capture.value;
+  if (terminalId.value && (live || recording)) await detail();
 }
 
 async function run(action: () => Promise<void>) {
@@ -205,6 +239,7 @@ function command(action: 'diagnostic' | 'stop' | 'revoke') {
 function openDetails(id: string) {
   error.value = '';
   capture.value = 'normal';
+  viewRange.value = 'live';
   timeline.value = undefined;
   terminalId.value = id;
 }
@@ -215,10 +250,11 @@ function closeDetails() {
   terminalId.value = null;
   timeline.value = undefined;
   capture.value = 'normal';
+  viewRange.value = 'live';
 }
 
 watch(selectedStore, closeDetails);
-watch([terminalId, capture], () => {
+watch([terminalId, capture, viewRange], () => {
   if (!terminalId.value) return;
   void detail().catch((err: Error) => {
     error.value = err.message;
@@ -360,12 +396,45 @@ onUnmounted(() => {
           }}
           · {{ format.format(Date.parse(timeline.active.expiresAt)) }} 到期
         </p>
-        <NSelect
-          v-model:value="capture"
-          :options="series"
-          class="mt-3"
-          aria-label="选择记录"
-        />
+        <div class="telemetry-controls mt-3">
+          <NSelect
+            v-model:value="capture"
+            :options="series"
+            aria-label="选择记录"
+          />
+          <NSelect
+            v-if="capture === 'normal'"
+            v-model:value="viewRange"
+            :options="ranges"
+            aria-label="历史时间范围"
+          />
+        </div>
+        <p v-if="timeline?.history" class="muted mt-2">
+          历史精度：每 {{ timeline.history.seconds / 60 }} 分钟汇总 ·
+          绿线为均值，紫线为峰值
+        </p>
+        <n-alert
+          v-if="timeline?.captureSummary?.rawAvailable === false"
+          class="mt-2"
+          type="info"
+        >
+          秒级数据已到期，此记录保留异常或诊断摘要。
+          <p
+            v-if="
+              timeline.captureSummary.firstAt &&
+              timeline.captureSummary._max?.at
+            "
+          >
+            {{
+              timeline.captureSummary.kind === 'diagnostic'
+                ? '远程诊断'
+                : (reasons[timeline.captureSummary.trigger ?? ''] ?? '异常')
+            }}
+            ·
+            {{ format.format(Date.parse(timeline.captureSummary.firstAt)) }} 至
+            {{ format.format(Date.parse(timeline.captureSummary._max.at)) }}
+          </p>
+        </n-alert>
         <section
           v-if="!expandedChart && health"
           class="health-panel mt-3"
@@ -404,7 +473,10 @@ onUnmounted(() => {
           description="当前记录暂无采样"
         />
         <template v-else>
-          <p v-if="capture === 'normal'" class="mt-3 muted">
+          <p
+            v-if="capture === 'normal' && !timeline.history"
+            class="mt-3 muted"
+          >
             绿线为均值，紫色虚线为峰值。时间轴使用北京时间。
           </p>
           <DeviceMetricChart
@@ -557,6 +629,11 @@ onUnmounted(() => {
 }
 .device-details-modal {
   max-height: calc(100dvh - 32px);
+}
+.telemetry-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 8px;
 }
 .health-panel {
   display: grid;

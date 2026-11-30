@@ -17,7 +17,7 @@ import (
 	"golang.org/x/sys/windows/svc"
 )
 
-var version = "0.2.0"
+var version = "0.3.0"
 
 const serviceName = "BlueCatWindowsTerminal"
 
@@ -27,7 +27,12 @@ func main() {
 	}
 }
 
+var interactiveInstall func() error
+
 func run() error {
+	if len(os.Args) == 1 && interactiveInstall != nil {
+		return interactiveInstall()
+	}
 	if len(os.Args) == 2 && os.Args[1] == "version" {
 		fmt.Println(version)
 		return nil
@@ -121,6 +126,7 @@ func runWorker(ctx context.Context, root string, cfg config, once bool) error {
 	defer ticker.Stop()
 	var activeGames []string
 	var lastGameScan, lastWrite time.Time
+	var sent, missed uint64
 	window := make([]sample, 0, cfg.SampleSeconds)
 	for {
 		now := time.Now()
@@ -151,6 +157,13 @@ func runWorker(ctx context.Context, root string, cfg config, once bool) error {
 		if lastWrite.IsZero() || now.Sub(lastWrite) >= interval-time.Millisecond*100 || len(window) >= cfg.SampleSeconds {
 			regular := summarize(value, window)
 			regular.IntervalSeconds = cfg.SampleSeconds
+			if regular.Network != nil {
+				nextSent, nextMissed := probes.totals()
+				netRecord := *regular.Network
+				netRecord.GatewaySentDelta, netRecord.GatewayFailedDelta = nextSent-sent, nextMissed-missed
+				sent, missed = nextSent, nextMissed
+				regular.Network = &netRecord
+			}
 			if err := writeSample(root, regular); err != nil {
 				return err
 			}
