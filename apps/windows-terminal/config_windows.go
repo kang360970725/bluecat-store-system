@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -74,14 +73,6 @@ func loadConfig(root string) (config, error) {
 		}
 	}
 
-	normalized := make(map[string]string, len(cfg.Games))
-	for exe, name := range cfg.Games {
-		exe = strings.ToLower(strings.TrimSpace(exe))
-		if filepath.Base(exe) != exe || !strings.HasSuffix(exe, ".exe") || strings.TrimSpace(name) == "" {
-			return cfg, fmt.Errorf("invalid game rule %q", exe)
-		}
-		normalized[exe] = name
-	}
-	cfg.Games = normalized
-	return cfg, nil
+	cfg.Games, err = mergeGameRules(cfg.Games)
+	return cfg, err
 }
