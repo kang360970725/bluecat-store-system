@@ -16,6 +16,7 @@ import {
   readFrameWindows,
   type DeviceFrameWindow
 } from './device-frame-report';
+import { DeviceAnnouncementsService } from './device-announcements.service';
 import { parseDeviceIngest } from './device-ingest';
 
 import { DAY, historyRange } from './device-retention-policy';
@@ -36,7 +37,8 @@ import {
 export class V2DeviceMonitorService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly telemetry: DeviceTelemetryStore
+    private readonly telemetry: DeviceTelemetryStore,
+    private readonly announcements: DeviceAnnouncementsService
   ) {}
 
   async retentionStatus(user: CurrentUser) {
@@ -414,6 +416,7 @@ export class V2DeviceMonitorService {
       where: { credentialHash, store: operating },
       select: {
         id: true,
+        storeId: true,
         deviceId: true,
         activeDiagnosticId: true,
         wallpaperRevision: true,
@@ -441,8 +444,13 @@ export class V2DeviceMonitorService {
         throw new ConflictException('终端状态变化，请稍后重试');
     }
 
-    const [diagnostic] = await Promise.all([
+    const [diagnostic, announcements] = await Promise.all([
       this.active(this.prisma, registered.activeDiagnosticId, now),
+      (raw as { desktop?: unknown }).desktop === true
+        ? this.announcements
+            .deliver(registered.storeId, registered.id, now)
+            .catch(() => undefined)
+        : undefined,
       this.writeFrames(registered.id, frames, now),
       this.writeCaptures(
         registered.id,
@@ -461,6 +469,7 @@ export class V2DeviceMonitorService {
     return {
       serverAt: now,
       diagnostic,
+      announcements,
       wallpaper: registered.wallpaperRevision
         ? {
             revision: registered.wallpaperRevision,

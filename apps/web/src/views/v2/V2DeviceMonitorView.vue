@@ -8,6 +8,7 @@ import type {
 import { request } from '@/api/http';
 import { NSelect } from '@/components/Select';
 import DeviceMetricChart from './DeviceMetricChart.vue';
+import DeviceAnnouncementManager from './DeviceAnnouncementManager.vue';
 import DeviceWallpaperManager from './DeviceWallpaperManager.vue';
 
 type Terminal = {
@@ -79,7 +80,7 @@ type Timeline = {
 };
 
 const base = '/v2/device-monitor';
-const showWallpaper = ref(false);
+const page = ref<'machines' | 'wallpaper' | 'announcements'>('machines');
 const stores = ref<Store[]>([]);
 const selectedStore = ref<string | null>(null);
 const terminalId = ref<string | null>(null);
@@ -304,17 +305,42 @@ onUnmounted(() => {
 
 <template>
   <section class="space-y-4">
-    <div class="device-heading">
+    <div class="device-heading" :data-page="page">
       <h1 class="text-xl font-semibold">设备运维</h1>
-      <n-button size="small" @click="showWallpaper = !showWallpaper">{{
-        showWallpaper ? '返回机器列表' : '壁纸管理'
-      }}</n-button>
+      <nav class="device-navigation" aria-label="设备运维功能">
+        <button
+          type="button"
+          :aria-pressed="page === 'machines'"
+          @click="page = 'machines'"
+        >
+          机器列表
+        </button>
+        <button
+          type="button"
+          :aria-pressed="page === 'wallpaper'"
+          @click="page = 'wallpaper'"
+        >
+          壁纸管理
+        </button>
+        <button
+          type="button"
+          :aria-pressed="page === 'announcements'"
+          @click="page = 'announcements'"
+        >
+          桌面公告
+        </button>
+      </nav>
     </div>
     <DeviceWallpaperManager
-      v-if="showWallpaper"
+      v-if="page === 'wallpaper'"
       :stores="stores"
       :default-store="selectedStore"
       @refresh="run(refresh)"
+    />
+    <DeviceAnnouncementManager
+      v-else-if="page === 'announcements'"
+      :stores="stores"
+      :default-store="selectedStore"
     />
     <template v-else>
       <n-alert v-if="error && !terminal" type="error">{{ error }}</n-alert>
@@ -684,11 +710,48 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.device-navigation {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--bc-border);
+  border-radius: 10px;
+  background: #eaf0f7;
+}
+.device-navigation button {
+  padding: 6px 12px;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  color: #43536b;
+  font-size: 13px;
+  cursor: pointer;
+}
+.device-navigation button[aria-pressed='true'] {
+  color: #163a76;
+  background: #fff;
+  font-weight: 650;
+}
+.device-heading[data-page='wallpaper'] {
+  max-width: 1450px;
+  margin-inline: auto;
+}
+.device-heading[data-page='announcements'] {
+  max-width: 1200px;
+  margin-inline: auto;
+}
 .device-heading {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
+}
+@media (max-width: 520px) {
+  .device-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
 }
 .credential {
   overflow-wrap: anywhere;

@@ -131,14 +131,15 @@ async function main() {
     const json = async <T>(
       route: string,
       authorization = auth,
-      body?: unknown
+      body?: unknown,
+      method = 'POST'
     ): Promise<{ code: number; data: T }> => {
       const response = await fetch(
         base + route,
         body === undefined
           ? { headers: { Authorization: authorization } }
           : {
-              method: 'POST',
+              method,
               headers: {
                 Authorization: authorization,
                 'Content-Type': 'application/json'
@@ -290,6 +291,82 @@ async function main() {
     assert.equal(result.data.diagnosticReport.state, 'complete');
     assert.equal(result.data.diagnosticReport.games[0].avgFps, 60);
     assert.equal(result.data.diagnosticReport.hostSamples, 1);
+    const announcementRoute = `/stores/${store.id}/announcements`;
+    const entry = {
+      title: 'Pilot event',
+      body: 'Desktop card test',
+      start: new Date(Date.now() - 60_000).toISOString(),
+      end: new Date(Date.now() + 300_000).toISOString()
+    };
+    const publication = {
+      allStore: false,
+      terminalIds: [machines[1].id],
+      entries: [
+        entry,
+        {
+          ...entry,
+          title: 'Expired',
+          start: startedAt.toISOString(),
+          end: expiresAt.toISOString()
+        }
+      ]
+    };
+    assert.equal((await json(announcementRoute, wrongAuth)).code, 403);
+    assert.equal(
+      (
+        await json(
+          announcementRoute,
+          auth,
+          { ...publication, terminalIds: [machines[2].id] },
+          'PUT'
+        )
+      ).code,
+      400
+    );
+    assert.equal(
+      (
+        await json(
+          announcementRoute,
+          auth,
+          { ...publication, entries: [{ ...entry, end: entry.start }] },
+          'PUT'
+        )
+      ).code,
+      400
+    );
+    assert.equal(
+      (await json(announcementRoute, auth, publication, 'PUT')).code,
+      200
+    );
+    const announcementIngest = (index: number) =>
+      json<{ announcements: { title: string; remainingMs: number }[] }>(
+        '/ingest',
+        headers(index).Authorization,
+        {
+          schema: 1,
+          device: machines[index].deviceId,
+          desktop: true,
+          version: '0.5.0',
+          points: []
+        }
+      );
+    const selectedSeat = await announcementIngest(1);
+    assert.equal(selectedSeat.code, 200);
+    assert.deepEqual(
+      selectedSeat.data.announcements.map(({ title }) => title),
+      [entry.title]
+    );
+    assert.equal(selectedSeat.data.announcements[0].remainingMs, 90_000);
+    await new Promise((resolve) => setTimeout(resolve, 1550));
+    assert.deepEqual((await announcementIngest(0)).data.announcements, []);
+    assert.equal(
+      (await json(announcementRoute, auth, { entries: [] }, 'PUT')).code,
+      200
+    );
+    assert.deepEqual((await announcementIngest(1)).data.announcements, []);
+    console.log(
+      'Scheduled announcement filtering, scoped delivery, authorization and withdrawal verified'
+    );
     console.log(
       'Wallpaper upload, authorization, scoped publish, device acknowledgement, rollback, and completed diagnostic report verified through HTTP and MySQL'
     );

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"net/http"
 	"net/url"
@@ -159,7 +160,15 @@ func supervise(ctx context.Context, root string, cfg config) error {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	var w *worker
-	var nextPoll, lastSample time.Time
+	type pollResult struct {
+		manifest release.Manifest
+		err      error
+	}
+	var pending <-chan pollResult
+	var candidateManifest release.Manifest
+	var lastPoll, lastSample time.Time
+	nextPoll := time.Now().Add(time.Duration(crc32.ChecksumIEEE([]byte(cfg.Seat))%180) * time.Second)
+	var deferredSequence uint64
 	maxSilence := time.Duration(2*cfg.SampleSeconds+15) * time.Second
 	for ctx.Err() == nil {
 		if w == nil {
@@ -191,6 +200,12 @@ func supervise(ctx context.Context, root string, cfg config) error {
 				timer.Stop()
 			case <-timer.C:
 			}
+		case result := <-pending:
+			pending = nil
+			candidateManifest = result.manifest
+			if result.err != nil && ctx.Err() == nil {
+				logEvent(root, "update download or verification failed: "+result.err.Error())
+			}
 		case <-w.pulse:
 			lastSample = time.Now()
 		case now := <-ticker.C:
@@ -209,18 +224,37 @@ func supervise(ctx context.Context, root string, cfg config) error {
 				}
 				continue
 			}
-			if cfg.Updates.ManifestURL == "" || now.Hour() != cfg.Updates.MaintenanceHour || now.Before(nextPoll) {
+			if cfg.Updates.ManifestURL == "" || pending != nil {
 				continue
 			}
-			nextPoll = now.Add(5 * time.Minute)
-			manifest, err := stageRelease(ctx, root, cfg.Updates.ManifestURL, key, state.Seen)
-			if err != nil {
-				logEvent(root, "update download or verification failed: "+err.Error())
+			maintenance := now.Hour() == cfg.Updates.MaintenanceHour
+			if !now.Before(nextPoll) || (maintenance && !lastPoll.IsZero() && now.Sub(lastPoll) >= 5*time.Minute) {
+				lastPoll = now
+				nextPoll = now.Add(30 * time.Minute)
+				if maintenance {
+					nextPoll = now.Add(5 * time.Minute)
+				}
+				results := make(chan pollResult, 1)
+				pending = results
+				go func(address string, seen uint64) {
+					manifest, err := stageRelease(ctx, root, address, key, seen)
+					results <- pollResult{manifest, err}
+				}(cfg.Updates.ManifestURL, state.Seen)
 				continue
 			}
-			if manifest.Sequence == 0 || ctx.Err() != nil {
+			manifest := candidateManifest
+			if !maintenance || manifest.Sequence == 0 || ctx.Err() != nil {
 				continue
 			}
+			runningGames := games(cfg.Games)
+			if !updateCanActivate(now, cfg.Updates.MaintenanceHour, runningGames) {
+				if deferredSequence != manifest.Sequence {
+					logEvent(root, fmt.Sprintf("update %d deferred until no configured game is running", manifest.Sequence))
+					deferredSequence = manifest.Sequence
+				}
+				continue
+			}
+			candidateManifest = release.Manifest{}
 			// Record the attempted sequence before restarting. A power loss keeps
 			// the last known good release and prevents repeated trial of this build.
 			state.Seen = manifest.Sequence
@@ -312,6 +346,12 @@ func stageRelease(ctx context.Context, root, manifestURL string, key ed25519.Pub
 		return none, nil
 	}
 	name := fmt.Sprintf("worker-%d.exe", manifest.Sequence)
+	if cached, err := workerPath(root, key, manifest.Sequence); err == nil {
+		current, err := os.ReadFile(cached + ".json")
+		if err == nil && bytes.Equal(current, data) {
+			return manifest, nil
+		}
+	}
 	binaryURL := request.URL.ResolveReference(&url.URL{Path: name})
 	download, err := http.NewRequestWithContext(ctx, "GET", binaryURL.String(), nil)
 	if err != nil {

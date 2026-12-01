@@ -128,6 +128,10 @@ func desktopPath() (string, error) {
 }
 
 func prepareDesktopHelper() (string, error) {
+	return prepareDesktopProgram("apply.exe")
+}
+
+func prepareDesktopProgram(name string) (string, error) {
 	root, err := desktopPath()
 	if err != nil {
 		return "", err
@@ -165,7 +169,7 @@ func prepareDesktopHelper() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := writeAtomic(filepath.Join(root, "apply.exe"), body); err != nil {
+	if err := writeAtomic(filepath.Join(root, name), body); err != nil {
 		return "", err
 	}
 	return root, nil
@@ -230,13 +234,13 @@ func sendWallpaperStatus(ctx context.Context, client *http.Client, target *url.U
 	return nil
 }
 
-func runDesktopWallpaper(token windows.Token, root, digest string) error {
-	exe := filepath.Join(root, "apply.exe")
+func startDesktopProgram(token windows.Token, root, name, mode string, arguments ...string) (windows.Handle, error) {
+	exe := filepath.Join(root, name)
 	app := windows.StringToUTF16Ptr(exe)
-	args := windows.StringToUTF16Ptr(windows.ComposeCommandLine([]string{exe, "desktop-wallpaper", digest}))
+	args := windows.StringToUTF16Ptr(windows.ComposeCommandLine(append([]string{exe, mode}, arguments...)))
 	var environment *uint16
 	if err := windows.CreateEnvironmentBlock(&environment, token, false); err != nil {
-		return err
+		return 0, err
 	}
 	defer windows.DestroyEnvironmentBlock(environment)
 	info := windows.StartupInfo{Desktop: windows.StringToUTF16Ptr("winsta0\\default")}
@@ -245,17 +249,25 @@ func runDesktopWallpaper(token windows.Token, root, digest string) error {
 	if err := windows.CreateProcessAsUser(token, app, args, nil, nil, false,
 		windows.CREATE_UNICODE_ENVIRONMENT|windows.CREATE_NO_WINDOW, environment,
 		windows.StringToUTF16Ptr(root), &info, &proc); err != nil {
+		return 0, err
+	}
+	windows.CloseHandle(proc.Thread)
+	return proc.Process, nil
+}
+
+func runDesktopWallpaper(token windows.Token, root, digest string) error {
+	handle, err := startDesktopProgram(token, root, "apply.exe", "desktop-wallpaper", digest)
+	if err != nil {
 		return err
 	}
-	defer windows.CloseHandle(proc.Process)
-	defer windows.CloseHandle(proc.Thread)
-	waited, err := windows.WaitForSingleObject(proc.Process, 8000)
+	defer windows.CloseHandle(handle)
+	waited, err := windows.WaitForSingleObject(handle, 8000)
 	if err != nil || waited != windows.WAIT_OBJECT_0 {
-		_ = windows.TerminateProcess(proc.Process, 1)
+		_ = windows.TerminateProcess(handle, 1)
 		return errors.New("desktop wallpaper helper timeout")
 	}
 	var result uint32
-	if err := windows.GetExitCodeProcess(proc.Process, &result); err != nil {
+	if err := windows.GetExitCodeProcess(handle, &result); err != nil {
 		return err
 	}
 	if result != 0 {

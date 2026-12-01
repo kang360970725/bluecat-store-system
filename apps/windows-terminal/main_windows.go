@@ -17,7 +17,7 @@ import (
 	"golang.org/x/sys/windows/svc"
 )
 
-var version = "0.4.1"
+var version = "0.5.0"
 
 const serviceName = "BlueCatWindowsTerminal"
 
@@ -30,6 +30,9 @@ func main() {
 var interactiveInstall func() error
 
 func run() error {
+	if len(os.Args) == 2 && os.Args[1] == "desktop-announcements" {
+		return showDesktopAnnouncements()
+	}
 	if len(os.Args) == 3 && os.Args[1] == "desktop-wallpaper" {
 		return desktopApplyWallpaper(os.Args[2])
 	}

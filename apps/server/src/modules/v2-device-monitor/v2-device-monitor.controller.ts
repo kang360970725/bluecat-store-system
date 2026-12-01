@@ -7,17 +7,43 @@ import {
   HttpCode,
   Param,
   Post,
+  Put,
   Query,
   UseGuards
 } from '@nestjs/common';
 import type { CurrentUser } from '@bluecat/shared';
 import { CurrentUserInfo } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { DeviceAnnouncementsService } from './device-announcements.service';
 import { V2DeviceMonitorService } from './v2-device-monitor.service';
 
 @Controller('v2/device-monitor')
 export class V2DeviceMonitorController {
-  constructor(private readonly monitor: V2DeviceMonitorService) {}
+  constructor(
+    private readonly monitor: V2DeviceMonitorService,
+    private readonly announcements: DeviceAnnouncementsService
+  ) {}
+
+  @Get('stores/:storeId/announcements')
+  @Header('Cache-Control', 'no-store')
+  @UseGuards(JwtAuthGuard)
+  announcementsForStore(
+    @CurrentUserInfo() user: CurrentUser,
+    @Param('storeId') storeId: string
+  ) {
+    return this.announcements.get(user, storeId);
+  }
+
+  @Put('stores/:storeId/announcements')
+  @Header('Cache-Control', 'no-store')
+  @UseGuards(JwtAuthGuard)
+  saveAnnouncements(
+    @CurrentUserInfo() user: CurrentUser,
+    @Param('storeId') storeId: string,
+    @Body() body: unknown
+  ) {
+    return this.announcements.save(user, storeId, body);
+  }
 
   @Get('retention-status')
   @Header('Cache-Control', 'no-store')

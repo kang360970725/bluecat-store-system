@@ -25,10 +25,11 @@ type diagnosticLease struct {
 }
 
 type uploader struct {
-	in        chan devicePoint
-	frames    chan frameWindow
-	wallpaper atomic.Pointer[wallpaperLease]
-	control   atomic.Pointer[diagnosticLease]
+	in            chan devicePoint
+	frames        chan frameWindow
+	wallpaper     atomic.Pointer[wallpaperLease]
+	announcements atomic.Pointer[desktopAnnouncements]
+	control       atomic.Pointer[diagnosticLease]
 }
 
 func startUploader(ctx context.Context, root string, cfg config, device string) *uploader {
@@ -38,6 +39,7 @@ func startUploader(ctx context.Context, root string, cfg config, device string) 
 	u := &uploader{in: make(chan devicePoint, maxQueued), frames: make(chan frameWindow, 64)}
 	go frameManager(ctx, root, cfg, u)
 	go wallpaperManager(ctx, root, cfg, device, u)
+	go announcementManager(ctx, root, u)
 	go u.run(ctx, root, cfg, device)
 	return u
 }
@@ -156,7 +158,8 @@ func (u *uploader) send(ctx context.Context, client *http.Client, cfg config, de
 		Version string        `json:"version"`
 		Points  []devicePoint `json:"points"`
 		Frames  []frameWindow `json:"frames,omitempty"`
-	}{1, device, version, points, frames})
+		Desktop bool          `json:"desktop"`
+	}{1, device, version, points, frames, true})
 	if err != nil {
 		return 0, err
 	}
@@ -175,6 +178,7 @@ func (u *uploader) send(ctx context.Context, client *http.Client, cfg config, de
 	if status == http.StatusUnauthorized || status == http.StatusConflict {
 		u.control.Store(nil)
 		u.wallpaper.Store(nil)
+		u.announcements.Store(nil)
 	}
 	data, err := release.ReadResponse(response, 8192)
 	if err != nil {
@@ -183,9 +187,10 @@ func (u *uploader) send(ctx context.Context, client *http.Client, cfg config, de
 	var result struct {
 		Code int `json:"code"`
 		Data *struct {
-			ServerAt   time.Time        `json:"serverAt"`
-			Diagnostic *diagnosticLease `json:"diagnostic"`
-			Wallpaper  *wallpaperLease  `json:"wallpaper"`
+			ServerAt      time.Time           `json:"serverAt"`
+			Diagnostic    *diagnosticLease    `json:"diagnostic"`
+			Wallpaper     *wallpaperLease     `json:"wallpaper"`
+			Announcements []announcementOffer `json:"announcements"`
 		} `json:"data"`
 	}
 	if json.Unmarshal(data, &result) != nil || result.Code != 0 || result.Data == nil {
@@ -201,5 +206,8 @@ func (u *uploader) send(ctx context.Context, client *http.Client, cfg config, de
 	}
 	u.control.Store(lease)
 	u.wallpaper.Store(result.Data.Wallpaper)
+	if result.Data.Announcements != nil {
+		u.announcements.Store(makeDesktopAnnouncements(started, result.Data.Announcements))
+	}
 	return status, nil
 }

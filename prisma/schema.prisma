@@ -723,6 +723,7 @@ model V2OrganizationEmployment {
 
 model V2Store {
   deviceTerminals V2DeviceTerminal[]
+  deviceDesktopAnnouncement V2DeviceDesktopAnnouncement?
   operationalTaskSchedules V2OperationalTaskSchedule[]
   operationalTasks V2OperationalTask[]
   operationalTaskExecutorGroups V2OperationalTaskExecutorGroup[]
@@ -2791,4 +2792,15 @@ model V2DeviceFrameWindow {
 
   @@id([diagnosticId, slot])
   @@map("v2_device_frame_windows")
+}
+
+model V2DeviceDesktopAnnouncement {
+  storeId     String   @id @map("store_id")
+  store       V2Store  @relation(fields: [storeId], references: [id], onDelete: Cascade, map: "device_desktop_announcements_store_fkey")
+  entries     Json
+  terminalIds Json     @map("terminal_ids")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  updatedBy   String   @map("updated_by")
+
+  @@map("v2_device_desktop_announcements")
 }

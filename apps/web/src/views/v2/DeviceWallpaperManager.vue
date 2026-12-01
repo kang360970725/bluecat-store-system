@@ -172,59 +172,89 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="space-y-4" aria-label="壁纸管理">
+  <section class="wallpaper-workspace" aria-label="壁纸管理">
+    <div class="workspace-heading">
+      <div>
+        <h2>壁纸管理</h2>
+        <p>预览壁纸并发布到指定机位或整店</p>
+      </div>
+      <n-button secondary @click="input?.click()">选择图片</n-button>
+    </div>
+
+    <input
+      ref="input"
+      type="file"
+      accept="image/jpeg,image/png"
+      hidden
+      @change="chooseFile"
+    />
     <n-alert v-if="error" type="error">{{ error }}</n-alert>
     <n-alert v-if="feedback" type="success">{{ feedback }}</n-alert>
-    <div class="wallpaper-layout">
-      <n-card size="small" title="壁纸素材">
-        <n-space vertical>
-          <n-input
-            v-model:value="name"
-            maxlength="100"
-            placeholder="壁纸名称"
-            aria-label="壁纸名称"
-          />
-          <label
-            >选择 JPG 或 PNG，最大 8 MB
-            <input
-              ref="input"
-              type="file"
-              accept="image/jpeg,image/png"
-              @change="chooseFile"
-            />
-          </label>
-          <n-button :disabled="busy || !file || !name.trim()" @click="upload"
-            >上传壁纸</n-button
-          >
+
+    <div v-if="file" class="upload-row">
+      <div class="upload-file">
+        <strong>{{ file.name }}</strong>
+        <small>JPG 或 PNG · 最大 8 MB</small>
+      </div>
+      <n-input
+        v-model:value="name"
+        maxlength="100"
+        placeholder="壁纸名称"
+        aria-label="壁纸名称"
+      />
+      <n-button type="primary" :disabled="busy || !name.trim()" @click="upload"
+        >上传壁纸</n-button
+      >
+    </div>
+
+    <div class="workspace-layout">
+      <section class="preview-panel" aria-label="壁纸预览">
+        <header>
+          <div>
+            <h3>壁纸素材</h3>
+            <p v-if="asset">
+              {{ asset.width }} × {{ asset.height }} ·
+              {{ Math.ceil(asset.bytes / 1024) }} KB
+            </p>
+            <p v-else>支持 JPG 和 PNG，单张最大 8 MB</p>
+          </div>
           <NSelect
             v-model:value="selected"
             :options="
               assets.map((item) => ({ label: item.name, value: item.id }))
             "
             placeholder="选择壁纸"
+            aria-label="壁纸素材"
           />
+        </header>
+        <div class="preview-stage">
           <img
             v-if="preview"
             :src="preview"
             :alt="asset?.name ?? '壁纸预览'"
-            class="wallpaper-preview"
+            decoding="async"
           />
-          <span v-if="asset"
-            >{{ asset.width }} × {{ asset.height }} ·
-            {{ Math.ceil(asset.bytes / 1024) }} KB</span
-          >
-        </n-space>
-      </n-card>
+          <n-empty
+            v-else
+            :description="asset ? '正在加载预览' : '选择或上传一张壁纸'"
+          />
+        </div>
+      </section>
 
-      <n-card size="small" title="发布范围">
-        <n-space vertical>
-          <NSelect
-            v-model:value="storeId"
-            :options="
-              stores.map(({ name: label, id: value }) => ({ label, value }))
-            "
-            placeholder="选择门店"
-          />
+      <div class="release-column">
+        <section class="release-panel" aria-label="发布范围">
+          <h3>发布范围</h3>
+          <div class="field">
+            <label>营业门店</label>
+            <NSelect
+              v-model:value="storeId"
+              :options="
+                stores.map(({ name: label, id: value }) => ({ label, value }))
+              "
+              placeholder="选择门店"
+              aria-label="营业门店"
+            />
+          </div>
           <n-radio-group v-model:value="scope">
             <n-radio-button value="seats">指定机位</n-radio-button>
             <n-radio-button value="store">整店</n-radio-button>
@@ -235,90 +265,236 @@ onUnmounted(() => {
             multiple
             :options="seats"
             placeholder="选择已配对机位"
+            aria-label="发布机位"
           />
-          <n-space>
+          <div class="release-actions">
+            <span
+              >覆盖
+              {{
+                scope === 'store' ? seats.length : terminalIds.length
+              }}
+              台机位</span
+            >
+            <n-button
+              :disabled="
+                busy ||
+                !storeId ||
+                (scope === 'store' ? !seats.length : !terminalIds.length)
+              "
+              @click="publish(true)"
+              >恢复上一张</n-button
+            >
             <n-button
               type="primary"
               :disabled="
                 busy ||
                 !storeId ||
                 !selected ||
-                (scope === 'seats' && !terminalIds.length)
+                (scope === 'store' ? !seats.length : !terminalIds.length)
               "
               @click="publish(false)"
               >发布壁纸</n-button
             >
-            <n-button
-              :disabled="
-                busy || !storeId || (scope === 'seats' && !terminalIds.length)
-              "
-              @click="publish(true)"
-              >恢复上一张</n-button
+          </div>
+        </section>
+
+        <section class="release-panel seat-results" aria-label="机位应用结果">
+          <header>
+            <h3>机位应用结果</h3>
+            <small
+              >{{
+                terminals.filter(
+                  (item) =>
+                    item.enabled &&
+                    item.deviceId &&
+                    item.wallpaperStatus === 'applied'
+                ).length
+              }}
+              / {{ seats.length }} 已应用</small
             >
-          </n-space>
-        </n-space>
-      </n-card>
-    </div>
-    <n-card size="small" title="机位应用结果">
-      <n-empty v-if="!terminals.length" description="该门店暂无机位" />
-      <div v-else class="wallpaper-seats">
-        <div v-for="terminal in terminals" :key="terminal.id">
-          <strong>{{ terminal.seat }}</strong>
-          <n-tag
-            size="small"
-            :type="
-              terminal.enabled &&
-              terminal.deviceId &&
-              terminal.wallpaperStatus === 'applied'
-                ? 'success'
-                : terminal.enabled &&
-                    terminal.deviceId &&
-                    terminal.wallpaperStatus === 'failed'
-                  ? 'error'
-                  : 'default'
-            "
-          >
-            {{
-              terminal.enabled && terminal.deviceId
-                ? (stateLabels[terminal.wallpaperStatus ?? ''] ?? '未发布')
-                : '未配对'
-            }}
-          </n-tag>
-        </div>
+          </header>
+          <n-empty v-if="!terminals.length" description="该门店暂无机位" />
+          <div v-else class="seat-list">
+            <div
+              v-for="terminal in terminals"
+              :key="terminal.id"
+              class="seat-row"
+            >
+              <strong>{{ terminal.seat }}</strong>
+              <n-tag
+                size="small"
+                :type="
+                  terminal.enabled &&
+                  terminal.deviceId &&
+                  terminal.wallpaperStatus === 'applied'
+                    ? 'success'
+                    : terminal.enabled &&
+                        terminal.deviceId &&
+                        terminal.wallpaperStatus === 'failed'
+                      ? 'error'
+                      : 'default'
+                "
+              >
+                {{
+                  terminal.enabled && terminal.deviceId
+                    ? (stateLabels[terminal.wallpaperStatus ?? ''] ?? '未发布')
+                    : '未配对'
+                }}
+              </n-tag>
+            </div>
+          </div>
+        </section>
       </div>
-    </n-card>
+    </div>
   </section>
 </template>
 
 <style scoped>
-.wallpaper-layout,
-.wallpaper-seats {
+.wallpaper-workspace {
+  width: 100%;
+  max-width: 1450px;
+  margin-inline: auto;
   display: grid;
-  gap: 12px;
+  gap: 16px;
 }
-.wallpaper-layout {
-  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
-}
-.wallpaper-seats {
-  grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr));
-}
-.wallpaper-seats > div {
+.workspace-heading,
+.preview-panel header,
+.seat-results header {
   display: flex;
   justify-content: space-between;
-  gap: 6px;
-  border-bottom: 1px solid #e6e9ed;
-  padding-bottom: 7px;
+  align-items: center;
+  gap: 16px;
 }
-.wallpaper-preview {
+h2,
+h3,
+p {
+  margin: 0;
+}
+h2 {
+  font-size: 23px;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+}
+h3 {
+  font-size: 15px;
+  font-weight: 650;
+}
+p,
+small,
+.release-actions span {
+  color: var(--bc-text-muted, #53657e);
+  font-size: 13px;
+}
+.workspace-heading p,
+.preview-panel p {
+  margin-top: 4px;
+}
+.workspace-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 405px);
+  gap: 16px;
+  align-items: start;
+}
+.preview-panel,
+.release-panel,
+.upload-row {
+  border: 1px solid var(--bc-border, #dfe7f1);
+  background: var(--bc-surface, #fff);
+  border-radius: 14px;
+  padding: 16px;
+}
+.preview-panel header {
+  margin-bottom: 13px;
+}
+.preview-panel header > :last-child {
+  width: min(47%, 258px);
+}
+.preview-stage {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  border-radius: 9px;
+  background: #e9eef5;
+}
+.preview-stage img {
   display: block;
+  height: 100%;
   width: 100%;
-  max-height: 280px;
   object-fit: contain;
-  border-radius: 6px;
-  background: #f6f8fa;
+  min-height: 0;
 }
-label input {
-  display: block;
-  max-width: 100%;
+.release-column,
+.release-panel,
+.field {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+.release-column {
+  gap: 14px;
+}
+.field {
+  gap: 6px;
+}
+.field label {
+  color: #394b64;
+  font-size: 13px;
+  font-weight: 600;
+}
+.release-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--bc-border, #e5ebf3);
+}
+.release-actions span {
+  margin-right: auto;
+}
+.seat-list {
+  max-height: 278px;
+  overflow: auto;
+}
+.seat-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 37px;
+  padding-inline: 4px;
+  border-bottom: 1px solid var(--bc-border, #e5ebf3);
+}
+.upload-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(150px, 280px) auto;
+  align-items: center;
+  gap: 12px;
+}
+.upload-file {
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 900px) {
+  .workspace-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 520px) {
+  .upload-row {
+    grid-template-columns: 1fr;
+  }
+  .preview-panel header {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .preview-panel header > :last-child {
+    width: 100%;
+  }
+  .release-actions span {
+    flex-basis: 100%;
+  }
 }
 </style>

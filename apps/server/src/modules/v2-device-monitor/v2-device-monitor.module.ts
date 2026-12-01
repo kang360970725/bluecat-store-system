@@ -1,3 +1,4 @@
+import { DeviceAnnouncementsService } from './device-announcements.service';
 import { TaskEvidenceObjectStorage } from '../v2-operational-tasks/task-evidence-storage';
 import { DeviceWallpaperController } from './device-wallpaper.controller';
 import { DeviceWallpaperService } from './device-wallpaper.service';
@@ -12,6 +13,7 @@ import { V2DeviceMonitorService } from './v2-device-monitor.service';
     V2DeviceMonitorService,
     DeviceTelemetryStore,
     DeviceWallpaperService,
+    DeviceAnnouncementsService,
     TaskEvidenceObjectStorage
   ]
 })
