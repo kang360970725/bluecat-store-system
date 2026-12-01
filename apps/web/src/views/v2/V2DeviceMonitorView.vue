@@ -80,9 +80,11 @@ type Timeline = {
 };
 
 const base = '/v2/device-monitor';
-const page = ref<'machines' | 'wallpaper' | 'announcements'>('machines');
+const page = ref<'monitor' | 'wallpaper' | 'announcements'>('monitor');
 const stores = ref<Store[]>([]);
 const selectedStore = ref<string | null>(null);
+const showAllStores = ref(false);
+const storesLoaded = ref(false);
 const terminalId = ref<string | null>(null);
 const capture = ref('normal');
 const viewRange = ref('live');
@@ -90,13 +92,36 @@ const expandedMetric = ref<DeviceMonitorCurveMetric | null>(null);
 const seat = ref('');
 const busy = ref(false);
 const error = ref('');
-const issued = ref<{ id: string; secret: string }>();
+const credentials = ref<Record<string, { id: string; secret: string }>>({});
+const issued = computed(() =>
+  selectedStore.value ? credentials.value[selectedStore.value] : undefined
+);
 const timeline = ref<Timeline>();
 const now = ref(Date.now());
 const store = computed(() =>
   stores.value.find(({ id }) => id === selectedStore.value)
 );
 const terminals = computed(() => store.value?.deviceTerminals ?? []);
+const storeRows = computed(() =>
+  stores.value.map((item) => {
+    const monitored = item.deviceTerminals.filter(
+      (device) => device.enabled && (device.deviceId || device.lastSeenAt)
+    );
+    return {
+      ...item,
+      monitored: monitored.length,
+      online: monitored.filter((device) => state(device) === '在线').length
+    };
+  })
+);
+const selectedStoreRow = computed(() =>
+  storeRows.value.find(({ id }) => id === selectedStore.value)
+);
+const visibleStores = computed(() =>
+  showAllStores.value
+    ? storeRows.value
+    : storeRows.value.filter(({ monitored }) => monitored > 0)
+);
 const terminal = computed(() =>
   terminals.value.find(({ id }) => id === terminalId.value)
 );
@@ -182,6 +207,45 @@ function display(value: number | null | undefined, unit = '') {
   return value == null ? '—' : `${Number(value.toFixed(1))}${unit}`;
 }
 
+function displayUptime(seconds?: number) {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return '—';
+  let remainder = Math.floor(seconds);
+  const units = [
+    [30 * 86_400, '个月'],
+    [7 * 86_400, '周'],
+    [86_400, '天'],
+    [3_600, '小时'],
+    [60, '分钟'],
+    [1, '秒']
+  ] as const;
+  const parts: string[] = [];
+  for (const [duration, unit] of units) {
+    const value = Math.floor(remainder / duration);
+    if (value) parts.push(`${value} ${unit}`);
+    remainder %= duration;
+  }
+  return parts.join(' ') || '0 秒';
+}
+
+function goToStores() {
+  page.value = 'monitor';
+  selectedStore.value = null;
+  closeDetails();
+}
+
+function openStore(id: string) {
+  selectedStore.value = id;
+}
+
+function openManagement(next: 'wallpaper' | 'announcements') {
+  closeDetails();
+  page.value = next;
+}
+
+function dismissCredential() {
+  if (selectedStore.value) delete credentials.value[selectedStore.value];
+}
+
 let loadingTimeline = 0;
 async function detail() {
   const serial = ++loadingTimeline;
@@ -209,7 +273,8 @@ async function detail() {
 async function refresh() {
   const result = await request<Store[]>(`${base}/stores`);
   stores.value = result;
-  if (!store.value) selectedStore.value = result[0]?.id ?? null;
+  storesLoaded.value = true;
+  if (selectedStore.value && !store.value) selectedStore.value = null;
   if (terminalId.value && !terminal.value) closeDetails();
   now.value = Date.now();
   const live = capture.value === 'normal' && viewRange.value === 'live';
@@ -237,20 +302,21 @@ function pair() {
   const target = selectedStore.value;
   if (!target || !seat.value.trim() || !secure || issued.value) return;
   void run(async () => {
-    issued.value = await request<{ id: string; secret: string }>(
+    credentials.value[target] = await request<{ id: string; secret: string }>(
       `${base}/stores/${target}/pair`,
       {
         method: 'POST',
         body: JSON.stringify({ seat: seat.value })
       }
     );
-    seat.value = '';
+    if (selectedStore.value === target) seat.value = '';
     await refresh();
   });
 }
 
 function command(action: 'diagnostic' | 'stop' | 'revoke') {
   const id = terminalId.value;
+  const target = selectedStore.value;
   if (!id || (action === 'revoke' && !window.confirm('吊销此机位的上报凭证？')))
     return;
   void run(async () => {
@@ -263,8 +329,8 @@ function command(action: 'diagnostic' | 'stop' | 'revoke') {
     } else {
       await request(`${base}/terminals/${id}/${action}`, { method: 'POST' });
     }
-    if (action === 'revoke' && issued.value?.id === id)
-      issued.value = undefined;
+    if (action === 'revoke' && target && credentials.value[target]?.id === id)
+      delete credentials.value[target];
     await refresh();
   });
 }
@@ -286,7 +352,10 @@ function closeDetails() {
   viewRange.value = 'live';
 }
 
-watch(selectedStore, closeDetails);
+watch(selectedStore, () => {
+  seat.value = '';
+  closeDetails();
+});
 watch([terminalId, capture, viewRange], () => {
   if (!terminalId.value) return;
   void detail().catch((err: Error) => {
@@ -310,22 +379,22 @@ onUnmounted(() => {
       <nav class="device-navigation" aria-label="设备运维功能">
         <button
           type="button"
-          :aria-pressed="page === 'machines'"
-          @click="page = 'machines'"
+          :aria-pressed="page === 'monitor'"
+          @click="goToStores"
         >
-          机器列表
+          监控门店
         </button>
         <button
           type="button"
           :aria-pressed="page === 'wallpaper'"
-          @click="page = 'wallpaper'"
+          @click="openManagement('wallpaper')"
         >
           壁纸管理
         </button>
         <button
           type="button"
           :aria-pressed="page === 'announcements'"
-          @click="page = 'announcements'"
+          @click="openManagement('announcements')"
         >
           桌面广告
         </button>
@@ -344,75 +413,151 @@ onUnmounted(() => {
     />
     <template v-else>
       <n-alert v-if="error && !terminal" type="error">{{ error }}</n-alert>
-      <n-card size="small">
-        <n-space align="center">
-          <NSelect
-            v-model:value="selectedStore"
-            :options="
-              stores.map((item) => ({ value: item.id, label: item.name }))
-            "
-            placeholder="选择门店"
-            style="min-width: 190px"
-          />
-          <n-input
-            v-model:value="seat"
-            placeholder="输入试点机位号"
-            maxlength="64"
-            @keyup.enter="pair"
-          />
-          <n-button
-            type="primary"
-            :disabled="!secure || !seat.trim() || busy || !!issued"
-            @click="pair"
-            >生成配对凭证</n-button
-          >
-        </n-space>
-        <n-alert v-if="issued" class="mt-3" type="info" title="凭证仅展示一次">
-          <code class="credential">{{ issued.secret }}</code>
-          <n-button size="small" class="ml-3" @click="issued = undefined"
-            >关闭凭证</n-button
-          >
-        </n-alert>
+      <n-card v-if="!store" size="small" class="store-monitor-panel">
+        <div class="store-monitor-header">
+          <div>
+            <h2>监控门店</h2>
+            <p v-if="storesLoaded">显示 {{ visibleStores.length }} 家门店</p>
+          </div>
+          <div class="device-navigation" role="group" aria-label="门店范围">
+            <button
+              type="button"
+              :aria-pressed="!showAllStores"
+              @click="showAllStores = false"
+            >
+              已纳管
+            </button>
+            <button
+              type="button"
+              :aria-pressed="showAllStores"
+              @click="showAllStores = true"
+            >
+              全部门店
+            </button>
+          </div>
+        </div>
+        <n-spin
+          v-if="!storesLoaded && !error"
+          size="small"
+          aria-label="加载门店"
+        />
+        <n-empty
+          v-else-if="storesLoaded && !visibleStores.length"
+          :description="
+            showAllStores
+              ? '暂无营业门店'
+              : '暂无已纳管门店，可在全部门店里添加机位'
+          "
+        />
+        <ul v-else-if="visibleStores.length" class="store-monitor-list">
+          <li v-for="item in visibleStores" :key="item.id">
+            <button
+              type="button"
+              class="store-monitor-row"
+              @click="openStore(item.id)"
+            >
+              <strong class="monitored-store-name">{{ item.name }}</strong>
+              <span class="store-count"
+                >已纳管 <b>{{ item.monitored }}</b></span
+              >
+              <span
+                class="store-count"
+                :class="{ 'store-count-online': item.online > 0 }"
+                >在线 <b>{{ item.online }}</b></span
+              >
+              <span class="store-row-action"
+                >查看机位 <span aria-hidden="true">›</span></span
+              >
+            </button>
+          </li>
+        </ul>
       </n-card>
 
-      <n-card title="机器列表" size="small">
-        <n-empty v-if="!terminals.length" description="该门店暂无试点机位" />
-        <div v-else class="machine-grid">
-          <button
-            v-for="device in terminals"
-            :key="device.id"
-            type="button"
-            class="machine-tile"
-            :aria-label="device.seat + ' · ' + state(device) + ' · 查看详情'"
-            aria-haspopup="dialog"
-            @click="openDetails(device.id)"
-          >
-            <span class="machine-tile-header">
-              <strong>{{ device.seat }}</strong>
-              <n-tag
-                size="small"
-                :bordered="false"
-                :type="
-                  state(device) === '在线'
-                    ? 'success'
-                    : state(device) === '失联'
-                      ? 'warning'
-                      : 'default'
-                "
-              >
-                {{ state(device) }}
-              </n-tag>
+      <template v-else>
+        <div class="store-detail-header">
+          <div class="store-detail-name">
+            <n-button text @click="goToStores">‹ 返回门店列表</n-button>
+            <h2>{{ store.name }}</h2>
+          </div>
+          <div v-if="selectedStoreRow" class="store-detail-counts">
+            <span class="store-count"
+              >已纳管 <b>{{ selectedStoreRow.monitored }}</b></span
+            >
+            <span
+              class="store-count"
+              :class="{ 'store-count-online': selectedStoreRow.online > 0 }"
+            >
+              在线 <b>{{ selectedStoreRow.online }}</b>
             </span>
-            <span class="machine-tile-time">
-              {{
-                device.lastSeenAt
-                  ? '最后上报 ' + format.format(Date.parse(device.lastSeenAt))
-                  : '暂无上报'
-              }}
-            </span>
-          </button>
+          </div>
         </div>
-      </n-card>
+        <n-card size="small">
+          <n-space align="center">
+            <n-input
+              v-model:value="seat"
+              placeholder="输入试点机位号"
+              maxlength="64"
+              @keyup.enter="pair"
+            />
+            <n-button
+              type="primary"
+              :disabled="!secure || !seat.trim() || busy || !!issued"
+              @click="pair"
+              >生成配对凭证</n-button
+            >
+          </n-space>
+          <n-alert
+            v-if="issued"
+            class="mt-3"
+            type="info"
+            title="凭证仅展示一次"
+          >
+            <code class="credential">{{ issued.secret }}</code>
+            <n-button size="small" class="ml-3" @click="dismissCredential"
+              >关闭凭证</n-button
+            >
+          </n-alert>
+        </n-card>
+
+        <n-card title="机器列表" size="small">
+          <n-empty v-if="!terminals.length" description="该门店暂无试点机位" />
+          <div v-else class="machine-grid">
+            <button
+              v-for="device in terminals"
+              :key="device.id"
+              type="button"
+              class="machine-tile"
+              :aria-label="device.seat + ' · ' + state(device) + ' · 查看详情'"
+              aria-haspopup="dialog"
+              @click="openDetails(device.id)"
+            >
+              <span class="machine-tile-header">
+                <strong>{{ device.seat }}</strong>
+                <n-tag
+                  size="small"
+                  :bordered="false"
+                  :type="
+                    state(device) === '在线'
+                      ? 'success'
+                      : state(device) === '失联'
+                        ? 'warning'
+                        : 'default'
+                  "
+                >
+                  {{ state(device) }}
+                </n-tag>
+              </span>
+              <span class="machine-tile-time">
+                {{
+                  device.lastSeenAt
+                    ? '最后上报 ' + format.format(Date.parse(device.lastSeenAt))
+                    : '暂无上报'
+                }}
+              </span>
+            </button>
+          </div>
+        </n-card>
+      </template>
     </template>
 
     <n-modal
@@ -637,7 +782,7 @@ onUnmounted(() => {
             </div>
             <div>
               <dt>开机时长</dt>
-              <dd>{{ display(latest.uptimeSeconds, ' 秒') }}</dd>
+              <dd>{{ displayUptime(latest.uptimeSeconds) }}</dd>
             </div>
             <div>
               <dt>网关延迟 / 丢包</dt>
@@ -751,6 +896,111 @@ onUnmounted(() => {
   .device-heading {
     align-items: flex-start;
     flex-direction: column;
+  }
+}
+.store-monitor-header,
+.store-detail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.store-monitor-header {
+  margin-bottom: 12px;
+}
+.store-monitor-header h2,
+.store-detail-header h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.store-monitor-header p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: #52647b;
+}
+.store-monitor-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  border-top: 1px solid var(--bc-border);
+}
+.store-monitor-list li + li {
+  border-top: 1px solid var(--bc-border);
+}
+.store-monitor-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(78px, 112px) minmax(
+      66px,
+      90px
+    ) auto;
+  gap: 14px;
+  align-items: center;
+  width: 100%;
+  min-height: 59px;
+  padding: 10px 12px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+.store-monitor-row:hover,
+.store-monitor-row:focus-visible {
+  background: #edf4ff;
+}
+.store-monitor-row:focus-visible {
+  outline: 2px solid #3869b1;
+  outline-offset: -2px;
+  border-radius: 5px;
+}
+.monitored-store-name {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.store-count {
+  color: #455970;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.store-count b {
+  margin-left: 4px;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.store-count-online b {
+  color: #08734d;
+}
+.store-row-action {
+  color: #245389;
+  white-space: nowrap;
+  font-size: 13px;
+}
+.store-row-action > span {
+  margin-left: 4px;
+  font-size: 17px;
+}
+.store-detail-name,
+.store-detail-counts {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+@media (max-width: 640px) {
+  .store-monitor-row {
+    grid-template-columns: auto auto minmax(0, 1fr);
+    justify-items: start;
+    gap: 5px 14px;
+  }
+  .monitored-store-name {
+    grid-column: 1 / -1;
+  }
+  .store-row-action {
+    justify-self: end;
   }
 }
 .credential {
