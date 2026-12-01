@@ -1,6 +1,6 @@
 # Current State
 
-Last updated: 2026-11-30
+Last updated: 2026-12-01
 
 ## Repository baseline
 
@@ -48,7 +48,8 @@ Last updated: 2026-11-30
 - The 0.4 terminal batches normal telemetry every 180 seconds, keeps 30-second control heartbeats, and sends diagnostics and incidents about every 10 seconds. The backend serves reports for five-minute PresentMon frame-time captures and private wallpaper upload, store/seat assignment, acknowledgement and restore. The production cache is a separate loopback Redis instance with AOF and a 64 MiB Redis data cap for the Store 23 pilot. The first paired terminal wrote presence and hot telemetry to this instance. Fleet rollout needs separate Redis capacity. The production terminal update channel has yet to be configured.
 - The 0.4 candidate passed isolated migration and HTTP checks, Chromium fixture coverage, Windows x64 cross-build and installer checksum verification. A 210-second run with 2,000 simulated terminals completed all 14,000 uploads and 260 history queries and cleared 48,500 expired rows. Redis peaked at about 255 MiB. PresentMon capture, game overhead, wallpaper application and diskless persistence still require Windows acceptance in store 23.
 - The 0.4.1 Windows x64 installer supports in-place upgrade of the existing standard service, preserving pairing and local configuration. It checks for fresh telemetry after restart and restores the previous executable and updater state on failure. File replacement and rollback tests and Win64 cross-compilation passed. Upgrade acceptance on a Windows pilot PC remains pending.
-- The 0.5 candidate adds one desktop announcement card per console session, rotating up to four scheduled text entries delivered over the existing authenticated heartbeat. The device operations workspace adds an announcement editor and reorganizes wallpaper preview, release scope, and seat results. The launcher detects signed worker updates in the background and defers installation outside maintenance or while a configured game is running. The additive announcement migration and a Windows desktop pilot are pending production release. The live signing channel is still unconfigured.
+- The owner-approved device operations 0.5 web and API release (`b745adf2`, private PR #19) went live on 2026-12-01. The desktop announcement migration was verified on an isolated restore of the production backup and applied on production, bringing the ledger to 77. The verified rollback archive is `/opt/bluecat-store-system/.release-backups/device-v05-before.aS3xOx`. The workspace now offers an announcement editor and a redesigned wallpaper preview, release scope, and seat results. Production assets, API authorization and a Chromium fixture against the live site passed after cutover. An existing terminal reported a fresh heartbeat to the production Redis instance.
+- The 0.5 Windows candidate supports one desktop announcement card per console session and rotates up to four scheduled text entries delivered over the authenticated heartbeat. The launcher detects signed worker updates in the background and defers installation outside maintenance or while a configured game is running. Store 23 desktop and game acceptance remain pending. The live signing channel is still unconfigured.
 - Windows hardware-event capture, confirmed root-cause attribution and desktop notifications remain future work.
 
 ## In progress: employee mini-program attendance
