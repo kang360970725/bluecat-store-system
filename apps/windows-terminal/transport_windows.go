@@ -39,7 +39,7 @@ func startUploader(ctx context.Context, root string, cfg config, device string) 
 	u := &uploader{in: make(chan devicePoint, maxQueued), frames: make(chan frameWindow, 64)}
 	go frameManager(ctx, root, cfg, u)
 	go wallpaperManager(ctx, root, cfg, device, u)
-	go announcementManager(ctx, root, u)
+	go announcementManager(ctx, root, cfg, device, u)
 	go u.run(ctx, root, cfg, device)
 	return u
 }
@@ -153,13 +153,14 @@ func (u *uploader) run(ctx context.Context, root string, cfg config, device stri
 
 func (u *uploader) send(ctx context.Context, client *http.Client, cfg config, device string, points []devicePoint, frames []frameWindow) (int, error) {
 	body, err := json.Marshal(struct {
-		Schema  int           `json:"schema"`
-		Device  string        `json:"device"`
-		Version string        `json:"version"`
-		Points  []devicePoint `json:"points"`
-		Frames  []frameWindow `json:"frames,omitempty"`
-		Desktop bool          `json:"desktop"`
-	}{1, device, version, points, frames, true})
+		Schema        int           `json:"schema"`
+		Device        string        `json:"device"`
+		Version       string        `json:"version"`
+		Points        []devicePoint `json:"points"`
+		Frames        []frameWindow `json:"frames,omitempty"`
+		Desktop       bool          `json:"desktop"`
+		DesktopImages bool          `json:"desktopImages"`
+	}{1, device, version, points, frames, true, true})
 	if err != nil {
 		return 0, err
 	}

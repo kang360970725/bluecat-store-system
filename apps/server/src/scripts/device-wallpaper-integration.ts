@@ -50,9 +50,11 @@ async function main() {
     .overrideProvider(TaskEvidenceObjectStorage)
     .useValue({
       put: async (image: Buffer, namespace: string) => {
-        assert.equal(namespace, 'device-wallpaper');
+        assert.ok(
+          ['device-wallpaper', 'device-announcement'].includes(namespace)
+        );
         const objectKey =
-          'device-wallpaper/' + randomBytes(8).toString('hex') + '.jpg';
+          namespace + '/' + randomBytes(8).toString('hex') + '.jpg';
         files.set(objectKey, image);
         return {
           objectKey,
@@ -151,7 +153,11 @@ async function main() {
       return { code: response.status, data: (await response.json()).data as T };
     };
     assert.equal((await json('/wallpapers', wrongAuth)).code, 403);
-    async function upload(name: string, body: Uint8Array) {
+    async function upload(
+      name: string,
+      body: Uint8Array,
+      route = '/wallpapers'
+    ) {
       const form = new FormData();
       form.append('name', name);
       form.append(
@@ -159,7 +165,7 @@ async function main() {
         new Blob([Uint8Array.from(body)], { type: 'image/png' }),
         name + '.png'
       );
-      const result = await fetch(base + '/wallpapers', {
+      const result = await fetch(base + route, {
         method: 'POST',
         headers: { Authorization: auth },
         body: form
@@ -338,18 +344,21 @@ async function main() {
       (await json(announcementRoute, auth, publication, 'PUT')).code,
       200
     );
-    const announcementIngest = (index: number) =>
-      json<{ announcements: { title: string; remainingMs: number }[] }>(
-        '/ingest',
-        headers(index).Authorization,
-        {
-          schema: 1,
-          device: machines[index].deviceId,
-          desktop: true,
-          version: '0.5.0',
-          points: []
-        }
-      );
+    const announcementIngest = (index: number, desktopImages = false) =>
+      json<{
+        announcements: {
+          title: string;
+          imageId?: string;
+          remainingMs: number;
+        }[];
+      }>('/ingest', headers(index).Authorization, {
+        schema: 1,
+        device: machines[index].deviceId,
+        desktop: true,
+        desktopImages,
+        version: desktopImages ? '0.5.1' : '0.5.0',
+        points: []
+      });
     const selectedSeat = await announcementIngest(1);
     assert.equal(selectedSeat.code, 200);
     assert.deepEqual(
@@ -364,6 +373,99 @@ async function main() {
       200
     );
     assert.deepEqual((await announcementIngest(1)).data.announcements, []);
+    const ad = await upload('Banner', png, '/announcements/images');
+    assert.equal(ad.code, 201);
+    const adPath = `/announcements/images/${ad.data.id}`;
+    const picture = { ...entry, title: '', body: '', imageId: ad.data.id };
+    assert.equal(
+      (
+        await fetch(base + adPath + '/preview', {
+          headers: { Authorization: auth }
+        })
+      ).status,
+      200
+    );
+    assert.equal(
+      (
+        await fetch(base + `/wallpapers/${ad.data.id}/preview`, {
+          headers: { Authorization: auth }
+        })
+      ).status,
+      404
+    );
+    assert.equal(
+      (await fetch(base + adPath + '/device', { headers: headers(1) })).status,
+      404
+    );
+    assert.equal(
+      (
+        await json(
+          announcementRoute,
+          auth,
+          {
+            ...publication,
+            entries: [{ ...picture, imageId: first.data.id }]
+          },
+          'PUT'
+        )
+      ).code,
+      400
+    );
+    assert.equal(
+      (
+        await json(
+          announcementRoute,
+          auth,
+          {
+            ...publication,
+            entries: [picture, { ...entry, imageId: ad.data.id }]
+          },
+          'PUT'
+        )
+      ).code,
+      200
+    );
+    assert.equal((await fetch(base + adPath + '/device')).status, 401);
+    assert.equal(
+      (await fetch(base + adPath + '/device', { headers: headers(0) })).status,
+      404
+    );
+    const asset = await fetch(base + adPath + '/device', {
+      headers: headers(1)
+    });
+    assert.equal(asset.status, 200);
+    assert.equal(
+      asset.headers.get('x-bluecat-sha256'),
+      createHash('sha256')
+        .update(Buffer.from(await asset.arrayBuffer()))
+        .digest('hex')
+    );
+    await new Promise((resolve) => setTimeout(resolve, 1550));
+    const oldTerminal = await announcementIngest(1);
+    assert.deepEqual(
+      oldTerminal.data.announcements.map(({ title, imageId }) => [
+        title,
+        imageId
+      ]),
+      [[entry.title, undefined]]
+    );
+    await new Promise((resolve) => setTimeout(resolve, 1550));
+    const newTerminal = await announcementIngest(1, true);
+    assert.deepEqual(
+      newTerminal.data.announcements.map(({ imageId }) => imageId),
+      [ad.data.id, ad.data.id]
+    );
+    assert.equal(
+      (await json(announcementRoute, auth, { entries: [] }, 'PUT')).code,
+      200
+    );
+    assert.equal(
+      (await fetch(base + adPath + '/device', { headers: headers(1) })).status,
+      404
+    );
+    console.log(
+      'Desktop ad image namespaces, compatibility, authorized downloads and withdrawal verified'
+    );
     console.log(
       'Scheduled announcement filtering, scoped delivery, authorization and withdrawal verified'
     );

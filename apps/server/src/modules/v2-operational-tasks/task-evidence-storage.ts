@@ -23,7 +23,10 @@ export class TaskEvidenceObjectStorage {
 
   async put(
     image: Uint8Array,
-    namespace: 'task-evidence' | 'device-wallpaper' = 'task-evidence'
+    namespace:
+      | 'task-evidence'
+      | 'device-wallpaper'
+      | 'device-announcement' = 'task-evidence'
   ): Promise<StoredTaskEvidence> {
     const { client, bucket } = this.connection();
     const now = new Date();

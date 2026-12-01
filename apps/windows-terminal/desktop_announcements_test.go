@@ -23,6 +23,19 @@ func TestDesktopAnnouncementLease(t *testing.T) {
 	}
 }
 
+func TestDesktopAdFormats(t *testing.T) {
+	now := time.Now()
+	ads := makeDesktopAnnouncements(now, []announcementOffer{
+		{ImageID: "image123", RemainingMS: 30_000},
+		{ImageID: "image456", Title: "Event", Body: "Today", RemainingMS: 30_000},
+		{ImageID: "../image789", RemainingMS: 30_000},
+		{Title: "Missing image and body", RemainingMS: 30_000},
+	}).active(now)
+	if len(ads) != 2 || ads[0].ImageID != "image123" || ads[0].Title != "" || ads[1].Title != "Event" {
+		t.Fatalf("invalid rendered ads: %+v", ads)
+	}
+}
+
 func TestUpdaterRequiresMaintenanceAndNoRunningGames(t *testing.T) {
 	now := time.Date(2026, time.December, 1, 7, 15, 0, 0, time.Local)
 	if !updateCanActivate(now, 7, []string{}) ||

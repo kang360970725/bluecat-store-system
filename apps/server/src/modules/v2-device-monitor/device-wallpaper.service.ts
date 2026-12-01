@@ -18,7 +18,11 @@ import {
 } from './device-access';
 
 export const MAX_WALLPAPER_UPLOAD = 8 * 1024 * 1024;
-const MAX_DELIVERY = 2 * 1024 * 1024;
+type DeviceImageNamespace = 'device-wallpaper' | 'device-announcement';
+const imageProfile = {
+  'device-wallpaper': { width: 3840, height: 2160, max: 2 * 1024 * 1024 },
+  'device-announcement': { width: 1080, height: 720, max: 512 * 1024 }
+};
 const assetInfo = {
   id: true,
   name: true,
@@ -38,13 +42,19 @@ export class DeviceWallpaperService {
   assets(user: CurrentUser) {
     requireDeviceAdmin(user);
     return this.db.v2DeviceWallpaperAsset.findMany({
+      where: { objectKey: { startsWith: 'device-wallpaper/' } },
       select: assetInfo,
       orderBy: { createdAt: 'desc' },
       take: 100
     });
   }
 
-  async upload(user: CurrentUser, rawName: unknown, bytes?: Buffer) {
+  async upload(
+    user: CurrentUser,
+    rawName: unknown,
+    bytes?: Buffer,
+    namespace: DeviceImageNamespace = 'device-wallpaper'
+  ) {
     requireDeviceAdmin(user);
     const name = typeof rawName === 'string' ? rawName.trim() : '';
     if (
@@ -56,6 +66,7 @@ export class DeviceWallpaperService {
       throw new BadRequestException(
         '请输入名称并选择不超过 8 MB 的 JPG 或 PNG'
       );
+    const profile = imageProfile[namespace];
     let body: Buffer;
     let width: number;
     let height: number;
@@ -70,8 +81,8 @@ export class DeviceWallpaperService {
       const output = await image
         .rotate()
         .resize({
-          width: 3840,
-          height: 2160,
+          width: profile.width,
+          height: profile.height,
           fit: 'inside',
           withoutEnlargement: true
         })
@@ -87,9 +98,9 @@ export class DeviceWallpaperService {
         '图片损坏或尺寸超限，请选择有效的 JPG 或 PNG'
       );
     }
-    if (body.length > MAX_DELIVERY)
-      throw new BadRequestException('处理后的壁纸超过 2 MB，请缩小图片后重试');
-    const stored = await this.images.put(body, 'device-wallpaper');
+    if (body.length > profile.max)
+      throw new BadRequestException('处理后的图片过大，请缩小后重试');
+    const stored = await this.images.put(body, namespace);
     try {
       return await this.db.v2DeviceWallpaperAsset.create({
         data: {
@@ -109,9 +120,13 @@ export class DeviceWallpaperService {
     }
   }
 
-  async preview(user: CurrentUser, id: string) {
+  async preview(
+    user: CurrentUser,
+    id: string,
+    namespace: DeviceImageNamespace = 'device-wallpaper'
+  ) {
     requireDeviceAdmin(user);
-    return this.assetBytes(id);
+    return this.assetBytes(id, namespace);
   }
 
   async publish(
@@ -139,8 +154,11 @@ export class DeviceWallpaperService {
     if (
       !restore &&
       (typeof wallpaper !== 'string' ||
-        !(await this.db.v2DeviceWallpaperAsset.findUnique({
-          where: { id: wallpaper },
+        !(await this.db.v2DeviceWallpaperAsset.findFirst({
+          where: {
+            id: wallpaper,
+            objectKey: { startsWith: 'device-wallpaper/' }
+          },
           select: { id: true }
         })))
     ) {
@@ -228,12 +246,15 @@ export class DeviceWallpaperService {
     return terminal;
   }
 
-  private async assetBytes(id: string) {
-    const asset = await this.db.v2DeviceWallpaperAsset.findUnique({
-      where: { id },
+  async assetBytes(
+    id: string,
+    namespace: DeviceImageNamespace = 'device-wallpaper'
+  ) {
+    const asset = await this.db.v2DeviceWallpaperAsset.findFirst({
+      where: { id, objectKey: { startsWith: namespace + '/' } },
       select: { objectKey: true, sha256: true }
     });
-    if (!asset) throw new NotFoundException('壁纸不存在');
+    if (!asset) throw new NotFoundException('图片不存在');
     return {
       bytes: await this.images.get(asset.objectKey, asset.sha256),
       sha256: asset.sha256

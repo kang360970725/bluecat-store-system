@@ -41,7 +41,6 @@ var widgetGDI = windows.NewLazySystemDLL("gdi32.dll")
 var foregroundWindow = widgetUser32.NewProc("GetForegroundWindow")
 var shellWindow = widgetUser32.NewProc("GetShellWindow")
 var foregroundClass = widgetUser32.NewProc("GetClassNameW")
-var showWidgetWindow = widgetUser32.NewProc("ShowWindow")
 var positionWidget = widgetUser32.NewProc("SetWindowPos")
 var widgetDrawText = widgetUser32.NewProc("DrawTextW")
 var widgetSelect = widgetGDI.NewProc("SelectObject")
@@ -108,14 +107,17 @@ func showDesktopAnnouncements() error {
 	destroy := widgetUser32.NewProc("DestroyWindow")
 	quit := widgetUser32.NewProc("PostQuitMessage")
 	var shown bool
-	var title, body string
+	var current desktopAnnouncement
+	var content desktopAnnouncements
+	var bitmap *widgetImage
+	var rotationStart time.Time
 	width, height := pixel(360), pixel(170)
-	draw := func(dc, typ uintptr, text string, color uintptr, top, bottom int32, flags uintptr) {
+	draw := func(dc, typ uintptr, text string, color uintptr, left, top, bottom int32, flags uintptr) {
 		encoded, err := windows.UTF16FromString(text)
 		if err != nil {
 			return
 		}
-		box := widgetRect{pixel(17), pixel(top), width - pixel(17), pixel(bottom)}
+		box := widgetRect{pixel(left), pixel(top), width - pixel(17), pixel(bottom)}
 		oldFont, _, _ := widgetSelect.Call(dc, typ)
 		widgetSetColor.Call(dc, color)
 		widgetDrawText.Call(dc, uintptr(unsafe.Pointer(&encoded[0])), uintptr(len(encoded)-1), uintptr(unsafe.Pointer(&box)), flags)
@@ -124,10 +126,9 @@ func showDesktopAnnouncements() error {
 	}
 	refresh := func(window uintptr) {
 		raw, err := os.ReadFile(source)
-		var content desktopAnnouncements
-		if err != nil || len(raw) > 8192 || json.Unmarshal(raw, &content) != nil {
-			destroy.Call(window)
-			return
+		var latest desktopAnnouncements
+		if err == nil && len(raw) <= 8192 && json.Unmarshal(raw, &latest) == nil {
+			content = latest
 		}
 		now := time.Now()
 		active := content.active(now)
@@ -135,27 +136,58 @@ func showDesktopAnnouncements() error {
 			destroy.Call(window)
 			return
 		}
-		if !desktopIsForeground() {
-			if shown {
-				showWidgetWindow.Call(window, 0)
-				shown = false
-			}
-			return
-		}
-		item := active[(now.Unix()/10)%int64(len(active))]
-		changed := title != item.Title || body != item.Body
-		title, body = item.Title, item.Body
+		// First show only on the desktop. Once visible the card stays in the
+		// background, so changing foreground applications never reopens it.
 		if !shown {
+			if !desktopIsForeground() {
+				return
+			}
 			var work widgetRect
 			if ok, _, _ := widgetUser32.NewProc("SystemParametersInfoW").Call(0x0030, 0, uintptr(unsafe.Pointer(&work)), 0); ok == 0 {
 				return
 			}
-			// Use the normal window band and do not activate or steal keyboard focus.
-			ok, _, _ := positionWidget.Call(window, 0, uintptr(work.right-width-pixel(20)), uintptr(work.top+pixel(20)), uintptr(width), uintptr(height), 0x0050)
+			const bottom, showWithoutActivation = 1, 0x0050
+			ok, _, _ := positionWidget.Call(window, bottom, uintptr(work.right-width-pixel(20)), uintptr(work.top+pixel(20)), uintptr(width), uintptr(height), showWithoutActivation)
 			shown = ok != 0
+			if !shown {
+				return
+			}
+			rotationStart = now
 		}
+		item := active[(now.Sub(rotationStart)/(10*time.Second))%time.Duration(len(active))]
+		changed := current.Title != item.Title || current.Body != item.Body || current.ImageID != item.ImageID
+		if item.ImageID != current.ImageID {
+			bitmap = nil
+			if adImageID.MatchString(item.ImageID) {
+				bitmap = loadWidgetImage(filepath.Join(directory, "ad-"+item.ImageID+".jpg"))
+			}
+		}
+		current = item
 		if changed {
 			invalidate.Call(window, 0, 0)
+		}
+	}
+	createDC := widgetGDI.NewProc("CreateCompatibleDC")
+	createBitmap := widgetGDI.NewProc("CreateCompatibleBitmap")
+	deleteDC := widgetGDI.NewProc("DeleteDC")
+	copyCanvas := widgetGDI.NewProc("BitBlt")
+	setBackground := widgetGDI.NewProc("SetBkMode")
+	paintCard := func(dc uintptr) {
+		box := widgetRect{0, 0, width, height}
+		fillRect.Call(dc, uintptr(unsafe.Pointer(&box)), bg)
+		setBackground.Call(dc, 1)
+		left := int32(17)
+		if bitmap != nil {
+			imageRight := width - pixel(8)
+			if current.Title != "" || current.Body != "" {
+				left, imageRight = 155, pixel(143)
+			}
+			bitmap.paint(dc, widgetRect{pixel(8), pixel(8), imageRight, height - pixel(8)})
+		}
+		if current.Title != "" || current.Body != "" {
+			draw(dc, bodyFont, "门店活动", 0xffca9d, left, 13, 33, 0x0820)
+			draw(dc, titleFont, current.Title, 0xfbf6f3, left, 39, 66, 0x8820)
+			draw(dc, bodyFont, current.Body, 0xebe1d9, left, 74, 158, 0x0810|0x40000)
 		}
 	}
 	windowProc := windows.NewCallback(func(window, message, wparam, lparam uintptr) uintptr {
@@ -167,16 +199,30 @@ func showDesktopAnnouncements() error {
 		case 0x000f: // WM_PAINT
 			var paint widgetPaint
 			dc, _, _ := beginPaint.Call(window, uintptr(unsafe.Pointer(&paint)))
-			box := widgetRect{0, 0, width, height}
-			fillRect.Call(dc, uintptr(unsafe.Pointer(&box)), bg)
-			widgetGDI.NewProc("SetBkMode").Call(dc, 1)
-			draw(dc, bodyFont, "门店公告", 0xffca9d, 13, 33, 0x0820)
-			draw(dc, titleFont, title, 0xfbf6f3, 39, 66, 0x8820)
-			draw(dc, bodyFont, body, 0xebe1d9, 74, 158, 0x0810|0x40000)
+			mem, _, _ := createDC.Call(dc)
+			buffer, _, _ := createBitmap.Call(dc, uintptr(width), uintptr(height))
+			if mem != 0 && buffer != 0 {
+				old, _, _ := widgetSelect.Call(mem, buffer)
+				paintCard(mem)
+				copyCanvas.Call(dc, 0, 0, uintptr(width), uintptr(height), mem, 0, 0, 0x00cc0020)
+				widgetSelect.Call(mem, old)
+			} else {
+				paintCard(dc)
+			}
+			if buffer != 0 {
+				deleteObject.Call(buffer)
+			}
+			if mem != 0 {
+				deleteDC.Call(mem)
+			}
 			endPaint.Call(window, uintptr(unsafe.Pointer(&paint)))
 			return 0
+		case 0x0014: // WM_ERASEBKGND
+			return 1
 		case 0x0021: // WM_MOUSEACTIVATE
-			return 3
+			return 4
+		case 0x0084: // WM_NCHITTEST
+			return ^uintptr(0)
 		case 0x0113: // WM_TIMER
 			refresh(window)
 			return 0

@@ -327,7 +327,7 @@ onUnmounted(() => {
           :aria-pressed="page === 'announcements'"
           @click="page = 'announcements'"
         >
-          桌面公告
+          桌面广告
         </button>
       </nav>
     </div>

@@ -448,7 +448,12 @@ export class V2DeviceMonitorService {
       this.active(this.prisma, registered.activeDiagnosticId, now),
       (raw as { desktop?: unknown }).desktop === true
         ? this.announcements
-            .deliver(registered.storeId, registered.id, now)
+            .deliver(
+              registered.storeId,
+              registered.id,
+              now,
+              (raw as { desktopImages?: unknown }).desktopImages === true
+            )
             .catch(() => undefined)
         : undefined,
       this.writeFrames(registered.id, frames, now),

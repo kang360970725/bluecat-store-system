@@ -198,18 +198,26 @@ func wallpaperRequest(ctx context.Context, client *http.Client, method string, t
 	return client.Do(request)
 }
 
-func fetchWallpaper(ctx context.Context, client *http.Client, target *url.URL, root, token, device string) (string, error) {
+func fetchDesktopImage(ctx context.Context, client *http.Client, target *url.URL, token, device string, limit int64) ([]byte, string, error) {
 	response, err := wallpaperRequest(ctx, client, http.MethodGet, target, token, device, nil)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
 	digest := response.Header.Get("X-BlueCat-SHA256")
-	body, err := release.ReadResponse(response, wallpaperLimit)
+	body, err := release.ReadResponse(response, limit)
 	if err != nil {
-		return "", err
+		return nil, "", err
 	}
 	if !validDigest(digest) || digest != imageDigest(body) {
-		return "", errors.New("wallpaper checksum mismatch")
+		return nil, "", errors.New("desktop image checksum mismatch")
+	}
+	return body, digest, nil
+}
+
+func fetchWallpaper(ctx context.Context, client *http.Client, target *url.URL, root, token, device string) (string, error) {
+	body, digest, err := fetchDesktopImage(ctx, client, target, token, device, wallpaperLimit)
+	if err != nil {
+		return "", err
 	}
 	if err := writeAtomic(filepath.Join(root, digest+".jpg"), body); err != nil {
 		return "", err

@@ -1,9 +1,18 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import { request } from '@/api/http';
+import { computed, onUnmounted, ref, watch } from 'vue';
+import { API_BASE_URL, request } from '@/api/http';
 import { NSelect } from '@/components/Select';
+import { useAuthStore } from '@/stores/auth';
 
-type Entry = { title: string; body: string; start: string; end: string };
+type Entry = {
+  title: string;
+  body: string;
+  start: string;
+  end: string;
+  imageId?: string;
+};
+type Format = 'text' | 'image' | 'mixed';
+type DraftEntry = Entry & { format: Format };
 type Store = {
   id: string;
   name: string;
@@ -17,17 +26,28 @@ type Store = {
 type Saved = { entries: Entry[]; terminalIds: string[]; updatedAt: string };
 
 const props = defineProps<{ stores: Store[]; defaultStore: string | null }>();
+const auth = useAuthStore();
+const draftKey = `bluecat.deviceAdsDraft.${auth.user?.id ?? 'local'}`;
+const imagesPath = '/v2/device-monitor/announcements/images';
+const entries = ref<DraftEntry[]>(restoreDraft());
+const selected = ref(0);
 const storeId = ref(props.defaultStore);
-const entries = ref<Entry[]>([]);
 const scope = ref<'seats' | 'store'>('seats');
 const terminalIds = ref<string[]>([]);
-const selected = ref(0);
 const saved = ref<Saved | null>(null);
 const busy = ref(false);
+const uploading = ref(false);
 const loading = ref(false);
 const loaded = ref(false);
 const error = ref('');
+const imageError = ref('');
 const feedback = ref('');
+const preview = ref('');
+const fileInput = ref<HTMLInputElement>();
+const current = computed(() => entries.value[selected.value]);
+const visibleImage = computed(() =>
+  current.value?.format !== 'text' ? current.value?.imageId : undefined
+);
 const store = computed(() =>
   props.stores.find((item) => item.id === storeId.value)
 );
@@ -40,13 +60,19 @@ const seats = computed(
 const targetCount = computed(() =>
   scope.value === 'store' ? seats.value.length : terminalIds.value.length
 );
-const current = computed(() =>
-  loaded.value ? entries.value[selected.value] : undefined
-);
 const endpoint = (id: string) =>
   `/v2/device-monitor/stores/${encodeURIComponent(id)}/announcements`;
 let requestId = 0;
 
+function restoreDraft() {
+  try {
+    const data: unknown = JSON.parse(sessionStorage.getItem(draftKey) ?? '[]');
+    if (Array.isArray(data) && data.length <= 4) return data as DraftEntry[];
+  } catch {
+    // The editor remains usable when browser storage is unavailable.
+  }
+  return [];
+}
 function localDate(date: Date) {
   return new Date(+date - date.getTimezoneOffset() * 60_000)
     .toISOString()
@@ -55,6 +81,7 @@ function localDate(date: Date) {
 function addEntry() {
   const now = new Date();
   entries.value.push({
+    format: 'text',
     title: '',
     body: '',
     start: localDate(now),
@@ -62,19 +89,39 @@ function addEntry() {
   });
   selected.value = entries.value.length - 1;
 }
-function load(record: Saved | null) {
-  saved.value = record;
-  scope.value =
-    record?.entries.length && !record.terminalIds.length ? 'store' : 'seats';
-  terminalIds.value = record?.terminalIds ?? [];
-  entries.value =
-    record?.entries.map((item) => ({
-      ...item,
-      start: localDate(new Date(item.start)),
-      end: localDate(new Date(item.end))
-    })) ?? [];
+if (!entries.value.length) addEntry();
+watch(
+  entries,
+  (value) => {
+    try {
+      sessionStorage.setItem(draftKey, JSON.stringify(value));
+    } catch {
+      /* Ignore unavailable storage. */
+    }
+  },
+  { deep: true, flush: 'sync' }
+);
+
+function loadPublished() {
+  if (!saved.value?.entries.length || uploading.value) return;
+  if (
+    entries.value.some(
+      ({ title, body, imageId }) => title || body || imageId
+    ) &&
+    !window.confirm('用该门店已发布的广告替换左侧草稿？')
+  )
+    return;
+  entries.value = saved.value.entries.map((entry) => ({
+    ...entry,
+    format: !entry.imageId
+      ? 'text'
+      : entry.title || entry.body
+        ? 'mixed'
+        : 'image',
+    start: localDate(new Date(entry.start)),
+    end: localDate(new Date(entry.end))
+  }));
   selected.value = 0;
-  if (!entries.value.length) addEntry();
 }
 
 watch(
@@ -85,11 +132,14 @@ watch(
   },
   { immediate: true }
 );
+
 async function fetchAnnouncements(id: string | null) {
   const active = ++requestId;
   error.value = feedback.value = '';
   loaded.value = false;
-  load(null);
+  saved.value = null;
+  terminalIds.value = [];
+  scope.value = 'seats';
   if (!id) {
     loading.value = false;
     return;
@@ -98,7 +148,12 @@ async function fetchAnnouncements(id: string | null) {
   try {
     const result = await request<Saved | null>(endpoint(id));
     if (requestId === active) {
-      load(result);
+      saved.value = result;
+      scope.value =
+        result?.entries.length && !result.terminalIds.length
+          ? 'store'
+          : 'seats';
+      terminalIds.value = result?.terminalIds ?? [];
       loaded.value = true;
     }
   } catch (err) {
@@ -109,19 +164,91 @@ async function fetchAnnouncements(id: string | null) {
 }
 watch(storeId, fetchAnnouncements, { immediate: true });
 
+let generation = 0;
+watch(
+  visibleImage,
+  async (id, _old, cleanup) => {
+    const active = ++generation;
+    if (preview.value) URL.revokeObjectURL(preview.value);
+    preview.value = '';
+    if (!id) return;
+    const controller = new AbortController();
+    cleanup(() => controller.abort());
+    try {
+      const result = await fetch(
+        `${API_BASE_URL}${imagesPath}/${encodeURIComponent(id)}/preview`,
+        {
+          signal: controller.signal,
+          headers: { Authorization: `Bearer ${auth.accessToken}` }
+        }
+      );
+      if (!result.ok) throw new Error('图片预览加载失败');
+      const blob = await result.blob();
+      if (generation === active) preview.value = URL.createObjectURL(blob);
+    } catch (err) {
+      if (generation === active && !controller.signal.aborted)
+        imageError.value = (err as Error).message;
+    }
+  },
+  { immediate: true }
+);
+onUnmounted(() => {
+  ++generation;
+  if (preview.value) URL.revokeObjectURL(preview.value);
+});
+
+async function uploadImage(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  const entry = current.value;
+  if (!entry || !file || uploading.value) return;
+  imageError.value = '';
+  uploading.value = true;
+  try {
+    const form = new FormData();
+    form.set('name', file.name.slice(0, 100));
+    form.set('image', file);
+    const result = await request<{ id: string }>(imagesPath, {
+      method: 'POST',
+      body: form
+    });
+    entry.imageId = result.id;
+  } catch (err) {
+    imageError.value = (err as Error).message;
+  } finally {
+    uploading.value = false;
+  }
+}
+
 async function save(restore: boolean) {
   const id = storeId.value;
-  if (!id || busy.value || !loaded.value || (!restore && !targetCount.value))
+  if (
+    !id ||
+    busy.value ||
+    !loaded.value ||
+    (!restore && (!targetCount.value || uploading.value))
+  )
     return;
-  if (restore && !window.confirm('撤回该门店当前的桌面公告？')) return;
+  if (restore && !window.confirm('撤回该门店当前投放的广告？')) return;
+  if (
+    !restore &&
+    saved.value?.entries.length &&
+    !window.confirm('用当前草稿替换该门店正在投放的广告？')
+  )
+    return;
   error.value = feedback.value = '';
   busy.value = true;
   try {
     const payload = restore
       ? []
       : entries.value.map((item) => {
-          if (!item.title.trim() || !item.body.trim())
-            throw new Error('请填写每条公告的标题和正文');
+          const title = item.format === 'image' ? '' : item.title.trim();
+          const body = item.format === 'image' ? '' : item.body.trim();
+          if (item.format !== 'image' && (!title || !body))
+            throw new Error('请填写文字或图文广告的标题和正文');
+          if (item.format !== 'text' && !item.imageId)
+            throw new Error('请先上传广告图片');
           const start = new Date(item.start);
           const end = new Date(item.end);
           if (
@@ -129,12 +256,13 @@ async function save(restore: boolean) {
             !Number.isFinite(+end) ||
             end <= start
           )
-            throw new Error('每条公告的结束时间必须晚于开始时间');
+            throw new Error('每条广告的结束时间必须晚于开始时间');
           return {
-            title: item.title.trim(),
-            body: item.body.trim(),
+            title,
+            body,
             start: start.toISOString(),
-            end: end.toISOString()
+            end: end.toISOString(),
+            ...(item.format !== 'text' ? { imageId: item.imageId } : {})
           };
         });
     const result = await request<Saved>(endpoint(id), {
@@ -147,10 +275,10 @@ async function save(restore: boolean) {
       })
     });
     if (storeId.value === id) {
-      load(result);
+      saved.value = result;
       feedback.value = restore
-        ? '公告已撤回'
-        : '公告已保存，在线终端将在下次通信时获取';
+        ? '已撤回投放，草稿仍保留'
+        : '广告已发布，在线终端将在下次通信时获取';
     }
   } catch (err) {
     if (storeId.value === id) error.value = (err as Error).message;
@@ -161,26 +289,26 @@ async function save(restore: boolean) {
 </script>
 
 <template>
-  <section class="announcement-workspace" aria-label="桌面公告">
+  <section class="announcement-workspace" aria-label="桌面广告">
     <header>
-      <h2>桌面公告</h2>
-      <p>每家门店最多 4 条，终端在桌面轮播当前有效的公告</p>
+      <h2>桌面广告</h2>
+      <p>每家门店最多投放 4 条，可轮播文字、图片或图文广告</p>
     </header>
     <n-alert v-if="error" type="error">{{ error }}</n-alert>
     <n-alert v-if="feedback" type="success">{{ feedback }}</n-alert>
     <div class="announcement-layout">
       <section class="announcement-panel">
         <div class="announcement-toolbar">
-          <h3>公告内容</h3>
+          <h3>广告内容</h3>
           <n-button
             size="small"
             secondary
-            :disabled="entries.length >= 4 || !loaded || busy"
+            :disabled="entries.length >= 4 || busy"
             @click="addEntry"
             >添加一条</n-button
           >
         </div>
-        <div v-if="entries.length > 1" class="entry-tabs" aria-label="切换公告">
+        <div v-if="entries.length > 1" class="entry-tabs" aria-label="切换广告">
           <n-button
             v-for="(item, index) in entries"
             :key="index"
@@ -188,28 +316,43 @@ async function save(restore: boolean) {
             :type="selected === index ? 'primary' : 'default'"
             :aria-pressed="selected === index"
             @click="selected = index"
-            >{{ item.title || `公告 ${index + 1}` }}</n-button
+            >{{ item.title || `广告 ${index + 1}` }}</n-button
           >
         </div>
-        <n-spin v-if="loading" size="small" aria-label="加载门店公告" />
-        <n-button
-          v-else-if="storeId && !loaded"
-          secondary
-          @click="fetchAnnouncements(storeId)"
-          >重新加载</n-button
-        >
-        <template v-else-if="loaded && current">
-          <label
+        <template v-if="current">
+          <n-radio-group v-model:value="current.format" aria-label="广告样式">
+            <n-radio-button value="text">文字</n-radio-button>
+            <n-radio-button value="image">图片</n-radio-button>
+            <n-radio-button value="mixed">图文</n-radio-button>
+          </n-radio-group>
+          <div v-if="current.format !== 'text'" class="entry-tabs">
+            <input
+              ref="fileInput"
+              type="file"
+              hidden
+              accept="image/jpeg,image/png"
+              @change="uploadImage"
+            />
+            <n-button
+              secondary
+              :loading="uploading"
+              @click="fileInput?.click()"
+              >{{ current.imageId ? '更换图片' : '选择图片' }}</n-button
+            >
+            <small>JPG 或 PNG · 最大 8 MB</small>
+          </div>
+          <n-alert v-if="imageError" type="error">{{ imageError }}</n-alert>
+          <label v-if="current.format !== 'image'"
             >标题
             <n-input
               v-model:value="current.title"
               maxlength="48"
               show-count
               placeholder="例如 周末开黑活动"
-              aria-label="公告标题"
+              aria-label="广告标题"
             />
           </label>
-          <label
+          <label v-if="current.format !== 'image'"
             >正文
             <n-input
               v-model:value="current.body"
@@ -217,7 +360,7 @@ async function save(restore: boolean) {
               :rows="3"
               maxlength="120"
               show-count
-              aria-label="公告正文"
+              aria-label="广告正文"
             />
           </label>
           <div class="timing">
@@ -231,6 +374,7 @@ async function save(restore: boolean) {
           <small>时间使用当前浏览器时区</small>
           <n-button
             v-if="entries.length > 1"
+            :disabled="uploading"
             text
             @click="
               entries.splice(selected, 1);
@@ -244,10 +388,15 @@ async function save(restore: boolean) {
         <section class="announcement-panel">
           <h3>桌面预览</h3>
           <div class="desktop-preview">
-            <article>
-              <small>门店公告</small>
-              <strong>{{ current?.title || '公告标题' }}</strong>
-              <p>{{ current?.body || '公告正文会显示在这里' }}</p>
+            <article :data-format="current?.format">
+              <img v-if="preview" :src="preview" alt="广告图片预览" />
+              <small v-else-if="current?.format !== 'text'"
+                >选择图片后预览</small
+              >
+              <div v-if="current?.format !== 'image'" class="preview-copy">
+                <strong>{{ current?.title || '广告标题' }}</strong>
+                <p>{{ current?.body || '广告正文' }}</p>
+              </div>
             </article>
           </div>
         </section>
@@ -258,7 +407,7 @@ async function save(restore: boolean) {
             :options="
               stores.map(({ id: value, name: label }) => ({ label, value }))
             "
-            aria-label="公告门店"
+            aria-label="广告门店"
             placeholder="选择营业门店"
             :disabled="busy"
           />
@@ -271,21 +420,36 @@ async function save(restore: boolean) {
             v-model:value="terminalIds"
             :options="seats"
             multiple
-            aria-label="公告机位"
+            aria-label="广告机位"
             placeholder="选择已配对机位"
           />
-          <small>当前选择 {{ targetCount }} 台机位</small>
+          <small>当前选择 {{ targetCount }} 台机位。切换门店会保留草稿。</small>
+          <n-spin v-if="loading" size="small" aria-label="加载门店投放设置" />
+          <n-button
+            v-else-if="storeId && !loaded"
+            secondary
+            @click="fetchAnnouncements(storeId)"
+            >重新加载投放设置</n-button
+          >
+          <n-button
+            v-else-if="saved?.entries.length"
+            text
+            :disabled="uploading || busy"
+            @click="loadPublished"
+          >
+            载入该店已发布内容
+          </n-button>
           <div class="release-actions">
             <n-button
               :disabled="!saved?.entries.length || busy || loading"
               @click="save(true)"
-              >撤回公告</n-button
+              >撤回投放</n-button
             >
             <n-button
               type="primary"
-              :disabled="!targetCount || busy || !loaded"
+              :disabled="!targetCount || busy || !loaded || uploading"
               @click="save(false)"
-              >发布公告</n-button
+              >发布广告</n-button
             >
           </div>
         </section>
@@ -389,6 +553,32 @@ label {
   display: grid;
   gap: 5px;
   overflow-wrap: anywhere;
+}
+.desktop-preview img {
+  width: 100%;
+  max-height: 168px;
+  object-fit: contain;
+  background: #0d1d33;
+  border-radius: 4px;
+}
+.desktop-preview article[data-format='mixed'] {
+  grid-template-columns: 42% minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+.preview-copy {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+.preview-copy strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.desktop-preview article[data-format='image'] {
+  padding: 5px;
+  border-left: 0;
 }
 .desktop-preview article small {
   color: #9dcaff;
