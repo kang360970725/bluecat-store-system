@@ -89,6 +89,7 @@ func (u *uploader) run(ctx context.Context, root string, cfg config, device stri
 	normalPhase := time.Duration(1+crc32.ChecksumIEEE([]byte("normal:"+device))%phaseSlots) * heartbeatInterval
 	nextNormal := started.Add(phase + normalPhase)
 	var nextHeartbeat, lastError time.Time
+	connected := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -130,7 +131,13 @@ func (u *uploader) run(ctx context.Context, root string, cfg config, device stri
 				batch = append(batch, normal[:normalCount]...)
 			}
 			frameCount := min(len(frameQueue), 6)
-			status, err := u.send(ctx, client, cfg, device, batch, frameQueue[:frameCount])
+			status, err := u.send(ctx, client, root, cfg, device, batch, frameQueue[:frameCount])
+			if err == nil && !connected {
+				logActivity(root, "通信", "后台已确认终端上报")
+			} else if err != nil && connected {
+				logActivity(root, "通信", "终端上报失败，等待重试")
+			}
+			connected = err == nil
 			if err == nil || status == http.StatusBadRequest {
 				if normalCount > 0 && normalCount == len(normal) {
 					nextNormal = now.Add(normalInterval - 500*time.Millisecond)
@@ -151,7 +158,7 @@ func (u *uploader) run(ctx context.Context, root string, cfg config, device stri
 	}
 }
 
-func (u *uploader) send(ctx context.Context, client *http.Client, cfg config, device string, points []devicePoint, frames []frameWindow) (int, error) {
+func (u *uploader) send(ctx context.Context, client *http.Client, root string, cfg config, device string, points []devicePoint, frames []frameWindow) (int, error) {
 	body, err := json.Marshal(struct {
 		Schema        int           `json:"schema"`
 		Device        string        `json:"device"`
@@ -205,10 +212,31 @@ func (u *uploader) send(ctx context.Context, client *http.Client, cfg config, de
 	} else {
 		lease = nil
 	}
-	u.control.Store(lease)
-	u.wallpaper.Store(result.Data.Wallpaper)
+	previousDiagnostic := u.control.Swap(lease)
+	if lease != nil && (previousDiagnostic == nil || previousDiagnostic.ID != lease.ID) {
+		logActivity(root, "诊断", "收到远程诊断指令")
+	} else if lease == nil && previousDiagnostic != nil {
+		logActivity(root, "诊断", "远程诊断已结束")
+	}
+	wallpaper := result.Data.Wallpaper
+	previousWallpaper := u.wallpaper.Swap(wallpaper)
+	if wallpaper != nil && (previousWallpaper == nil || previousWallpaper.Revision != wallpaper.Revision) {
+		message := "收到更换壁纸指令"
+		if wallpaper.AssetID == nil {
+			message = "收到恢复壁纸指令"
+		}
+		logActivity(root, "壁纸", message)
+	}
 	if result.Data.Announcements != nil {
-		u.announcements.Store(makeDesktopAnnouncements(started, result.Data.Announcements))
+		ads := makeDesktopAnnouncements(started, result.Data.Announcements)
+		previous := u.announcements.Swap(ads)
+		if !sameAdContent(previous, ads) {
+			if len(ads.Entries) == 0 {
+				logActivity(root, "桌面广告", "当前桌面投放已撤回或到期")
+			} else {
+				logActivity(root, "桌面广告", fmt.Sprintf("收到桌面广告，共 %d 条", len(ads.Entries)))
+			}
+		}
 	}
 	return status, nil
 }

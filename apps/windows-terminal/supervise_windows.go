@@ -168,7 +168,7 @@ func supervise(ctx context.Context, root string, cfg config) error {
 	var candidateManifest release.Manifest
 	var lastPoll, lastSample time.Time
 	nextPoll := time.Now().Add(time.Duration(crc32.ChecksumIEEE([]byte(cfg.Seat))%180) * time.Second)
-	var deferredSequence uint64
+	var deferredSequence, lastStagedSequence uint64
 	maxSilence := time.Duration(2*cfg.SampleSeconds+15) * time.Second
 	for ctx.Err() == nil {
 		if w == nil {
@@ -205,6 +205,9 @@ func supervise(ctx context.Context, root string, cfg config) error {
 			candidateManifest = result.manifest
 			if result.err != nil && ctx.Err() == nil {
 				logEvent(root, "update download or verification failed: "+result.err.Error())
+			} else if result.manifest.Sequence != 0 && result.manifest.Sequence != lastStagedSequence {
+				lastStagedSequence = result.manifest.Sequence
+				logEvent(root, fmt.Sprintf("update %d (%s) verified and ready for maintenance", result.manifest.Sequence, result.manifest.Version))
 			}
 		case <-w.pulse:
 			lastSample = time.Now()

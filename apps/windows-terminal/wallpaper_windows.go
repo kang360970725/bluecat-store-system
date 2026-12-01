@@ -44,7 +44,7 @@ func wallpaperManager(ctx context.Context, root string, cfg config, device strin
 	}}
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
-	var public, savedRevision, digest, appliedUser, appliedRevision, reported string
+	var public, savedRevision, digest, appliedUser, appliedRevision, reported, logged string
 	for {
 		select {
 		case <-ctx.Done():
@@ -90,6 +90,11 @@ func wallpaperManager(ctx context.Context, root string, cfg config, device strin
 				continue
 			}
 			key := task.Revision + ":" + status
+			if key != logged {
+				stateText := map[string]string{"waiting": "等待桌面用户登录", "applied": "壁纸已在桌面应用", "failed": "壁纸应用失败，等待重试"}
+				logActivity(root, "壁纸", stateText[status])
+				logged = key
+			}
 			if key == reported {
 				continue
 			}

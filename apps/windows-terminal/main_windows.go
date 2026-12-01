@@ -12,12 +12,13 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/windows/svc"
 )
 
-var version = "0.5.1"
+var version = "0.5.2"
 
 const serviceName = "BlueCatWindowsTerminal"
 
@@ -264,15 +265,24 @@ func appendJSON(path string, value any) error {
 	return errors.Join(writeErr, file.Close())
 }
 
+var localLogMutex sync.Mutex
+
 func logEvent(root, message string) {
-	path := filepath.Join(root, "service.jsonl")
+	appendLocalEvent(root, "service.jsonl", "service.previous.jsonl", "", message)
+}
+
+func logActivity(root, category, message string) {
+	appendLocalEvent(root, localActivityFile, localActivityPrevious, category, message)
+}
+
+func appendLocalEvent(root, name, previous, category, message string) {
+	localLogMutex.Lock()
+	defer localLogMutex.Unlock()
+	path := filepath.Join(root, name)
 	if info, err := os.Stat(path); err == nil && info.Size() >= 256<<10 {
-		_ = os.Rename(path, filepath.Join(root, "service.previous.jsonl"))
+		_ = os.Rename(path, filepath.Join(root, previous))
 	}
-	_ = appendJSON(path, struct {
-		At    time.Time `json:"at"`
-		Event string    `json:"event"`
-	}{time.Now().UTC(), message})
+	_ = appendJSON(path, localEvent{At: time.Now().UTC(), Category: category, Event: message})
 }
 
 func writeAtomic(path string, data []byte) error {

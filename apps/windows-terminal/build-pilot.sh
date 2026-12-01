@@ -18,10 +18,12 @@ if [[ ! -s dist/pilot-windows-amd64/PresentMon-LICENSE.txt ]]; then
 fi
 (cd dist/pilot-windows-amd64 && printf '%s\n' '364e5d98d4d134bd54dd25c22ed2ca2f4883f8bc3ed6502bee0c151e3436d30c  PresentMon.exe' | shasum -a 256 -c)
 export GOOS=windows GOARCH=amd64 CGO_ENABLED=0
-go build -trimpath -ldflags="-s -w -X main.version=${BLUECAT_VERSION:-0.5.1}" \
+go build -trimpath -ldflags="-s -w -X main.version=${BLUECAT_VERSION:-0.5.2}" \
   -o dist/pilot-windows-amd64/bluecat-terminal.exe .
-go build -trimpath -tags pilotsetup -ldflags="-s -w -X main.version=${BLUECAT_VERSION:-0.5.1}" \
+go build -trimpath -tags pilotsetup -ldflags="-s -w -X main.version=${BLUECAT_VERSION:-0.5.2}" \
   -o dist/BlueCat-Terminal-Setup-x64.exe .
+go build -trimpath -tags pilotlogs -ldflags="-s -w" \
+  -o dist/BlueCat-Terminal-LocalLogs-x64.exe .
 cp Install-Pilot.ps1 Uninstall-Pilot.ps1 config.example.json PILOT.md dist/pilot-windows-amd64/
 cd dist/pilot-windows-amd64
 tar -a -cf ../bluecat-windows-terminal-pilot-x64.zip \
@@ -29,3 +31,4 @@ tar -a -cf ../bluecat-windows-terminal-pilot-x64.zip \
 cd ..
 shasum -a 256 bluecat-windows-terminal-pilot-x64.zip > bluecat-windows-terminal-pilot-x64.zip.sha256
 shasum -a 256 BlueCat-Terminal-Setup-x64.exe > BlueCat-Terminal-Setup-x64.exe.sha256
+shasum -a 256 BlueCat-Terminal-LocalLogs-x64.exe > BlueCat-Terminal-LocalLogs-x64.exe.sha256

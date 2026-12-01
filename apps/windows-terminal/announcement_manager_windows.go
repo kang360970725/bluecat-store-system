@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -30,6 +31,7 @@ func announcementManager(ctx context.Context, root string, cfg config, device st
 	var directory, sessionUser string
 	var session uint32
 	var previous []byte
+	var preparedAds *desktopAnnouncements
 	var process windows.Handle
 	var published bool
 	var nextLaunch time.Time
@@ -47,6 +49,7 @@ func announcementManager(ctx context.Context, root string, cfg config, device st
 			}
 		}
 		previous = nil
+		preparedAds = nil
 		stop()
 		if directory != "" && len(retry) > 0 {
 			pruneAdImages(directory, retry, nil)
@@ -121,6 +124,10 @@ func announcementManager(ctx context.Context, root string, cfg config, device st
 					}
 					published, previous = true, raw
 					pruneAdImages(directory, retry, keep)
+					if len(display.Entries) != 0 && !sameAdContent(preparedAds, display) {
+						logActivity(root, "桌面广告", fmt.Sprintf("桌面广告素材已就绪，共 %d 条", len(display.Entries)))
+					}
+					preparedAds = display
 				}
 				if len(display.Entries) == 0 {
 					return nil
