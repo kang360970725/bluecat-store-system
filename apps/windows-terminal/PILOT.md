@@ -7,7 +7,9 @@
 1. 超级管理员在「系统管理 → 设备运维」选择 23 店，按实际机位生成独立配对凭证。
 2. 核对 `BlueCat-Terminal-Setup-x64.exe` 的 SHA-256。双击运行并通过 Windows 管理员权限提示。
 3. 在安装窗口填写机位号，粘贴凭证并按 Enter。输入凭证时屏幕会隐藏字符。安装包已配置蓝猫线上 HTTPS 上报地址，自动更新默认关闭。
-4. 安装窗口确认本地服务和首条本地采样后，在后台确认该机位在线。已有终端的电脑先由网管核对原配置，安装器会保护现有安装。
+4. 安装窗口确认本地服务和首条本地采样后，在后台确认该机位在线。
+
+已安装的机位可直接运行 0.4.1 或更新的独立 EXE。安装器原地升级终端和 PresentMon，保留机位、配对凭证、设备 ID 和日志，无需重新配对。服务启动并输出新采样后才确认升级。失败时恢复旧程序和更新状态，并重新启动原来运行的服务。请在机位空闲时运行，终端服务会短暂重启。
 
 当前试点 EXE 未使用 Windows Authenticode 签名，可能遇到 Windows 的应用信誉提示。Win32 安装流程需在 23 店真机验收。ZIP 仍提供可配置的 PowerShell 安装和卸载脚本。
 
@@ -74,7 +76,7 @@ go run ./cmd/publish-release -key /secure/bluecat-pilot.key \
 
 将 `worker-2.exe` 先上传至受控 HTTPS 目录，校验下载后的 SHA-256，再原子替换同目录的 `pilot.json`。序号在同一渠道内递增。先更新 23 店试点渠道并验证，扩大范围时使用独立的正式渠道目录。发布私钥只在受控签名环境使用，客机配置的是公钥。
 
-首次启用时，PowerShell 安装可传入 `-ManifestUrl`、`-UpdatePublicKey` 和 `-MaintenanceHourLocal`。独立 EXE 新装或已有安装，由网管在受保护的 `config.json` 更新 `updates.manifestUrl`、`updates.publicKey` 和 `updates.maintenanceHourLocal` 后重启 `BlueCatWindowsTerminal`。已有 0.2 或 0.3 终端切换到 0.4 前，从可信的 0.4 安装 ZIP 将 `PresentMon.exe` 和 `PresentMon-LICENSE.txt` 拷入受保护安装目录。保留原机位配置、配对凭证、设备 ID 和更新状态。已有安装目录也需保存在无盘平台的持久化层，否则重启会回到镜像里的版本。
+首次启用时，PowerShell 安装可传入 `-ManifestUrl`、`-UpdatePublicKey` 和 `-MaintenanceHourLocal`。独立 EXE 新装或已有安装，由网管在受保护的 `config.json` 更新 `updates.manifestUrl`、`updates.publicKey` 和 `updates.maintenanceHourLocal` 后重启 `BlueCatWindowsTerminal`。已安装终端可运行 0.4.1 独立 EXE 原地升级并补齐 PresentMon。保留原机位配置、配对凭证、设备 ID 和更新状态。已有安装目录也需保存在无盘平台的持久化层，否则重启会回到镜像里的版本。
 
 关闭自动检查时清空清单 URL，保留公钥以继续校验当前已安装版本。签名发布渠道和终端公钥需要预配置后才会自动更新。
 

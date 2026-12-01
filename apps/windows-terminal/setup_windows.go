@@ -83,19 +83,20 @@ func configureAndInstall(self string, input *bufio.Reader) error {
 		return fmt.Errorf("无法连接 Windows 服务管理器: %w", err)
 	}
 	defer manager.Disconnect()
-	existing, err := manager.OpenService(serviceName)
-	if err == nil {
-		existing.Close()
-		return errors.New("这台电脑已安装蓝猫终端")
-	}
-	if !errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
-		return fmt.Errorf("无法检查现有服务: %w", err)
-	}
 	programFiles, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, windows.KF_FLAG_DEFAULT)
 	if err != nil {
 		return fmt.Errorf("无法找到 Program Files: %w", err)
 	}
 	root := filepath.Join(programFiles, "BlueCatWindowsTerminal")
+	existing, err := manager.OpenService(serviceName)
+	if err == nil {
+		defer existing.Close()
+		fmt.Println("检测到已安装的蓝猫终端，正在保留机位配置并升级…")
+		return upgradeTerminal(existing, self, root)
+	}
+	if !errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return fmt.Errorf("无法检查现有服务: %w", err)
+	}
 	if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
 		if err != nil {
 			return err
