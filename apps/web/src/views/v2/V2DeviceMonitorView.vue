@@ -157,7 +157,11 @@ const healthLabels = {
   normal: '已测指标未见异常',
   attention: '发现异常信号',
   insufficient: '数据不足',
-  offline: '机位失联'
+  offline: '机位离线'
+} as const;
+const healthMessages = {
+  awaiting_samples: '等待首批监控样本，日常数据默认每 3 分钟批量上报。',
+  stale_samples: '最近一批监控样本已过期，等待终端上报新数据。'
 } as const;
 const healthColors = {
   normal: 'success',
@@ -729,6 +733,9 @@ onUnmounted(() => {
               · {{ format.format(Date.parse(health.from)) }} 至
               {{ format.format(Date.parse(health.to)) }}</span
             >
+          </p>
+          <p v-if="health.reason" class="muted">
+            {{ healthMessages[health.reason] }}
           </p>
           <p v-if="health.missing.length" class="muted">
             未完成检查：{{ health.missing.join('、') }}

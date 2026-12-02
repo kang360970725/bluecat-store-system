@@ -1,4 +1,5 @@
 import { DEVICE_OFFLINE_MS } from './device-access';
+import { MINUTE } from './device-retention-policy';
 import type {
   DeviceHealthAssessment,
   DeviceHealthFinding,
@@ -18,7 +19,9 @@ type Check = Omit<DeviceHealthFinding, 'evidence'> & {
   coveredByAnomaly?: string;
 };
 
-const RECENT_MS = 15 * 60_000;
+const RECENT_MS = 15 * MINUTE;
+const MAX_NORMAL_UPLOAD_MS = 3 * MINUTE;
+const UPLOAD_GRACE_MS = 20_000;
 const cpu: MetricReader = (p) => p.cpuPercent;
 const memory: MetricReader = (p) => p.memoryPercent;
 const gpuTemp: MetricReader = (p) => p.gpuTemperatureC;
@@ -202,7 +205,7 @@ export function assessDeviceHealth(
       findings: [
         {
           code: 'offline',
-          title: '机位失联',
+          title: '机位离线',
           evidence: '超过 90 秒未收到终端上报。',
           possibleCause: '客机关机、终端服务停止或网络中断。',
           nextCheck: '检查客机是否开机、Windows 服务状态和到管理后台的网络。'
@@ -210,11 +213,20 @@ export function assessDeviceHealth(
       ]
     };
   }
-  if (
-    scope === 'recent' &&
-    (!options.enabled || !latest || +now - +latest.at > 120_000)
-  )
-    return { ...base, status: 'insufficient' };
+  if (scope === 'recent') {
+    if (!options.enabled) return { ...base, status: 'insufficient' };
+    if (!latest)
+      return { ...base, status: 'insufficient', reason: 'awaiting_samples' };
+    // A regular batch can arrive with its latest sample already one interval old.
+    const intervalSeconds = Math.min(
+      60,
+      Math.max(5, latest.payload.intervalSeconds ?? 10)
+    );
+    const freshnessMs =
+      MAX_NORMAL_UPLOAD_MS + intervalSeconds * 1000 + UPLOAD_GRACE_MS;
+    if (+now - +latest.at > freshnessMs)
+      return { ...base, status: 'insufficient', reason: 'stale_samples' };
+  }
 
   const trigger = points.find(
     (point) => point.kind === 'anomaly' && point.trigger

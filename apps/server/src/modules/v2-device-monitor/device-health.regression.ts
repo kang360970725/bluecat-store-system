@@ -29,6 +29,19 @@ function point(
 const healthy = [point(1, { gpuUsagePercent: 100 }), point(11), point(21)];
 assert.equal(assessDeviceHealth(healthy, options).status, 'normal');
 assert.ok(assessDeviceHealth(healthy, options).missing.includes('显卡温度'));
+for (const age of [121, 180, 190, 210]) {
+  const batch = [age, age + 10, age + 20].map((second) => point(second));
+  assert.equal(assessDeviceHealth(batch, options).status, 'normal');
+}
+const staleBatch = [211, 221, 231].map((second) => point(second));
+const stale = assessDeviceHealth(staleBatch, options);
+assert.equal(stale.status, 'insufficient');
+assert.equal(stale.reason, 'stale_samples');
+assert.equal(assessDeviceHealth([], options).reason, 'awaiting_samples');
+const slowBatch = [239, 299, 359].map((second) =>
+  point(second, { intervalSeconds: 60 })
+);
+assert.equal(assessDeviceHealth(slowBatch, options).status, 'normal');
 assert.equal(
   assessDeviceHealth(
     [point(1, { cpuPercent: 100 }), point(11), point(21)],
@@ -51,13 +64,12 @@ assert.equal(
   assessDeviceHealth(hot, { ...options, deviceId: 'replacement' }).status,
   'insufficient'
 );
-assert.equal(
-  assessDeviceHealth(healthy, {
-    ...options,
-    lastSeenAt: new Date(+now - 90_000)
-  }).status,
-  'offline'
-);
+const offline = assessDeviceHealth(healthy, {
+  ...options,
+  lastSeenAt: new Date(+now - 90_000)
+});
+assert.equal(offline.status, 'offline');
+assert.equal(offline.findings[0]?.title, '机位离线');
 const net = (rate: number) => ({ network: { receiveLinkBps: rate } });
 const link = [
   point(1, net(1e8)),

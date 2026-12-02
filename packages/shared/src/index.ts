@@ -88,6 +88,7 @@ export type DeviceHealthFinding = {
 export type DeviceHealthAssessment = {
   scope: 'recent' | 'capture';
   status: 'normal' | 'attention' | 'insufficient' | 'offline';
+  reason?: 'awaiting_samples' | 'stale_samples';
   from: string | null;
   to: string | null;
   sampleCount: number;
