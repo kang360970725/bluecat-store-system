@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
 	"testing"
 )
 
@@ -37,5 +38,40 @@ func TestMergePilotUpdateSettingsPreservesMachineConfig(t *testing.T) {
 	settings.PublicKey = "different-key"
 	if _, _, err := mergePilotUpdateSettings(output, settings); err == nil {
 		t.Fatal("a different trust key was accepted")
+	}
+}
+
+func TestMergePilotPublicProbePreservesExistingConfig(t *testing.T) {
+	raw := []byte(`{"seat":"001","publicProbe":"","management":{"token":"fixture"},"updates":{"maintenanceHourLocal":7},"future":true}`)
+	output, changed, err := mergePilotPublicProbe(raw)
+	if err != nil || !changed {
+		t.Fatalf("public probe not applied: %v", err)
+	}
+	var before, after map[string]json.RawMessage
+	if json.Unmarshal(raw, &before) != nil || json.Unmarshal(output, &after) != nil {
+		t.Fatal("configuration not readable")
+	}
+	var target string
+	if json.Unmarshal(after["publicProbe"], &target) != nil || target != "doh.pub:443" {
+		t.Fatalf("unexpected probe target %q", target)
+	}
+	delete(before, "publicProbe")
+	delete(after, "publicProbe")
+	if !maps.EqualFunc(before, after, func(left, right json.RawMessage) bool {
+		var a, b any
+		if json.Unmarshal(left, &a) != nil || json.Unmarshal(right, &b) != nil {
+			return false
+		}
+		encodedA, _ := json.Marshal(a)
+		encodedB, _ := json.Marshal(b)
+		return string(encodedA) == string(encodedB)
+	}) {
+		t.Fatal("public probe setup changed unrelated configuration")
+	}
+	if _, changed, err := mergePilotPublicProbe(output); err != nil || changed {
+		t.Fatalf("reapplying probe must be a no-op: %v", err)
+	}
+	if _, _, err := mergePilotPublicProbe([]byte(`{"publicProbe":"custom.example:443"}`)); err == nil {
+		t.Fatal("an existing custom probe was overwritten")
 	}
 }

@@ -1,4 +1,4 @@
-//go:build windows && (pilotsetup || pilotenroll)
+//go:build windows && (pilotsetup || pilotenroll || pilotprobe)
 
 package main
 

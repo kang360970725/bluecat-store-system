@@ -24,6 +24,8 @@ go build -trimpath -tags pilotsetup -ldflags="-s -w -X main.version=${BLUECAT_VE
   -o dist/BlueCat-Terminal-Setup-x64.exe .
 go build -trimpath -tags pilotlogs -ldflags="-s -w" \
   -o dist/BlueCat-Terminal-LocalLogs-x64.exe .
+go build -trimpath -tags pilotprobe -ldflags="-s -w" \
+  -o dist/BlueCat-Terminal-Enable-PublicProbe-x64.exe .
 cp Install-Pilot.ps1 Uninstall-Pilot.ps1 config.example.json PILOT.md dist/pilot-windows-amd64/
 cd dist/pilot-windows-amd64
 tar -a -cf ../bluecat-windows-terminal-pilot-x64.zip \
@@ -32,3 +34,4 @@ cd ..
 shasum -a 256 bluecat-windows-terminal-pilot-x64.zip > bluecat-windows-terminal-pilot-x64.zip.sha256
 shasum -a 256 BlueCat-Terminal-Setup-x64.exe > BlueCat-Terminal-Setup-x64.exe.sha256
 shasum -a 256 BlueCat-Terminal-LocalLogs-x64.exe > BlueCat-Terminal-LocalLogs-x64.exe.sha256
+shasum -a 256 BlueCat-Terminal-Enable-PublicProbe-x64.exe > BlueCat-Terminal-Enable-PublicProbe-x64.exe.sha256
