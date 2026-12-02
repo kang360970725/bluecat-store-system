@@ -109,7 +109,7 @@ func showDesktopAnnouncements() error {
 	var shown bool
 	var current desktopAnnouncement
 	var content desktopAnnouncements
-	var bitmap *widgetImage
+	var adImage widgetAdImage
 	var rotationStart time.Time
 	width, height := pixel(360), pixel(170)
 	draw := func(dc, typ uintptr, text string, color uintptr, left, top, bottom int32, flags uintptr) {
@@ -156,12 +156,7 @@ func showDesktopAnnouncements() error {
 		}
 		item := active[(now.Sub(rotationStart)/(10*time.Second))%time.Duration(len(active))]
 		changed := current.Title != item.Title || current.Body != item.Body || current.ImageID != item.ImageID
-		if item.ImageID != current.ImageID {
-			bitmap = nil
-			if adImageID.MatchString(item.ImageID) {
-				bitmap = loadWidgetImage(filepath.Join(directory, "ad-"+item.ImageID+".jpg"))
-			}
-		}
+		changed = adImage.refresh(directory, item.ImageID, now) || changed
 		current = item
 		if changed {
 			invalidate.Call(window, 0, 0)
@@ -177,7 +172,7 @@ func showDesktopAnnouncements() error {
 		fillRect.Call(dc, uintptr(unsafe.Pointer(&box)), bg)
 		setBackground.Call(dc, 1)
 		left := int32(17)
-		if bitmap != nil {
+		if bitmap := adImage.bitmap; bitmap != nil {
 			imageRight := width - pixel(8)
 			if current.Title != "" || current.Body != "" {
 				left, imageRight = 155, pixel(143)

@@ -18,7 +18,7 @@ import (
 	"golang.org/x/sys/windows/svc"
 )
 
-var version = "0.5.3"
+var version = "0.5.4"
 
 const serviceName = "BlueCatWindowsTerminal"
 
