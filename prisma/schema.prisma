@@ -715,6 +715,8 @@ model V2OrganizationEmployment {
   updatedBy      String?                @map("updated_by")
   deletedAt      DateTime?              @map("deleted_at")
 
+  operationalTaskGroups V2OperationalTaskExecutorGroupMember[]
+
   @@index([employeeId, startedOn, endedOn])
   @@index([organizationId, positionId, endedOn])
   @@index([costStoreId, endedOn])
@@ -2566,12 +2568,16 @@ model V2OperationalTaskExecutorGroupMember {
   id           String                         @id @default(cuid())
   groupId      String                         @map("group_id")
   group        V2OperationalTaskExecutorGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
-  employmentId String                         @map("employment_id")
-  employment   V2Employment                   @relation(fields: [employmentId], references: [id], onDelete: Restrict)
+  employmentId String?                        @map("employment_id")
+  employment   V2Employment?                  @relation(fields: [employmentId], references: [id], onDelete: Restrict)
+  organizationEmploymentId String?             @map("organization_employment_id")
+  organizationEmployment V2OrganizationEmployment? @relation(fields: [organizationEmploymentId], references: [id], onDelete: Restrict, map: "v2_task_group_member_org_employment_fk")
   createdAt    DateTime                       @default(now()) @map("created_at")
   createdBy    String?                        @map("created_by")
 
   @@unique([groupId, employmentId])
+  @@unique([groupId, organizationEmploymentId], map: "v2_task_group_member_group_org_employment_key")
+  @@index([organizationEmploymentId], map: "v2_task_group_member_org_employment_idx")
   @@index([employmentId])
   @@map("v2_operational_task_executor_group_members")
 }
