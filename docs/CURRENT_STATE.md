@@ -28,6 +28,7 @@ Last updated: 2026-11-28
 - Position and level based compensation configuration.
 - Monthly payroll trial calculation and store-level summaries.
 - Historical cost correction/addition support and related duplicate-cost fixes.
+- 2026-12-04 development fix: the store cost tab opens on the current Shanghai month and matches displayed rows to the selected month before enabling edits. Effective recurring versions carry into new months and historical corrections stay scoped to their own month. Production December rows still need verification after an authorized release.
 - X Manager Bridge integration, business snapshots, mapping, synchronization, and health-status handling.
 - Production build and upload scripts plus Prisma migrations.
 

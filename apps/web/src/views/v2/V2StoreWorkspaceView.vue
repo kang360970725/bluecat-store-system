@@ -390,7 +390,7 @@
               ></n-tab-pane
             >
             <n-tab-pane name="costs" :tab="`成本费用 ${archive.costs.length}`"
-              ><tab-toolbar title="成本配置" @add="openEditor('cost')">
+              ><tab-toolbar title="成本配置">
                 <template #extra>
                   <label class="cost-month-control"
                     >成本月份
@@ -408,6 +408,13 @@
                     @click="resetCostMonth"
                     >返回本月</n-button
                   >
+                  <n-button
+                    type="primary"
+                    size="small"
+                    :disabled="!costMonthReady"
+                    @click="openEditor('cost')"
+                    >新增</n-button
+                  >
                 </template>
               </tab-toolbar>
               <n-alert
@@ -421,6 +428,7 @@
                 历史成本。修改将仅覆盖该月份，不影响当前月及后续月份，并要求填写修正原因。
               </n-alert>
               <record-list
+                v-if="costMonthReady"
                 :items="costDisplayItems"
                 empty="尚未配置成本"
                 :allow-remove="costMonth === realtimeMonth"
@@ -1641,16 +1649,22 @@ const redemptionPage = ref(1);
 const redemptionPageSize = ref(30);
 const redemptionStatus = ref('ALL');
 const redemptionKeyword = ref('');
-const actualCurrentMonth = new Date()
-  .toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' })
-  .slice(0, 7);
+function shanghaiMonth() {
+  const parts = new Intl.DateTimeFormat('en', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit'
+  }).formatToParts();
+  return `${parts.find((part) => part.type === 'year')?.value}-${parts.find((part) => part.type === 'month')?.value}`;
+}
+const actualCurrentMonth = shanghaiMonth();
 const routeMonth =
   typeof route.query.month === 'string' &&
   /^\d{4}-\d{2}$/.test(route.query.month)
     ? route.query.month
     : actualCurrentMonth;
 const currentMonth = ref(routeMonth);
-const costMonth = ref(currentMonth.value);
+const costMonth = ref(actualCurrentMonth);
 const realtimeMonth = actualCurrentMonth;
 const monthPanelOpen = ref(false);
 const monthPanelYear = ref(Number(currentMonth.value.slice(0, 4)));
@@ -1692,6 +1706,7 @@ const statusText = computed(() =>
     ? '营业中'
     : (archive.value?.store.status ?? '')
 );
+const costMonthReady = computed(() => archive.value?.costMonth === costMonth.value);
 const costDisplayItems = computed(
   () =>
     archive.value?.costs.map((item) => ({
@@ -2478,6 +2493,7 @@ async function generateSplit() {
   }
 }
 function openEditor(kind: string, item?: Record<string, unknown>) {
+  if (kind === 'cost' && !costMonthReady.value) return;
   editorKind.value = kind;
   Object.keys(form).forEach((key) => delete form[key]);
   const today = new Date().toISOString().slice(0, 10);
@@ -2496,7 +2512,8 @@ function openEditor(kind: string, item?: Record<string, unknown>) {
       method: 'FIXED',
       frequency: 'MONTHLY',
       fixedAmount: 0,
-      correctionReason: ''
+      correctionReason: '',
+      targetMonth: costMonth.value
     });
   if (kind === 'investment')
     Object.assign(form, { type: 'INITIAL', occurredOn: today, amount: 0 });
@@ -2546,6 +2563,10 @@ async function saveEditor() {
       });
     }
     if (editorKind.value === 'cost') {
+      if (form.targetMonth !== costMonth.value || shanghaiMonth() !== realtimeMonth) {
+        message.warning('成本月份已变化，请刷新页面后重新编辑');
+        return;
+      }
       if (
         !String(form.name ?? '').trim() ||
         !String(form.code ?? '').trim() ||
@@ -2554,23 +2575,17 @@ async function saveEditor() {
         message.warning('请填写成本名称、编码和类别');
         return;
       }
-      const payload: Record<string, any> = {
-        ...form,
+      const payload = {
+        templateId: form.templateId ?? undefined,
+        name: String(form.name).trim(),
+        code: String(form.code).trim(),
+        category: String(form.category).trim(),
+        method: form.method,
         frequency: form.method === 'RATE' ? 'MONTHLY' : form.frequency,
         fixedAmount: form.method === 'FIXED' ? form.fixedAmount : undefined,
-        rate:
-          form.method === 'RATE'
-            ? Number(form.ratePercent ?? 0) / 100
-            : undefined
+        rate: form.method === 'RATE' ? Number(form.ratePercent ?? 0) / 100 : undefined,
+        formula: form.formula ?? undefined
       };
-      delete payload.id;
-      delete payload.summary;
-      delete payload.ratePercent;
-      delete payload.effectiveFrom;
-      delete payload.effectiveTo;
-      delete payload.historicalBaseline;
-      delete payload.corrected;
-      delete payload.correctionId;
       if (costMonth.value !== realtimeMonth) {
         if (!String(form.correctionReason ?? '').trim()) {
           message.warning('请填写历史成本修正原因');
@@ -2578,12 +2593,13 @@ async function saveEditor() {
         }
         await correctV2StoreCost(storeId, {
           ...payload,
-          sourceConfigId: form.id ? String(form.id) : undefined,
+          sourceConfigId: form.corrected
+            ? form.sourceConfigId ?? undefined
+            : form.id ? String(form.id) : undefined,
           targetMonth: costMonth.value,
           reason: String(form.correctionReason).trim()
         });
       } else {
-        delete payload.correctionReason;
         await (form.id
           ? updateV2StoreCost(String(form.id), payload)
           : createV2StoreCost(storeId, payload));
@@ -2620,7 +2636,13 @@ function removeRecord(kind: string, item: Record<string, unknown>) {
     negativeText: '取消',
     onPositiveClick: async () => {
       const id = String(item.id);
-      if (kind === 'cost') await deleteV2StoreCost(id);
+      if (kind === 'cost') {
+        if (!costMonthReady.value || costMonth.value !== realtimeMonth || shanghaiMonth() !== realtimeMonth) {
+          message.warning('成本月份已变化，请刷新页面后重新操作');
+          return;
+        }
+        await deleteV2StoreCost(id);
+      }
       if (kind === 'investment') await deleteV2StoreInvestment(id);
       if (kind === 'area') await deleteV2StoreArea(id);
       if (kind === 'asset') await deleteV2StoreAsset(id);
@@ -2652,18 +2674,26 @@ async function load() {
     loading.value = false;
   }
 }
+let costMonthRequest = 0;
 async function loadCostMonth() {
-  if (!/^\d{4}-\d{2}$/.test(costMonth.value)) return;
+  const request = ++costMonthRequest;
+  const requestedMonth = costMonth.value;
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(requestedMonth) || requestedMonth > realtimeMonth) {
+    costMonth.value = archive.value?.costMonth ?? realtimeMonth;
+    loading.value = false;
+    return;
+  }
   loading.value = true;
   try {
-    archive.value = await getV2StoreArchive(
-      String(route.params.storeId),
-      costMonth.value
-    );
+    const result = await getV2StoreArchive(String(route.params.storeId), requestedMonth);
+    if (request === costMonthRequest) archive.value = result;
   } catch {
-    message.error('成本月份加载失败');
+    if (request === costMonthRequest) {
+      costMonth.value = archive.value?.costMonth ?? realtimeMonth;
+      message.error('成本月份加载失败');
+    }
   } finally {
-    loading.value = false;
+    if (request === costMonthRequest) loading.value = false;
   }
 }
 function resetCostMonth() {

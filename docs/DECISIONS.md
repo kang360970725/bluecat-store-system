@@ -63,6 +63,8 @@ This is the current business-rule register. New decisions are appended with a da
 - Existing historical cost records are not deleted through ordinary business operations.
 - Authorized users may add missing month-end cost items and make auditable historical corrections because start-date changes or delayed statistics can affect past months.
 - Recalculation and development testing must remain repeatable without producing duplicate cost facts.
+- 2026-12-04: The store cost tab opens on the current Asia/Shanghai month. Recurring configurations carry forward while effective, including months without their own configuration rows. Explicitly ended costs stay ended.
+- Current-month cost changes take effect from the start of that month and carry forward into subsequent months. Earlier months retain their versions. An authorized historical correction, including a historical-only addition, applies only to the selected month and does not become a recurring configuration.
 
 ## Data and crawler integrity
 
