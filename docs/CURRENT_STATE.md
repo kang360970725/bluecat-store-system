@@ -1,6 +1,6 @@
 # Current State
 
-Last updated: 2026-11-28
+Last updated: 2026-12-04
 
 ## Repository baseline
 
@@ -28,7 +28,8 @@ Last updated: 2026-11-28
 - Position and level based compensation configuration.
 - Monthly payroll trial calculation and store-level summaries.
 - Historical cost correction/addition support and related duplicate-cost fixes.
-- 2026-12-04 development fix: the store cost tab opens on the current Shanghai month and matches displayed rows to the selected month before enabling edits. Effective recurring versions carry into new months and historical corrections stay scoped to their own month. Production December rows still need verification after an authorized release.
+- The monthly store cost fix is live as of 2026-12-04 from `c4ac9d88`. The cost tab opens on the current Shanghai month and matches displayed rows to the selected month before enabling edits. Effective recurring versions carry into new months and historical corrections stay scoped to their own month. The application-only release replaced the server bundle and Web entry point and retained old hashed assets. All 171 API paths were preserved, anonymous archive access returned 401, the live assets matched the build and PM2 reported zero unstable restarts. No migration or production cost write was run. The verified rollback backup is `/opt/bluecat-store-system/.release-backups/store-cost-before-c4ac9d88.FdQeTx`. Restore its server bundle and Web entry point, then reload PM2 to roll back.
+- Production December cost review found 168 effective recurring items across 12 stores. The November version of 55 items across four stores has a recorded end date of 2026-11-30 with no effective December replacement: 14 each at 万科魅力城店、理想城店、都江堰, and 13 at 铁建广场店. The 55 rows were updated on 2026-12-04. The owner must confirm whether these records were intended to end before any production data correction.
 - X Manager Bridge integration, business snapshots, mapping, synchronization, and health-status handling.
 - Production build and upload scripts plus Prisma migrations.
 
