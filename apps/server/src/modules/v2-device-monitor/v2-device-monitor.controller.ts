@@ -1,0 +1,81 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Header,
+  Headers,
+  HttpCode,
+  Param,
+  Post,
+  Query,
+  UseGuards
+} from '@nestjs/common';
+import type { CurrentUser } from '@bluecat/shared';
+import { CurrentUserInfo } from '../../common/decorators/current-user.decorator';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { V2DeviceMonitorService } from './v2-device-monitor.service';
+
+@Controller('v2/device-monitor')
+export class V2DeviceMonitorController {
+  constructor(private readonly monitor: V2DeviceMonitorService) {}
+
+  @Get('stores')
+  @Header('Cache-Control', 'no-store')
+  @UseGuards(JwtAuthGuard)
+  stores(@CurrentUserInfo() user: CurrentUser) {
+    return this.monitor.stores(user);
+  }
+
+  @Post('stores/:storeId/pair')
+  @Header('Cache-Control', 'no-store')
+  @UseGuards(JwtAuthGuard)
+  pair(
+    @CurrentUserInfo() user: CurrentUser,
+    @Param('storeId') storeId: string,
+    @Body() body: unknown
+  ) {
+    return this.monitor.pair(user, storeId, body);
+  }
+
+  @Get('terminals/:id/points')
+  @Header('Cache-Control', 'no-store')
+  @UseGuards(JwtAuthGuard)
+  points(
+    @CurrentUserInfo() user: CurrentUser,
+    @Param('id') id: string,
+    @Query('capture') capture?: string
+  ) {
+    return this.monitor.points(user, id, capture);
+  }
+
+  @Post('terminals/:id/diagnostic')
+  @Header('Cache-Control', 'no-store')
+  @UseGuards(JwtAuthGuard)
+  diagnostic(@CurrentUserInfo() user: CurrentUser, @Param('id') id: string) {
+    return this.monitor.diagnostic(user, id);
+  }
+
+  @Post('terminals/:id/stop')
+  @Header('Cache-Control', 'no-store')
+  @UseGuards(JwtAuthGuard)
+  stop(@CurrentUserInfo() user: CurrentUser, @Param('id') id: string) {
+    return this.monitor.stop(user, id, false);
+  }
+
+  @Post('terminals/:id/revoke')
+  @Header('Cache-Control', 'no-store')
+  @UseGuards(JwtAuthGuard)
+  revoke(@CurrentUserInfo() user: CurrentUser, @Param('id') id: string) {
+    return this.monitor.stop(user, id, true);
+  }
+
+  @Post('ingest')
+  @Header('Cache-Control', 'no-store')
+  @HttpCode(200)
+  ingest(
+    @Headers('authorization') authorization: string | undefined,
+    @Body() body: unknown
+  ) {
+    return this.monitor.ingest(authorization, body);
+  }
+}

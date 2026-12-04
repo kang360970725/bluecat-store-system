@@ -1,0 +1,15 @@
+{
+  "seat": "",
+  "sampleSeconds": 10,
+  "publicProbe": "",
+  "games": {
+    "cs2.exe": "Counter-Strike 2",
+    "League of Legends.exe": "英雄联盟"
+  },
+  "management": { "ingestUrl": "", "token": "" },
+  "updates": {
+    "manifestUrl": "",
+    "publicKey": "",
+    "maintenanceHourLocal": 7
+  }
+}

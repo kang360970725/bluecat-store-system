@@ -40,3 +40,36 @@ export type CurrentUser = {
 };
 
 export type DataScope = 'ALL' | 'ORG' | 'STORE' | 'SELF' | 'CUSTOM_STORES';
+
+export type DeviceMonitorCurveMetric =
+  | 'cpuPercent'
+  | 'memoryPercent'
+  | 'gpuUsagePercent'
+  | 'gpuTemperatureC'
+  | 'vramUsedPercent'
+  | 'gpuPowerWatts';
+export type DeviceMonitorPoint = {
+  at: string;
+  kind: 'normal' | 'diagnostic' | 'anomaly';
+  captureId: string;
+  trigger?: string;
+  payload: Partial<Record<DeviceMonitorCurveMetric, number | null>> & {
+    peaks?: Partial<Record<DeviceMonitorCurveMetric, number>>;
+    gpu?: { name?: string; fanPercent?: number | null; graphicsClockMHz?: number | null } | null;
+    intervalSeconds?: number;
+    uptimeSeconds?: number;
+    games?: string[] | null;
+    network?: {
+      gateway?: string;
+      gatewayRttMs?: number | null;
+      gatewayProbeLossPercent?: number | null;
+      gatewayProbeCount?: number;
+      publicTcpConnectMs?: number | null;
+      publicProbeStatus?: string;
+      downloadBps?: number | null;
+      uploadBps?: number | null;
+      receiveLinkBps?: number;
+      transmitLinkBps?: number;
+    } | null;
+  };
+};

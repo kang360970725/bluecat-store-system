@@ -31,6 +31,14 @@ Last updated: 2026-11-28
 - X Manager Bridge integration, business snapshots, mapping, synchronization, and health-status handling.
 - Production build and upload scripts plus Prisma migrations.
 
+## In progress: Windows device operations pilot (2026-11-30)
+
+- The 0.2.0 Windows x64 pilot adds one-second in-memory sampling, ten-second averages and peaks by default, automatic incident captures, and remote five-minute diagnostics. The Windows service installer and signed, opt-in worker updater remain available.
+- Store's separate Device Operations module supports per-seat credentials, recent curves for six CPU/memory/GPU metrics, incident review, and start/stop auditing for remote diagnostics. Pilot administration is super-admin only and limited to operating stores. The add-only migration creates three device-specific tables. The module is independent of DATAN.
+- Local verification covered the Windows x64 build, capture tests, package checksum, all 67 migrations on an isolated MySQL instance, and device pairing, ingest, diagnostic controls and revocation through Nest and MySQL.
+- Target: store 23 (中海国际店), with diskless NVIDIA PCs and both AMD and Intel CPUs. Windows installation, hardware readings, restart persistence, resource impact, and live signed update acceptance remain pending. The Store feature and migration have not been deployed to production. See the [pilot runbook](../apps/windows-terminal/PILOT.md).
+- FPS, Windows hardware-event capture, automatic root-cause attribution, wallpaper changes and desktop notifications remain future work.
+
 ## In progress: employee mini-program attendance
 
 - PR #7 deployed on 2026-11-28 from merge commit `a55b7c12`. Zhonghai switching normalizes pasted identifiers, allows eligible employees with additional appointments, and supports published schedules, Wi-Fi punches and correction requests through the same scoped test session. Test writes use formal attendance records and audit the acting tester. The Web site, assets and API documentation returned 200, the three acceptance attendance routes returned 401 without authentication, private storage preflight passed and PM2 had zero unstable restarts. All 73 migrations are current. The verified rollback backup is `/opt/bluecat-store-system/.release-backups/test-attendance-before-91b7da18.zn0iDB`. The mini-program is compiled locally and the experience build and in-store device acceptance are pending.
