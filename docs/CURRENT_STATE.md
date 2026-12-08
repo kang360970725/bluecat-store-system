@@ -4,7 +4,7 @@ Last updated: 2026-12-08
 
 ## Device operations production recovery
 
-On 2026-12-08, the public application bundle had no Device Operations menu or route and the device API returned HTTP 404. The deployed task-group and store-cost builds were based on main without the device operations branch. The four device migrations and the paired seat record are present in production. The recovery candidate integrates the most recent deployed store workspace source with the device operations branch. Production application deployment is pending.
+On 2026-12-08, the public application bundle had no Device Operations menu or route and the device API returned HTTP 404. The deployed task-group and store-cost builds were based on main without the device operations branch. The owner-approved recovery (`bb1aeea7`) integrates the deployed store workspace and device operations branches. The new frontend, backend and generated Prisma client are live. Production verification found all 171 prior API routes and 18 restored device API routes, an authenticated device API boundary, matching public frontend assets, and a fresh 0.5.4 heartbeat from Store 23 seat 001 at 15:19 China Standard Time. The migration ledger remains at 78. The verified rollback archive is `/opt/bluecat-store-system/.release-backups/device-restore-before-bb1aeea7.jaROs4` and contains the prior frontend, backend, Prisma schema and generated client.
 
 ## Repository baseline
 
