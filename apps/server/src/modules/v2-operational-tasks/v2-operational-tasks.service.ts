@@ -396,16 +396,17 @@ export class V2OperationalTasksService
       deletedAt: null,
       position: activePosition
     };
-    const target: Prisma.V2EmployeeWhereInput = kind === 'org'
-      ? { organizationEmployments: { some: {
-          ...current, costStoreId: task.storeId, costStore: operating, positionId: targetId
-        } } }
-      : { employments: { some: {
-          ...current, storeId: task.storeId, store: operating,
-          ...(kind === 'group' ? {
-            operationalTaskGroups: { some: { group: { id: targetId, storeId: task.storeId, enabled: true } } }
-          } : { positionId: targetId })
-        } } };
+    const membership = { some: { group: { id: targetId, storeId: task.storeId, enabled: true } } };
+    const storeAppointment = { ...current, storeId: task.storeId, store: operating };
+    const organizationAppointment = { ...current, costStoreId: task.storeId, costStore: operating };
+    const target: Prisma.V2EmployeeWhereInput = kind === 'group'
+      ? { OR: [
+          { employments: { some: { ...storeAppointment, operationalTaskGroups: membership } } },
+          { organizationEmployments: { some: { ...organizationAppointment, operationalTaskGroups: membership } } }
+        ] }
+      : kind === 'org'
+        ? { organizationEmployments: { some: { ...organizationAppointment, positionId: targetId } } }
+        : { employments: { some: { ...storeAppointment, positionId: targetId } } };
     const recipients = await tx.v2Account.findMany({
       where: {
         status: 'ACTIVE', deletedAt: null, mustChangePassword: false,
@@ -1372,7 +1373,7 @@ export class V2OperationalTasksService
           where: { code: 'management' },
           select: {
             id: true,
-            members: { select: { employmentId: true } }
+            members: { select: { employmentId: true, organizationEmploymentId: true } }
           },
           take: 1
         },
@@ -1390,16 +1391,35 @@ export class V2OperationalTasksService
             position: { select: { name: true } }
           },
           orderBy: [{ employee: { name: 'asc' } }, { id: 'asc' }]
+        },
+        organizationEmployments: {
+          where: {
+            startedOn: { lte: day },
+            endedOn: null,
+            deletedAt: null,
+            employee: activeEmployee,
+            position: activePosition
+          },
+          select: {
+            id: true,
+            employee: { select: { name: true, employeeNo: true } },
+            position: { select: { name: true } }
+          },
+          orderBy: [{ employee: { name: 'asc' } }, { id: 'asc' }]
         }
       },
       orderBy: [{ name: 'asc' }, { id: 'asc' }]
     });
-    return stores.map(({ operationalTaskExecutorGroups, ...store }) => ({
-      ...store,
-      groupId: operationalTaskExecutorGroups[0]?.id ?? null,
-      memberEmploymentIds:
-        operationalTaskExecutorGroups[0]?.members.map((member) => member.employmentId) ?? []
-    }));
+    return stores.map(({ operationalTaskExecutorGroups, organizationEmployments, employments, ...store }) => {
+      const group = operationalTaskExecutorGroups[0];
+      const candidates = [...employments, ...organizationEmployments.map((item) => ({ ...item, id: 'org:' + item.id }))];
+      const selected = new Set(group?.members.map((member) =>
+        member.employmentId ?? 'org:' + member.organizationEmploymentId));
+      return {
+        ...store, groupId: group?.id ?? null, employments: candidates,
+        memberEmploymentIds: candidates.filter((item) => selected.has(item.id)).map((item) => item.id)
+      };
+    });
   }
 
   async saveManagementGroup(
@@ -1407,7 +1427,9 @@ export class V2OperationalTasksService
     storeId: string,
     rawEmploymentIds: string[]
   ) {
-    const employmentIds = [...new Set(rawEmploymentIds)];
+    const members = [...new Set(rawEmploymentIds)];
+    const employmentIds = members.filter((id) => !id.startsWith('org:'));
+    const organizationEmploymentIds = members.filter((id) => id.startsWith('org:')).map((id) => id.slice(4));
     return this.write(async (tx) => {
       const access = await this.manageAccess(accountId, tx);
       if (access.storeIds && !access.storeIds.includes(storeId))
@@ -1415,20 +1437,16 @@ export class V2OperationalTasksService
       const day = new Date(
         new Date(Date.now() + 28_800_000).toISOString().slice(0, 10)
       );
-      const valid = await tx.v2Employment.findMany({
-        where: {
-          id: { in: employmentIds },
-          storeId,
-          startedOn: { lte: day },
-          endedOn: null,
-          deletedAt: null,
-          employee: activeEmployee,
-          position: activePosition,
-          store: operating
-        },
-        select: { id: true }
-      });
-      if (valid.length !== employmentIds.length)
+      const current = {
+        startedOn: { lte: day }, endedOn: null, deletedAt: null, employee: activeEmployee, position: activePosition
+      };
+      const [storeCount, orgCount] = await Promise.all([
+        tx.v2Employment.count({ where: { ...current, id: { in: employmentIds }, storeId, store: operating } }),
+        tx.v2OrganizationEmployment.count({
+          where: { ...current, id: { in: organizationEmploymentIds }, costStoreId: storeId, costStore: operating }
+        })
+      ]);
+      if (storeCount + orgCount !== members.length)
         throw new BadRequestException('执行组成员已离职、调店或任职失效，请刷新');
       const group = await tx.v2OperationalTaskExecutorGroup.upsert({
         where: { storeId_code: { storeId, code: 'management' } },
@@ -1436,12 +1454,12 @@ export class V2OperationalTasksService
           storeId,
           code: 'management',
           name: '门店管理组',
-          enabled: employmentIds.length > 0,
+          enabled: members.length > 0,
           createdBy: accountId,
           updatedBy: accountId
         },
         update: {
-          enabled: employmentIds.length > 0,
+          enabled: members.length > 0,
           updatedBy: accountId
         },
         select: { id: true }
@@ -1449,16 +1467,17 @@ export class V2OperationalTasksService
       await tx.v2OperationalTaskExecutorGroupMember.deleteMany({
         where: { groupId: group.id }
       });
-      if (employmentIds.length) {
+      if (members.length) {
         await tx.v2OperationalTaskExecutorGroupMember.createMany({
-          data: employmentIds.map((employmentId) => ({
-            groupId: group.id,
-            employmentId,
-            createdBy: accountId
-          }))
+          data: [
+            ...employmentIds.map((employmentId) => ({ groupId: group.id, employmentId, createdBy: accountId })),
+            ...organizationEmploymentIds.map((organizationEmploymentId) => ({
+              groupId: group.id, organizationEmploymentId, createdBy: accountId
+            }))
+          ]
         });
       }
-      return { groupId: group.id, members: employmentIds.length };
+      return { groupId: group.id, members: members.length };
     });
   }
 
@@ -2505,87 +2524,46 @@ export class V2OperationalTasksService
       deletedAt: null,
       employee: activeEmployee
     };
-    const [store, org, groups] = await Promise.all([
+    const membership = {
+      where: { group: { enabled: true } },
+      select: { group: { select: { id: true, name: true, storeId: true } } }
+    };
+    const [store, org] = await Promise.all([
       db.v2Employment.findMany({
-        where: {
-          ...current,
-          storeId,
-          store: operating,
-          position: activePosition
-        },
+        where: { ...current, storeId, store: operating, position: activePosition },
         select: {
           store: { select: { id: true, name: true } },
-          position: { select: { id: true, name: true } }
+          position: { select: { id: true, name: true } },
+          operationalTaskGroups: membership
         }
       }),
       db.v2OrganizationEmployment.findMany({
-        where: {
-          ...current,
-          costStoreId: storeId,
-          costStore: operating,
-          position: activePosition
-        },
+        where: { ...current, costStoreId: storeId, costStore: operating, position: activePosition },
         select: {
           costStore: { select: { id: true, name: true } },
-          position: { select: { id: true, name: true } }
+          position: { select: { id: true, name: true } },
+          operationalTaskGroups: membership
         }
-      }),
-      db.v2OperationalTaskExecutorGroup.findMany({
-        where: {
-          enabled: true,
-          storeId,
-          store: operating,
-          members: {
-            some: {
-              employment: {
-                ...current,
-                storeId: storeId ?? undefined,
-                position: activePosition
-              }
-            }
-          },
-          ...(employeeId
-            ? {
-                members: {
-                  some: {
-                    employment: {
-                      ...current,
-                      storeId: storeId ?? undefined,
-                      position: activePosition
-                    }
-                  }
-                }
-              }
-            : {})
-        },
-        select: { id: true, name: true, store: { select: { id: true, name: true } } }
       })
     ]);
+    const groupTargets = (
+      store: { id: string; name: string },
+      memberships: Array<{ group: { id: string; name: string; storeId: string } }>
+    ): Target[] => memberships
+      .filter(({ group }) => group.storeId === store.id)
+      .map(({ group }) => ({
+        storeId: store.id, storeName: store.name,
+        targetKey: `group:${group.id}`, targetName: group.name
+      }));
     const targets: Target[] = [
-      ...store.map(({ store, position }) => ({
-        storeId: store.id,
-        storeName: store.name,
-        targetKey: `store:${position.id}`,
-        targetName: position.name
-      })),
-      ...org.flatMap(({ costStore, position }) =>
-        costStore
-          ? [
-              {
-                storeId: costStore.id,
-                storeName: costStore.name,
-                targetKey: `org:${position.id}`,
-                targetName: position.name
-              }
-            ]
-          : []
-      ),
-      ...groups.map((group) => ({
-        storeId: group.store.id,
-        storeName: group.store.name,
-        targetKey: `group:${group.id}`,
-        targetName: group.name
-      }))
+      ...store.flatMap(({ store, position, operationalTaskGroups }) => [
+        { storeId: store.id, storeName: store.name, targetKey: `store:${position.id}`, targetName: position.name },
+        ...groupTargets(store, operationalTaskGroups)
+      ]),
+      ...org.flatMap(({ costStore, position, operationalTaskGroups }) => costStore ? [
+        { storeId: costStore.id, storeName: costStore.name, targetKey: `org:${position.id}`, targetName: position.name },
+        ...groupTargets(costStore, operationalTaskGroups)
+      ] : [])
     ];
     return [
       ...new Map(

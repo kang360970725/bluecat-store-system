@@ -1160,7 +1160,7 @@ onUnmounted(() => {
               label: `${employment.employee.name} · ${employment.position.name} · ${employment.employee.employeeNo}`
             }))
           "
-          placeholder="选择店长、副店长、店助等执行成员"
+          placeholder="选择本店任职或分配到本店的管理人员"
           :disabled="busy"
         />
         <n-button

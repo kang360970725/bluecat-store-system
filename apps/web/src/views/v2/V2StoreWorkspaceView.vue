@@ -18,7 +18,7 @@
         >
       </div>
     </div>
-    <n-spin :show="loading">
+    <n-spin class="workspace-content" :show="loading">
       <n-alert v-if="error" type="error" :bordered="false">{{ error }}</n-alert>
       <template v-if="archive">
         <div class="metric-strip realtime-metrics">
@@ -171,23 +171,18 @@
                   </div>
                 </n-spin>
                 <div class="dashboard-detail-grid">
-                  <n-card size="small" title="月度开支构成" :bordered="true"
-                    ><div
-                      v-if="dashboard?.costItems.length"
-                      class="cost-breakdown"
-                    >
-                      <div v-for="item in dashboard.costItems" :key="item.id">
-                        <span
-                          ><strong>{{ item.name }}</strong
-                          ><small
-                            >{{ item.category }} ·
-                            {{ costMethodText(item) }}</small
-                          ></span
-                        ><b>¥{{ money(item.amount) }}</b>
-                      </div>
-                    </div>
-                    <n-empty v-else description="暂无生效成本配置"
-                  /></n-card>
+                  <n-card size="small" title="月度开支构成" :bordered="true">
+                    <ul v-if="dashboard?.costItems.length" class="cost-grid cost-grid--overview">
+                      <li v-for="item in dashboard.costItems" :key="item.id" class="cost-tile">
+                        <div class="cost-tile-main">
+                          <strong>{{ item.name }}</strong>
+                          <b class="cost-value">¥{{ money(item.amount) }}</b>
+                        </div>
+                        <span class="cost-tile-meta">{{ item.category }} · {{ costMethodText(item) }}</span>
+                      </li>
+                    </ul>
+                    <n-empty v-else description="暂无生效成本配置" />
+                  </n-card>
                   <n-card size="small" title="资金开支" :bordered="true"
                     ><n-descriptions label-placement="left" :column="1"
                       ><n-descriptions-item label="经营成本"
@@ -389,11 +384,12 @@
                 }}</n-descriptions-item></n-descriptions
               ></n-tab-pane
             >
-            <n-tab-pane name="costs" :tab="`成本费用 ${archive.costs.length}`"
-              ><tab-toolbar title="成本配置" @add="openEditor('cost')">
-                <template #extra>
-                  <label class="cost-month-control"
-                    >成本月份
+            <n-tab-pane name="costs" :tab="`成本费用 ${archive.costs.length}`">
+              <div class="cost-toolbar">
+                <h3>成本配置</h3>
+                <div class="cost-toolbar-actions">
+                  <label class="cost-month-control">
+                    成本月份
                     <input
                       v-model="costMonth"
                       type="month"
@@ -406,27 +402,62 @@
                     size="small"
                     secondary
                     @click="resetCostMonth"
-                    >返回本月</n-button
-                  >
-                </template>
-              </tab-toolbar>
+                  >返回本月</n-button>
+                  <n-button
+                    type="primary"
+                    size="small"
+                    :disabled="!costMonthReady"
+                    @click="openEditor('cost')"
+                  >新增成本</n-button>
+                </div>
+              </div>
               <n-alert
                 v-if="costMonth !== realtimeMonth"
                 type="warning"
                 :bordered="false"
                 class="historical-cost-alert"
               >
-                当前正在维护
-                {{ costMonth }}
-                历史成本。修改将仅覆盖该月份，不影响当前月及后续月份，并要求填写修正原因。
+                正在查看 {{ costMonth }} 的历史成本。修正仅在所选月份生效，保存时需填写原因。
               </n-alert>
-              <record-list
-                :items="costDisplayItems"
-                empty="尚未配置成本"
-                :allow-remove="costMonth === realtimeMonth"
-                @edit="openEditor('cost', $event)"
-                @remove="removeRecord('cost', $event)"
-            /></n-tab-pane>
+              <template v-if="costMonthReady">
+                <div v-if="costGroups.length" class="cost-groups">
+                  <section v-for="[category, items] in costGroups" :key="category" class="cost-group">
+                    <h4>{{ category }} <small>{{ items.length }} 项</small></h4>
+                    <ul class="cost-grid">
+                      <li v-for="item in items" :key="item.code" class="cost-tile">
+                        <div class="cost-tile-main">
+                          <strong>{{ item.name }}</strong>
+                          <b class="cost-value">{{ configuredCostValue(item) }}</b>
+                        </div>
+                        <span class="cost-tile-meta">{{ item.code }} · {{ configuredCostMethod(item) }}</span>
+                        <div class="cost-tile-footer">
+                          <n-tag v-if="item.corrected" size="small" type="warning" :bordered="false">
+                            已修正
+                          </n-tag>
+                          <div class="cost-tile-actions">
+                            <n-button
+                              size="small"
+                              secondary
+                              :aria-label="`${costMonth === realtimeMonth ? '编辑' : '修正'}${item.name}`"
+                              @click="openEditor('cost', item)"
+                            >{{ costMonth === realtimeMonth ? '编辑' : '修正' }}</n-button>
+                            <n-button
+                              v-if="costMonth === realtimeMonth"
+                              size="small"
+                              quaternary
+                              type="error"
+                              :aria-label="`删除${item.name}`"
+                              @click="removeRecord('cost', item)"
+                            >删除</n-button>
+                          </div>
+                        </div>
+                      </li>
+                    </ul>
+                  </section>
+                </div>
+                <n-empty v-else description="所选月份暂无成本配置" class="tab-empty" />
+              </template>
+            </n-tab-pane>
             <n-tab-pane
               name="investments"
               :tab="`投入回本 ${archive.investments.length}`"
@@ -1641,16 +1672,22 @@ const redemptionPage = ref(1);
 const redemptionPageSize = ref(30);
 const redemptionStatus = ref('ALL');
 const redemptionKeyword = ref('');
-const actualCurrentMonth = new Date()
-  .toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' })
-  .slice(0, 7);
+function shanghaiMonth() {
+  const parts = new Intl.DateTimeFormat('en', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit'
+  }).formatToParts();
+  return `${parts.find((part) => part.type === 'year')?.value}-${parts.find((part) => part.type === 'month')?.value}`;
+}
+const actualCurrentMonth = shanghaiMonth();
 const routeMonth =
   typeof route.query.month === 'string' &&
   /^\d{4}-\d{2}$/.test(route.query.month)
     ? route.query.month
     : actualCurrentMonth;
 const currentMonth = ref(routeMonth);
-const costMonth = ref(currentMonth.value);
+const costMonth = ref(actualCurrentMonth);
 const realtimeMonth = actualCurrentMonth;
 const monthPanelOpen = ref(false);
 const monthPanelYear = ref(Number(currentMonth.value.slice(0, 4)));
@@ -1692,13 +1729,18 @@ const statusText = computed(() =>
     ? '营业中'
     : (archive.value?.store.status ?? '')
 );
-const costDisplayItems = computed(
-  () =>
-    archive.value?.costs.map((item) => ({
-      ...item,
-      summary: `${item.category} · ${item.method === 'RATE' ? `营业额 ${Number(item.rate ?? 0) * 100}%` : `固定 ¥${money(item.fixedAmount ?? 0)}`}${item.corrected ? ' · 已修正' : ''}`
-    })) ?? []
-);
+const costMonthReady = computed(() => archive.value?.costMonth === costMonth.value);
+type StoreCost = V2StoreArchive['costs'][number];
+const costGroups = computed(() => {
+  const groups = new Map<string, StoreCost[]>();
+  for (const item of archive.value?.costs ?? []) {
+    const category = item.category.trim() || '未分类';
+    const group = groups.get(category);
+    if (group) group.push(item);
+    else groups.set(category, [item]);
+  }
+  return [...groups];
+});
 const currentMonthText = computed(
   () =>
     `${currentMonth.value.slice(0, 4)}年${Number(currentMonth.value.slice(5, 7))}月`
@@ -2008,19 +2050,28 @@ function productStatus(value?: string | null) {
     return { text: '审核中', type: 'info' as const };
   return { text: value || '未知', type: 'default' as const };
 }
+function costRateText(rate: string | number | null | undefined) {
+  return `${(Number(rate ?? 0) * 100).toLocaleString('zh-CN', { maximumFractionDigits: 4 })}%`;
+}
+function configuredCostValue(item: StoreCost) {
+  if (item.method === 'RATE') return costRateText(item.rate);
+  return item.fixedAmount == null ? '—' : `¥${money(item.fixedAmount)}`;
+}
+function configuredCostMethod(item: StoreCost) {
+  if (item.method === 'RATE') return '按营业额计提';
+  if (item.method === 'FORMULA') return '公式计算';
+  if (item.method === 'MANUAL') return '手工录入';
+  return frequencyOptions.find((option) => option.value === item.frequency)?.label ?? '固定金额';
+}
 function costMethodText(item: V2OperatingDashboard['costItems'][number]) {
-  if (item.method === 'RATE')
-    return `营业额×${(item.rate * 100).toFixed(2).replace(/\.00$/, '')}%`;
-  return (
-    (
-      {
-        MONTHLY: '每月固定',
-        QUARTERLY: '季度金额月均',
-        YEARLY: '年度金额月均',
-        ONE_TIME: '一次性'
-      } as Record<string, string>
-    )[item.frequency] || '固定金额'
-  );
+  if (item.method === 'RATE') return `营业额 × ${costRateText(item.rate)}`;
+  const descriptions: Record<string, string> = {
+    MONTHLY: '每月固定',
+    QUARTERLY: '季度金额月均',
+    YEARLY: '年度金额月均',
+    ONE_TIME: '一次性'
+  };
+  return descriptions[item.frequency] ?? '固定金额';
 }
 async function loadDashboard() {
   if (!route.params.storeId) return;
@@ -2478,6 +2529,7 @@ async function generateSplit() {
   }
 }
 function openEditor(kind: string, item?: Record<string, unknown>) {
+  if (kind === 'cost' && !costMonthReady.value) return;
   editorKind.value = kind;
   Object.keys(form).forEach((key) => delete form[key]);
   const today = new Date().toISOString().slice(0, 10);
@@ -2496,7 +2548,8 @@ function openEditor(kind: string, item?: Record<string, unknown>) {
       method: 'FIXED',
       frequency: 'MONTHLY',
       fixedAmount: 0,
-      correctionReason: ''
+      correctionReason: '',
+      targetMonth: costMonth.value
     });
   if (kind === 'investment')
     Object.assign(form, { type: 'INITIAL', occurredOn: today, amount: 0 });
@@ -2546,6 +2599,10 @@ async function saveEditor() {
       });
     }
     if (editorKind.value === 'cost') {
+      if (form.targetMonth !== costMonth.value || shanghaiMonth() !== realtimeMonth) {
+        message.warning('成本月份已变化，请刷新页面后重新编辑');
+        return;
+      }
       if (
         !String(form.name ?? '').trim() ||
         !String(form.code ?? '').trim() ||
@@ -2554,23 +2611,17 @@ async function saveEditor() {
         message.warning('请填写成本名称、编码和类别');
         return;
       }
-      const payload: Record<string, any> = {
-        ...form,
+      const payload = {
+        templateId: form.templateId ?? undefined,
+        name: String(form.name).trim(),
+        code: String(form.code).trim(),
+        category: String(form.category).trim(),
+        method: form.method,
         frequency: form.method === 'RATE' ? 'MONTHLY' : form.frequency,
         fixedAmount: form.method === 'FIXED' ? form.fixedAmount : undefined,
-        rate:
-          form.method === 'RATE'
-            ? Number(form.ratePercent ?? 0) / 100
-            : undefined
+        rate: form.method === 'RATE' ? Number(form.ratePercent ?? 0) / 100 : undefined,
+        formula: form.formula ?? undefined
       };
-      delete payload.id;
-      delete payload.summary;
-      delete payload.ratePercent;
-      delete payload.effectiveFrom;
-      delete payload.effectiveTo;
-      delete payload.historicalBaseline;
-      delete payload.corrected;
-      delete payload.correctionId;
       if (costMonth.value !== realtimeMonth) {
         if (!String(form.correctionReason ?? '').trim()) {
           message.warning('请填写历史成本修正原因');
@@ -2578,12 +2629,13 @@ async function saveEditor() {
         }
         await correctV2StoreCost(storeId, {
           ...payload,
-          sourceConfigId: form.id ? String(form.id) : undefined,
+          sourceConfigId: form.corrected
+            ? form.sourceConfigId ?? undefined
+            : form.id ? String(form.id) : undefined,
           targetMonth: costMonth.value,
           reason: String(form.correctionReason).trim()
         });
       } else {
-        delete payload.correctionReason;
         await (form.id
           ? updateV2StoreCost(String(form.id), payload)
           : createV2StoreCost(storeId, payload));
@@ -2620,7 +2672,13 @@ function removeRecord(kind: string, item: Record<string, unknown>) {
     negativeText: '取消',
     onPositiveClick: async () => {
       const id = String(item.id);
-      if (kind === 'cost') await deleteV2StoreCost(id);
+      if (kind === 'cost') {
+        if (!costMonthReady.value || costMonth.value !== realtimeMonth || shanghaiMonth() !== realtimeMonth) {
+          message.warning('成本月份已变化，请刷新页面后重新操作');
+          return;
+        }
+        await deleteV2StoreCost(id);
+      }
       if (kind === 'investment') await deleteV2StoreInvestment(id);
       if (kind === 'area') await deleteV2StoreArea(id);
       if (kind === 'asset') await deleteV2StoreAsset(id);
@@ -2652,18 +2710,26 @@ async function load() {
     loading.value = false;
   }
 }
+let costMonthRequest = 0;
 async function loadCostMonth() {
-  if (!/^\d{4}-\d{2}$/.test(costMonth.value)) return;
+  const request = ++costMonthRequest;
+  const requestedMonth = costMonth.value;
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(requestedMonth) || requestedMonth > realtimeMonth) {
+    costMonth.value = archive.value?.costMonth ?? realtimeMonth;
+    loading.value = false;
+    return;
+  }
   loading.value = true;
   try {
-    archive.value = await getV2StoreArchive(
-      String(route.params.storeId),
-      costMonth.value
-    );
+    const result = await getV2StoreArchive(String(route.params.storeId), requestedMonth);
+    if (request === costMonthRequest) archive.value = result;
   } catch {
-    message.error('成本月份加载失败');
+    if (request === costMonthRequest) {
+      costMonth.value = archive.value?.costMonth ?? realtimeMonth;
+      message.error('成本月份加载失败');
+    }
   } finally {
-    loading.value = false;
+    if (request === costMonthRequest) loading.value = false;
   }
 }
 function resetCostMonth() {
@@ -2770,33 +2836,101 @@ onBeforeUnmount(stopCollectorLoginPolling);
   grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.65fr);
   gap: 14px;
 }
-.cost-breakdown {
-  display: grid;
-  gap: 0;
-}
-.cost-breakdown > div {
+.cost-toolbar,
+.cost-toolbar-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  gap: 8px 12px;
+}
+.cost-toolbar {
   justify-content: space-between;
-  gap: 16px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--bc-border);
+  margin: 6px 0 18px;
 }
-.cost-breakdown > div:last-child {
-  border-bottom: 0;
+.cost-toolbar h3,
+.cost-group h4 {
+  margin: 0;
+  color: var(--bc-text);
 }
-.cost-breakdown span,
-.cost-breakdown small {
-  display: block;
+.cost-toolbar h3 {
+  font-size: 16px;
 }
-.cost-breakdown small,
+.cost-groups {
+  display: grid;
+  gap: 20px;
+}
+.cost-group h4 {
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+.cost-group h4 small {
+  margin-left: 6px;
+  color: var(--bc-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.cost-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cost-grid--overview {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+}
+.cost-tile {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 5px;
+  padding: 11px 12px;
+  border: 1px solid var(--bc-border);
+  border-radius: 8px;
+  background: var(--bc-surface);
+}
+.cost-tile-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 10px;
+}
+.cost-tile-main strong {
+  flex: 1 1 100px;
+  min-width: 0;
+  color: var(--bc-text);
+  overflow-wrap: anywhere;
+}
+.cost-value {
+  margin-left: auto;
+  color: var(--bc-text);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cost-tile-meta {
+  color: var(--bc-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.cost-tile-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 5px;
+}
+.cost-tile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+}
 .dashboard-note {
-  margin-top: 3px;
   color: var(--bc-muted);
   font-size: 11px;
-}
-.cost-breakdown b {
-  white-space: nowrap;
 }
 .dashboard-note {
   display: block;
@@ -2819,6 +2953,9 @@ onBeforeUnmount(stopCollectorLoginPolling);
   display: block;
   margin-top: 4px;
   font-size: 12px;
+}
+.workspace-content {
+  min-width: 0;
 }
 .workspace-tabs-card {
   margin-top: 22px;

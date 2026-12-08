@@ -19,6 +19,7 @@ import {
 } from 'node:crypto';
 import sharp from 'sharp';
 import { PrismaService } from '../../database/prisma.service';
+import { activeStoreCostWindow } from '../../common/store-cost-month';
 import {
   normalizeLiveRevenue,
   normalizeSettledRevenue,
@@ -1487,10 +1488,7 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
       this.prisma.v2StoreCostConfig.findMany({
         where: {
           ...scope,
-          enabled: true,
-          deletedAt: null,
-          effectiveFrom: { lt: monthEnd },
-          OR: [{ effectiveTo: null }, { effectiveTo: { gte: monthStart } }]
+          ...activeStoreCostWindow(monthStart, monthEnd)
         },
         select: {
           storeId: true,
@@ -1651,10 +1649,7 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
         this.prisma.v2StoreCostConfig.findMany({
           where: {
             storeId,
-            enabled: true,
-            deletedAt: null,
-            effectiveFrom: { lt: monthEnd },
-            OR: [{ effectiveTo: null }, { effectiveTo: { gte: monthStart } }]
+            ...activeStoreCostWindow(monthStart, monthEnd)
           },
           orderBy: [{ category: 'asc' }, { name: 'asc' }]
         }),
@@ -1977,10 +1972,7 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
       this.prisma.v2StoreCostConfig.findMany({
         where: {
           storeId,
-          enabled: true,
-          deletedAt: null,
-          effectiveFrom: { lt: monthEnd },
-          OR: [{ effectiveTo: null }, { effectiveTo: { gte: monthStart } }]
+          ...activeStoreCostWindow(monthStart, monthEnd)
         }
       }),
       this.prisma.v2StoreCostCorrection.findMany({

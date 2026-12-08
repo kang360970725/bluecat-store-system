@@ -38,11 +38,10 @@ async function checkPublishing(reference: Buffer) {
     },
     v2Employment: {
       findMany: async () => [
-        { store: { id: 'store-1', name: '一店' }, position: { id: 'cashier', name: '收银' } }
+        { store: { id: 'store-1', name: '一店' }, position: { id: 'cashier', name: '收银' }, operationalTaskGroups: [] }
       ]
     },
     v2OrganizationEmployment: { findMany: async () => [] },
-    v2OperationalTaskExecutorGroup: { findMany: async () => [] },
     v2OperationalTask: {
       findMany: async () => [],
       createMany: async ({ data }: { data: unknown[] }) => taskWrites.push(...data),
@@ -179,7 +178,8 @@ async function checkWechatMessage() {
 
 async function checkEmployeeTestTaskScope() {
   const storeId = 'zhonghai';
-  const target = { storeId, targetKey: 'store:cashier' };
+  const store = { id: storeId, name: '中海国际店' };
+  const target = { storeId, targetKey: 'group:managers' };
   const db = {
     $transaction: (action: (tx: unknown) => unknown) => action(db),
     v2Account: {
@@ -188,14 +188,19 @@ async function checkEmployeeTestTaskScope() {
         return { employeeId: 'employee', employee: { name: '员工' }, roles: [] };
       }
     },
-    v2Employment: {
-      findMany: async ({ where }: { where: { storeId: string } }) => {
-        assert.equal(where.storeId, storeId);
-        return [{ store: { id: storeId, name: '中海国际店' }, position: { id: 'cashier', name: '收银' } }];
+    v2Employment: { findMany: async () => [] },
+    v2OrganizationEmployment: {
+      findMany: async ({ where }: { where: { costStoreId: string } }) => {
+        assert.equal(where.costStoreId, storeId);
+        return [{
+          costStore: store, position: { id: 'manager', name: '店长' },
+          operationalTaskGroups: [
+            { group: { id: 'managers', name: '门店管理组', storeId } },
+            { group: { id: 'old-group', name: '其他门店组', storeId: 'other' } }
+          ]
+        }];
       }
     },
-    v2OrganizationEmployment: { findMany: async () => [] },
-    v2OperationalTaskExecutorGroup: { findMany: async () => [] },
     v2OperationalTask: {
       findMany: async () => [],
       findFirst: async ({ where }: { where: { id: string; storeId: string } }) => {
@@ -208,7 +213,7 @@ async function checkEmployeeTestTaskScope() {
       count: async () => 0,
       findMany: async ({ where }: { where: { OR: { task: { OR: unknown[] } }[] } }) => {
         assert.equal(where.OR.length, 1);
-        assert.deepEqual(where.OR[0].task.OR, [target]);
+        assert.deepEqual(where.OR[0].task.OR, [{ storeId, targetKey: 'org:manager' }, target]);
         return [];
       }
     }

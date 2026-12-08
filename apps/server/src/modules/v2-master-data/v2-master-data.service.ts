@@ -14,6 +14,12 @@ import { Prisma, V2CostFrequency, V2LeaveStatus, V2PositionSource } from '@prism
 import { resolveScopedPermission } from '../../common/scoped-permission';
 import { PrismaService } from '../../database/prisma.service';
 import {
+  activeStoreCostWindow,
+  currentStoreCostMonth,
+  storeCostMonthPattern,
+  storeCostMonthStart
+} from '../../common/store-cost-month';
+import {
   CreateV2EmployeeDto,
   CreateV2EmployeePayrollProfileDto,
   CreateV2PayrollGradeDto,
@@ -1476,11 +1482,11 @@ export class V2MasterDataService {
   }
 
   listStoreArchive(storeId: string, costMonthValue?: string) {
-    const costMonth = /^\d{4}-\d{2}$/.test(costMonthValue ?? '')
-      ? costMonthValue!
-      : new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' }).slice(0, 7);
-    const costMonthStart = new Date(`${costMonth}-01T00:00:00.000Z`);
-    const costMonthEnd = new Date(costMonthStart);
+    const costMonth = costMonthValue ?? currentStoreCostMonth();
+    if (!storeCostMonthPattern.test(costMonth))
+      throw new BadRequestException('成本月份无效');
+    const monthStart = storeCostMonthStart(costMonth);
+    const costMonthEnd = new Date(monthStart);
     costMonthEnd.setUTCMonth(costMonthEnd.getUTCMonth() + 1);
     return Promise.all([
       this.prisma.v2Store.findFirst({
@@ -1493,18 +1499,12 @@ export class V2MasterDataService {
       this.prisma.v2StoreCostConfig.findMany({
         where: {
           storeId,
-          enabled: true,
-          deletedAt: null,
-          effectiveFrom: { lt: costMonthEnd },
-          OR: [
-            { effectiveTo: null },
-            { effectiveTo: { gte: costMonthStart } }
-          ]
+          ...activeStoreCostWindow(monthStart, costMonthEnd)
         },
         orderBy: [{ effectiveFrom: 'asc' }]
       }),
       this.prisma.v2StoreCostCorrection.findMany({
-        where: { storeId, costMonth: costMonthStart }
+        where: { storeId, costMonth: monthStart }
       }),
       this.prisma.v2StoreInvestment.findMany({
         where: { storeId, deletedAt: null },
@@ -1559,7 +1559,7 @@ export class V2MasterDataService {
             ...correction,
             id: correction.id,
             templateId: null,
-            effectiveFrom: costMonthStart,
+            effectiveFrom: monthStart,
             effectiveTo: new Date(costMonthEnd.getTime() - 86400000),
             historicalBaseline: false,
             enabled: true,
@@ -1642,7 +1642,9 @@ export class V2MasterDataService {
     user: CurrentUser
   ) {
     this.assertStoreAccess(user, storeId);
-    const costMonth = new Date(`${dto.targetMonth}-01T00:00:00.000Z`);
+    if (!storeCostMonthPattern.test(dto.targetMonth))
+      throw new BadRequestException('成本月份无效');
+    const costMonth = storeCostMonthStart(dto.targetMonth);
     if (costMonth >= this.currentCostMonthStart())
       throw new BadRequestException('历史成本修正仅适用于当前月份之前的数据');
     if (dto.method === 'RATE' && dto.rate === undefined)
@@ -1687,38 +1689,38 @@ export class V2MasterDataService {
     dto: UpdateV2StoreCostDto,
     user: CurrentUser
   ) {
-    const existing = await this.prisma.v2StoreCostConfig.findUnique({
-      where: { id }
-    });
-    if (!existing) throw new BadRequestException('成本项不存在');
     const monthStart = this.currentCostMonthStart();
-    const merged = { ...existing, ...dto };
-    if (merged.method === 'RATE' && merged.rate == null)
-      throw new BadRequestException('请填写营业额计提比例');
-    if (merged.method === 'FIXED' && merged.fixedAmount == null)
-      throw new BadRequestException('请填写固定金额');
-    const data = {
-      templateId: merged.templateId,
-      name: merged.name,
-      code: merged.code,
-      category: merged.category,
-      method: merged.method,
-      frequency: merged.frequency,
-      fixedAmount: merged.method === 'FIXED' ? merged.fixedAmount : null,
-      rate: merged.method === 'RATE' ? merged.rate : null,
-      formula: merged.formula,
-      effectiveTo: null,
-      enabled: true,
-      deletedAt: null,
-      updatedBy: user.id
-    };
-    if (existing.effectiveFrom >= monthStart && !existing.historicalBaseline)
-      return this.prisma.v2StoreCostConfig.update({ where: { id }, data });
-    const previousMonthEnd = new Date(monthStart.getTime() - 86400000);
     return this.prisma.$transaction(async (tx) => {
+      const existing = await this.requireCurrentStoreCost(tx, id, monthStart);
+      const merged = { ...existing, ...dto };
+      if (merged.method === 'RATE' && merged.rate == null)
+        throw new BadRequestException('请填写营业额计提比例');
+      if (merged.method === 'FIXED' && merged.fixedAmount == null)
+        throw new BadRequestException('请填写固定金额');
+      const data = {
+        templateId: merged.templateId,
+        name: merged.name,
+        code: merged.code,
+        category: merged.category,
+        method: merged.method,
+        frequency: merged.frequency,
+        fixedAmount: merged.method === 'FIXED' ? merged.fixedAmount : null,
+        rate: merged.method === 'RATE' ? merged.rate : null,
+        formula: merged.formula,
+        effectiveTo: null,
+        enabled: true,
+        deletedAt: null,
+        updatedBy: user.id
+      };
+      if (existing.effectiveFrom >= monthStart)
+        return tx.v2StoreCostConfig.update({ where: { id }, data });
+
       await tx.v2StoreCostConfig.update({
         where: { id },
-        data: { effectiveTo: previousMonthEnd, updatedBy: user.id }
+        data: {
+          effectiveTo: new Date(monthStart.getTime() - 86400000),
+          updatedBy: user.id
+        }
       });
       return tx.v2StoreCostConfig.upsert({
         where: {
@@ -1737,36 +1739,64 @@ export class V2MasterDataService {
           createdBy: user.id
         }
       });
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
+
   async deleteStoreCost(id: string, user: CurrentUser) {
-    const existing = await this.prisma.v2StoreCostConfig.findUnique({
-      where: { id }
-    });
-    if (!existing) throw new BadRequestException('成本项不存在');
     const monthStart = this.currentCostMonthStart();
-    if (existing.effectiveFrom >= monthStart && !existing.historicalBaseline)
-      return this.prisma.v2StoreCostConfig.update({
-        where: { id },
-        data: { enabled: false, deletedAt: new Date(), updatedBy: user.id }
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await this.requireCurrentStoreCost(tx, id, monthStart);
+      const previousMonthEnd = new Date(monthStart.getTime() - 86400000);
+      await tx.v2StoreCostConfig.updateMany({
+        where: {
+          storeId: existing.storeId,
+          code: existing.code,
+          ...activeStoreCostWindow(monthStart, monthStart)
+        },
+        data: { effectiveTo: previousMonthEnd, updatedBy: user.id }
       });
-    return this.prisma.v2StoreCostConfig.update({
-      where: { id },
-      data: {
-        effectiveTo: new Date(monthStart.getTime() - 86400000),
-        updatedBy: user.id
+      if (existing.effectiveFrom >= monthStart) {
+        const nextMonth = new Date(monthStart);
+        nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+        await tx.v2StoreCostConfig.updateMany({
+          where: {
+            storeId: existing.storeId,
+            code: existing.code,
+            enabled: true,
+            deletedAt: null,
+            effectiveFrom: { gte: monthStart, lt: nextMonth }
+          },
+          data: { enabled: false, deletedAt: new Date(), updatedBy: user.id }
+        });
       }
+      return tx.v2StoreCostConfig.findUniqueOrThrow({ where: { id } });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
+  private async requireCurrentStoreCost(
+    tx: Prisma.TransactionClient,
+    id: string,
+    monthStart: Date
+  ) {
+    const existing = await tx.v2StoreCostConfig.findUnique({ where: { id } });
+    if (!existing) throw new BadRequestException('成本项不存在');
+    const nextMonth = new Date(monthStart);
+    nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+    const current = await tx.v2StoreCostConfig.findFirst({
+      where: {
+        storeId: existing.storeId,
+        code: existing.code,
+        ...activeStoreCostWindow(monthStart, nextMonth)
+      },
+      orderBy: { effectiveFrom: 'desc' }
     });
+    if (current?.id !== id)
+      throw new BadRequestException('成本配置已变化，请刷新后维护本月成本');
+    return existing;
   }
 
   private currentCostMonthStart() {
-    const month = new Date()
-      .toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' })
-      .slice(0, 7);
-    // Prisma DATE fields must use a UTC calendar date. Using +08:00 here
-    // serializes the first day as the previous UTC day (for example 10/01 ->
-    // 09/30), which makes two monthly cost versions overlap in September.
-    return new Date(`${month}-01T00:00:00.000Z`);
+    return storeCostMonthStart(currentStoreCostMonth());
   }
 
   createStoreInvestment(
