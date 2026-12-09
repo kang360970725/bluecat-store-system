@@ -159,3 +159,26 @@ This is the current business-rule register. New decisions are appended with a da
 - A draft month can inherit the preceding published or locked schedule. Explicit work succession maps a former employee to one current store employment from an effective date so a replacement can inherit the former employee's schedule without rewriting historical assignments.
 - A shift definition already referenced by schedule history is versioned when edited: the historical definition is disabled and retained, while a new active definition is created. Published attendance history must not change because a store later edits its working hours.
 - Ordinary and overtime assignments are distinct. A person already working a regular shift that day cannot also be selected for overtime. Rest, work and overtime remain auditable and attendance only exposes published or locked non-rest assignments.
+
+## Store management reports and shared cost maintenance (2026-12-07)
+
+- The daily report shows the previous day's day and night shifts. Include each completed shift as a whole using the handover timestamp as the initial attribution basis. Verify the Shanghai midnight boundary against actual handover data before settling the precise daily selection window. Daily delivery defaults to 10:00 Shanghai time and is configurable per store.
+- The daily report separates X net-fee, group-purchase, drink, meal, rental, snack, and errand revenue by shift. Arrival count and distinct visitors use observed computer-usage records. If the collector provides reliable visits without computer usage, show those separately.
+- A daily new visiting member is a member activated on their first in-store computer-use visit. Online new members are a subset whose first recharge came from an online group-purchase product. The existing weekly/monthly membership metric retains its own definition.
+- Weekly reports run on Sunday at 12:00 Shanghai time, covering the previous Sunday 00:00 up to the delivery day's Sunday 00:00. Monthly reports run on the first day at 12:00, covering the preceding calendar month using midnight boundaries. Each goes to the configured management group for that store.
+- Weekly and monthly rankings use valid redemption quantities for Meituan and Douyin separately (top five per platform), counts of offline recharge transactions grouped by actual principal amount (top five amounts), newly activated members attributed to each group-purchase product (top three), and valid package-time redemptions by product (top three).
+- Shared cost maintenance owns item definitions, categories, and deletion. Its matrix applies cell changes to selected stores in one submission. Block removal when any store still has a non-zero effective value, including stores outside the selection, and identify the affected stores. Store-center recurring maintenance edits values only.
+- Recurring cost edits take effect in the current Shanghai month and carry forward until changed. Monthly review remains with the designated operator. Historical corrections retain the existing month-specific process.
+
+
+## X Manager report source confirmation (2026-12-09)
+
+- Use X Manager `财务 → 充值数据表 → 充值额度排行表` as the source for the offline recharge ranking. Confirm the response exposes offline actual-principal groups and transaction counts for the selected store and date range.
+- Use X Manager `会员 → 会员列表 → 上网会员` and its card-opening timestamp to establish when a card was opened. The timestamp is evidence of opening; first in-store computer-use activation and first recharge product attribution still require matching evidence for the previously confirmed metrics.
+- Use X Manager `团购管理 → 核销记录` for redemption facts. Daily group-purchase revenue and the new weekly/monthly redemption rankings also exclude products flagged as brush purchases through the existing Store management flag.
+
+
+## Daily report boundaries and recharge aggregation (2026-12-09)
+
+- Present separate natural-day and handover-day daily views. The natural day uses Shanghai 00:00 to the next 00:00 and shows one daily total. The handover day preserves whole shifts, ending at the next actual morning handover and starting after the preceding actual morning handover. Use the store's configured business-day start for a missing boundary and disclose that fallback. Operators can compare both views when validating the business rule; scheduled delivery continues to use the handover view.
+- If the recharge amount ranking does not supply reliable period totals, preaggregate all verified offline principal amounts by store and Shanghai day during collection. Keep all amount groups and transaction counts so later weekly and monthly rankings can reuse the daily results. Generate and persist the period leaderboard with the report; viewing reports does not query X Manager for recharge transactions.

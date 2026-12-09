@@ -223,15 +223,32 @@ export function saveV2OperatingProfile(
     body: JSON.stringify(payload)
   });
 }
-export function createV2StoreCost(
-  storeId: string,
-  payload: Record<string, unknown>
-) {
-  return request(`/v2/master-data/stores/${storeId}/costs`, {
-    method: 'POST',
-    body: JSON.stringify(payload)
-  });
-}
+export type CostMatrixItem = {
+  code: string;
+  name: string;
+  category: string;
+  method: 'FIXED' | 'RATE' | 'FORMULA' | 'MANUAL';
+  frequency: 'MONTHLY' | 'QUARTERLY' | 'YEARLY' | 'ONE_TIME';
+};
+export type CostMatrixCell = { storeId: string; code: string; value: number };
+export type CostMatrix = {
+  month: string;
+  revision: string;
+  stores: { id: string; name: string }[];
+  items: CostMatrixItem[];
+  configs: Array<Pick<V2StoreArchive['costs'][number], 'code' | 'method' | 'fixedAmount' | 'rate'> & { storeId: string }>;
+};
+export const getCostMatrix = () => request<CostMatrix>('/v2/master-data/store-cost-matrix');
+export const saveCostMatrix = (body: {
+  month: string;
+  revision: string;
+  items: CostMatrixItem[];
+  cells: CostMatrixCell[];
+  remove: string[];
+}) => request<CostMatrix>('/v2/master-data/store-cost-matrix', {
+  method: 'POST',
+  body: JSON.stringify(body)
+});
 export function createV2StoreInvestment(
   storeId: string,
   payload: Record<string, unknown>
@@ -277,8 +294,6 @@ export const correctV2StoreCost = (
     method: 'POST',
     body: JSON.stringify(body)
   });
-export const deleteV2StoreCost = (id: string) =>
-  request(`/v2/master-data/costs/${id}`, { method: 'DELETE' });
 export const updateV2StoreInvestment = (
   id: string,
   body: Record<string, unknown>

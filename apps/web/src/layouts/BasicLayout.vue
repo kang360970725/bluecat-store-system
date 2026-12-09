@@ -113,6 +113,7 @@ const { width: viewportWidth } = useWindowSize();
 const routeMenuMap: Record<string, { key: string; parent?: string }> = {
   '/': { key: 'v2-store-center', parent: 'business-group' },
   '/v2-foundation': { key: 'v2-store-center', parent: 'business-group' },
+  '/v2/store-costs': { key: 'v2-store-costs', parent: 'business-group' },
   '/v2/stores': { key: 'v2-store-center', parent: 'business-group' },
   '/v2/settings/positions': {
     key: 'v2-position-settings',
@@ -204,6 +205,12 @@ const menuOptions = computed(() =>
                       { default: () => '门店中心' }
                     ),
                   key: 'v2-store-center'
+                }
+              : null,
+            auth.user?.roles.includes('super_admin')
+              ? {
+                  label: () => h(RouterLink, { to: '/v2/store-costs' }, { default: () => '门店成本维护' }),
+                  key: 'v2-store-costs'
                 }
               : null,
             hasPermission('store:view')

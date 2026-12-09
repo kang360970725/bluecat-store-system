@@ -18,6 +18,10 @@ import {
   roundMetric,
   type OperationsMetric
 } from './operations-dashboard.metrics';
+import type { DailyReport, DailyReportBasis, ManagementReport } from './management-report-image';
+import { isReportRedemption, rankReportRedemptions } from './operations-report-rankings';
+import { dailyCalendarFacts, dailyHandoverWindow, dailyReportShiftFacts, isCalendarSettlement, type DailyProductSale } from './daily-report-facts';
+import { V2UsageAnalyticsService } from './v2-usage-analytics.service';
 import { V2OperationsService } from './v2-operations.service';
 
 type ReportType = 'WEEK' | 'MONTH';
@@ -113,7 +117,8 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
-    private readonly operations: V2OperationsService
+    private readonly operations: V2OperationsService,
+    private readonly usageAnalytics: V2UsageAnalyticsService
   ) {}
 
   onModuleInit() {
@@ -127,12 +132,127 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     if (this.timer) clearInterval(this.timer);
   }
 
+  async daily(storeId: string, dateValue: string | undefined, user: CurrentUser, basis: string = 'HANDOVER') {
+    if (!user.roles.includes('super_admin') && !user.accessibleStoreIds.includes(storeId))
+      throw new ForbiddenException('无权查看该门店报表');
+    const date = dateValue || this.previousDay(this.chinaToday());
+    const parsed = this.date(date);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsed.getTime()) ||
+        parsed.toISOString().slice(0, 10) !== date || date >= this.chinaToday())
+      throw new BadRequestException('请选择已经结束的日报日期');
+    if (basis !== 'HANDOVER' && basis !== 'CALENDAR') throw new BadRequestException('日报统计口径无效');
+    return (await this.dailySnapshot(storeId, date, basis)).report;
+  }
+
+  private async dailySnapshot(storeId: string, date: string, basis: DailyReportBasis = 'HANDOVER') {
+    const persisted = basis === 'HANDOVER' ? await this.prisma.v2OperationsReport.findUnique({
+      where: { storeId_reportType_periodKey: { storeId, reportType: 'DAY', periodKey: date } },
+      select: { payload: true, sourceSummary: true }
+    }) : null;
+    if (persisted) return { report: persisted.payload as unknown as DailyReport, sourceSummary: persisted.sourceSummary };
+    const store = await this.store(storeId);
+    const dateAfter = new Date(this.date(date).getTime() + 86_400_000).toISOString().slice(0, 10);
+    const calendar = basis === 'CALENDAR';
+    const midnight = new Date(`${date}T00:00:00+08:00`);
+    const nextMidnight = new Date(`${dateAfter}T00:00:00+08:00`);
+    const cutoff = /^([01]\d|2[0-3]):[0-5]\d$/.test(store.businessDayStartsAt) ? store.businessDayStartsAt : '10:00';
+    const externalId = store.dataSource?.externalStoreId;
+    const [candidates, settled] = await Promise.all([
+      calendar ? [] : this.prisma.v2ShiftRevenueSnapshot.findMany({
+        where: {
+          storeId, handedOverAt: { gte: midnight, lt: new Date(+nextMidnight + 24 * 3_600_000) },
+          storeShiftId: { not: null }
+        },
+        select: {
+          id: true, sourceHash: true, shiftStartedAt: true, shiftEndedAt: true, handedOverAt: true,
+          netFeeIncome: true, rental: true, productSales: true,
+          storeShift: { select: { name: true } }
+        }
+      }),
+      calendar ? this.prisma.v2RevenueSnapshot.findUnique({
+        where: { storeId_businessDate_kind: { storeId, businessDate: this.date(date), kind: 'SETTLED_DAILY' } },
+        select: { id: true, sourceHash: true, sourcePayload: true, netFeeIncome: true, productSales: true, rental: true }
+      }) : null
+    ]);
+    const window = dailyHandoverWindow(candidates, date, dateAfter, cutoff);
+    const { shifts } = window;
+    const from = calendar ? midnight : window.start.value;
+    const until = calendar ? nextMidnight : window.end.value;
+    const transactionStart = new Date(shifts.reduce((min, shift) => Math.min(min, +shift.shiftStartedAt), +midnight));
+    const transactionEnd = new Date(shifts.reduce((max, shift) => Math.max(max, +shift.shiftEndedAt), +until));
+    const dayOf = (value: Date) => value.toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' });
+    const salesStart = dayOf(transactionStart);
+    const salesEnd = calendar ? date : dayOf(transactionEnd);
+    const [redemptions, traffic, sales] = await Promise.all([
+      this.prisma.v2OtaRedemption.findMany({
+        where: {
+          storeId, businessDate: { gte: this.date(salesStart), lte: this.date(salesEnd) },
+          operatedAt: { gte: transactionStart, lt: transactionEnd }
+        },
+        select: { id: true, sourceHash: true, operatedAt: true, amount: true, status: true, productName: true, product: { select: { isBrush: true } } }
+      }),
+      externalId ? this.usageAnalytics.dailyTraffic(externalId, date).catch(() => null) : null,
+      externalId ? this.dailyProductSales(externalId, salesStart, salesEnd).catch(() => null) : null
+    ]);
+    const calendarSettlement = settled && isCalendarSettlement(settled.sourcePayload, date, dateAfter) ? settled : null;
+    const { shifts: dailyShifts, hasAmbiguousSales, productReferences } = calendar
+      ? dailyCalendarFacts(from, until, calendarSettlement, redemptions, sales)
+      : dailyReportShiftFacts(shifts, redemptions, sales);
+    const time = (stamp: Date) => stamp.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
+    const report: DailyReport = {
+      store: this.storeView(store), date, basis, periodStart: from.toISOString(), periodEnd: until.toISOString(), shifts: dailyShifts,
+      visits: [
+        { label: '到店总人次', value: traffic?.sessionStarts ?? null },
+        { label: '到店总人数', value: traffic?.uniqueVisitors ?? null },
+        { label: '到店新会员', value: null },
+        { label: '线上新会员', value: null }
+      ],
+      notes: [
+        calendar ? '自然日统计范围为北京时间 00:00 至次日 00:00。' : `交班日范围（北京时间） ${time(from)} 至 ${time(until)}。`,
+        ...(!calendar && (!window.start.actual || !window.end.actual)
+          ? [`部分实际晨班交班未采到，缺失边界暂用门店设置 ${cutoff}。`] : []),
+        ...(calendar && !calendarSettlement ? ['缺少可核验的零点至零点结算快照。'] : []),
+        '到店人次按自然日内的开台记录统计，人数按可识别访客去重。',
+        ...(traffic?.hasUnidentifiedVisitors ? ['存在无法识别的上机访客，实际到店人数可能更多。'] : []),
+        ...(hasAmbiguousSales ? ['部分班次时间重叠，相关核销和商品金额待核对。'] : []),
+        '— 表示数据未确认。新会员需有首次上机与首充来源数据。'
+      ]
+    };
+    return {
+      report,
+      sourceSummary: {
+        ruleVersion: 'daily-v3',
+        basis,
+        settlement: calendarSettlement ? { id: calendarSettlement.id, sourceHash: calendarSettlement.sourceHash } : null,
+        externalStoreId: externalId ?? null,
+        handoverStart: from.toISOString(),
+        handoverEnd: until.toISOString(),
+        trafficDate: date,
+        hasTrafficCoverage: traffic !== null,
+        shifts: shifts.map(({ id, sourceHash }) => ({ id, sourceHash })),
+        redemptions: redemptions.filter(isReportRedemption).map(({ id, sourceHash }) => ({ id, sourceHash })),
+        brushRedemptions: redemptions.filter((row) => row.product?.isBrush).map(({ id, sourceHash }) => ({ id, sourceHash })),
+        products: productReferences
+      }
+    };
+  }
+
+  private async dailyProductSales(externalStoreId: string, start: string, end: string) {
+    const query = new URLSearchParams({ externalStoreId, start, end });
+    const body = await this.readReportBridge<{
+      contractVersion: string;
+      rows: DailyProductSale[];
+      warnings?: string[];
+    }>(`products/sales?${query}`);
+    return body.warnings?.length ? null : body.rows;
+  }
+
   monthly(storeId: string, month: string | undefined, user: CurrentUser) {
     return this.read(storeId, this.monthPeriod(month), user);
   }
 
   weekly(storeId: string, start: string | undefined, user: CurrentUser) {
-    return this.read(storeId, this.weekPeriod(start), user);
+    return this.read(storeId, this.weekPeriod(start, true), user);
   }
 
   async generate(
@@ -267,8 +387,9 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
       store.machineCount
     );
     const groups = this.groups(period.type, previous, current);
+    const { rankings, redemptionReferences, brushReferences } = await this.rankings(storeId, period, currentSource);
     const generatedAt = new Date();
-    const status = currentSource.warnings.some((item) => item.includes('coverage_incomplete'))
+    const status = (rankings.some((ranking) => ranking.note) || currentSource.warnings.some((item) => item.includes('coverage_incomplete')))
       ? 'PARTIAL'
       : 'COMPLETE';
     const payload = {
@@ -282,12 +403,14 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
       previousEndDate: period.previousEnd,
       comparison: period.type === 'WEEK' ? 'WEEK_OVER_WEEK' : 'MONTH_OVER_MONTH',
       groups,
+      rankings,
       groupPurchase: this.groupPurchaseRows(previous, current),
       incomeComposition: this.incomeComposition(currentSource, current),
       generatedAt: generatedAt.toISOString(),
       machineCount: current.machineCount
     };
     const sourceSummary = {
+      redemptionRanking: { ruleVersion: 'redemption-ranking-v2', records: redemptionReferences, brushRecords: brushReferences },
       current: { coverage: currentSource.coverage, warnings: currentSource.warnings },
       previous: { coverage: previousSource.coverage, warnings: previousSource.warnings }
     };
@@ -448,6 +571,36 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     ];
   }
 
+  private async rankings(storeId: string, period: Period, source: ReportSource) {
+    const from = new Date(`${period.start}T00:00:00+08:00`);
+    const until = new Date(new Date(`${period.end}T00:00:00+08:00`).getTime() + 86_400_000);
+    const rows = await this.prisma.v2OtaRedemption.findMany({
+      where: {
+        storeId, businessDate: { gte: this.date(period.start), lte: this.date(period.end) },
+        operatedAt: { gte: from, lt: until }
+      },
+      select: { id: true, sourceHash: true, externalProductId: true, platform: true, productName: true, status: true, product: { select: { isBrush: true } } },
+      orderBy: [{ operatedAt: 'asc' }, { id: 'asc' }]
+    });
+    const ranked = rankReportRedemptions(rows);
+    const expectedCount = source.ota.packages.NET_FEE.count + source.ota.packages.PACKAGE_TIME.count;
+    const coveredDays = source.coverage.ota?.length ?? 0;
+    const complete = coveredDays === source.expectedDays && ranked.sourceCount === expectedCount;
+    const note = complete ? null : '核销数据覆盖不完整';
+    const rankings = [
+      { code: 'MEITUAN', label: '美团团购前 5', rows: ranked.meituan, note, unit: '份' },
+      { code: 'DOUYIN', label: '抖音团购前 5', rows: ranked.douyin, note, unit: '份' },
+      { code: 'OFFLINE_RECHARGE', label: '线下充值金额档位前 5', rows: [], note: '缺少逐笔线下充值数据', unit: '笔' },
+      { code: 'NEW_MEMBER', label: '新会员团购前 3', rows: [], note: '缺少首充商品与会员激活归因', unit: '人' },
+      { code: 'PACKAGE_TIME', label: '包时团购前 3', rows: ranked.packages, note, unit: '份' }
+    ];
+    return {
+      rankings,
+      redemptionReferences: rows.filter(isReportRedemption).map(({ id, sourceHash }) => ({ id, sourceHash })),
+      brushReferences: rows.filter((row) => row.product?.isBrush).map(({ id, sourceHash }) => ({ id, sourceHash }))
+    };
+  }
+
   private groupPurchaseRows(previous: CalculatedFacts, current: CalculatedFacts) {
     return [
       this.packageRow('NET_FEE', '网费团购', previous.netFeePackage, current.netFeePackage, current.netFee, previous.availability.ota, current.availability.ota),
@@ -497,15 +650,20 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
   }
 
   private async source(externalStoreId: string, start: string, end: string): Promise<ReportSource> {
+    const query = new URLSearchParams({ externalStoreId, start, end });
+    return this.readReportBridge<ReportSource>(`operations/report-source?${query}`);
+  }
+
+  private async readReportBridge<T extends { contractVersion: string }>(path: string): Promise<T> {
     const base = this.config.get<string>('app.bluecatBridgeBaseUrl')?.replace(/\/bridge\/bluecat\/?$/, '');
     const token = this.config.get<string>('app.bluecatBridgeReadToken');
     if (!base || !token) throw new BadRequestException('未配置报表数据桥接');
-    const query = new URLSearchParams({ externalStoreId, start, end });
-    const response = await fetch(`${base}/bridge/bluecat/v1/operations/report-source?${query}`, {
-      headers: { Authorization: `Bearer ${token}` }
+    const response = await fetch(`${base}/bridge/bluecat/v1/${path}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(20_000)
     });
     if (!response.ok) throw new Error(`采集服务请求失败：HTTP ${response.status}`);
-    const body = (await response.json()) as ReportSource;
+    const body = (await response.json()) as T;
     if (body.contractVersion !== '1.0') throw new Error('采集服务契约版本不兼容');
     return body;
   }
@@ -552,12 +710,18 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
       hourCycle: 'h23'
     }).formatToParts(now);
     const value = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
-    if (value('hour') !== '10' || Number(value('minute')) > 5) return;
-    const isMonday = value('weekday') === 'Mon';
+    const hour = value('hour');
+    const minute = value('minute');
+    const time = `${hour}:${minute}`;
+    const isSunday = value('weekday') === 'Sun';
     const isMonthStart = value('day') === '01';
-    if (!isMonday && !isMonthStart) return;
+    const generationDue = hour === '10' && Number(minute) <= 5;
+    const deliveryDue = time >= '12:00';
+    const periods = this.scheduledPeriods(isSunday, isMonthStart);
     this.schedulerRunning = true;
     try {
+      await this.scheduleDaily(time);
+      if (!periods.length || (!generationDue && !deliveryDue)) return;
       const stores = await this.prisma.v2Store.findMany({
         where: {
           deletedAt: null,
@@ -566,13 +730,83 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
         },
         select: { id: true }
       });
-      for (const store of stores) {
-        if (isMonday) await this.generateMissing(store.id, this.weekPeriod());
-        if (isMonthStart) await this.generateMissing(store.id, this.monthPeriod());
+      for (const period of periods) {
+        const pending = deliveryDue ? await this.pendingManagementGroups(period.type, period.key) : [];
+        const eligible = generationDue ? stores : stores.filter((store) =>
+          pending.some((config) => config.storeId === store.id)
+        );
+        for (const store of eligible) {
+          try {
+            await this.generateMissing(store.id, period);
+            if (deliveryDue) await this.deliver(store.id, period);
+          } catch (error) {
+            this.logger.error(`门店 ${store.id} ${period.type} ${period.key} 处理失败：${this.reason(error)}`);
+          }
+        }
       }
+    } catch (error) {
+      this.logger.error(`运营报表定时检查失败：${this.reason(error)}`);
     } finally {
       this.schedulerRunning = false;
     }
+  }
+
+  private async scheduleDaily(time: string) {
+    const date = this.previousDay(this.chinaToday());
+    const configs = await this.pendingManagementGroups('DAY', date, time);
+    await Promise.all(configs.map(async ({ id, storeId }) => {
+      const where = { storeId_reportType_periodKey: { storeId, reportType: 'DAY', periodKey: date } };
+      try {
+        const store = await this.prisma.v2Store.findFirst({
+          where: { id: storeId, deletedAt: null, status: { notIn: ['CLOSED', 'PREPARING'] } }, select: { id: true }
+        });
+        if (!store) return;
+        const { report, sourceSummary } = await this.dailySnapshot(storeId, date);
+        if (time < '10:00' && report.shifts.some((shift) => !shift.handedOverAt)) return;
+        const snapshot = await this.prisma.v2OperationsReport.upsert({
+          where, update: {},
+          create: {
+            storeId, reportType: 'DAY', periodKey: date, periodStart: this.date(date), periodEnd: this.date(date),
+            status: 'PARTIAL', payload: JSON.parse(JSON.stringify(report)),
+            ...(sourceSummary && { sourceSummary })
+          },
+          select: { payload: true }
+        });
+        await this.operations.sendDailyManagementReport(storeId, snapshot.payload as unknown as DailyReport);
+      } catch (error) {
+        this.logger.error(`日报 ${id} ${date} 处理失败：${this.reason(error)}`);
+      }
+    }));
+  }
+
+  private async pendingManagementGroups(type: 'DAY' | ReportType, periodKey: string, time?: string) {
+    const configs = await this.prisma.v2WecomWebhookConfig.findMany({
+      where: {
+        reportType: 'MANAGEMENT', deletedAt: null, enabled: true, scheduleEnabled: true,
+        ...(time && { scheduleTime: { lte: time } }),
+        pushLogs: { none: { reportType: type, reportMonth: periodKey } }
+      },
+      select: { id: true, storeIds: true }
+    });
+    return configs.flatMap(({ id, storeIds }) =>
+      Array.isArray(storeIds) && typeof storeIds[0] === 'string' ? [{ id, storeId: storeIds[0] }] : []
+    );
+  }
+
+  private scheduledPeriods(week: boolean, month: boolean) {
+    const periods: Period[] = [];
+    if (week) periods.push(this.weekPeriod());
+    if (month) periods.push(this.monthPeriod());
+    return periods;
+  }
+
+  private async deliver(storeId: string, period: Period) {
+    const report = await this.prisma.v2OperationsReport.findUnique({
+      where: { storeId_reportType_periodKey: { storeId, reportType: period.type, periodKey: period.key } },
+      select: { payload: true, status: true }
+    });
+    if (!report || report.status === 'FAILED') return;
+    await this.operations.sendManagementReport(storeId, period.type, period.key, report.payload as unknown as ManagementReport);
   }
 
   private async generateMissing(storeId: string, period: Period) {
@@ -580,7 +814,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
       where: { storeId_reportType_periodKey: { storeId, reportType: period.type, periodKey: period.key } },
       select: { status: true }
     });
-    if (exists?.status === 'COMPLETE' || exists?.status === 'PARTIAL') return;
+    if (exists) return;
     try {
       await this.generateWithRetry(storeId, period, false, null);
     } catch (error) {
@@ -593,7 +827,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
       where: { id: storeId, deletedAt: null },
       select: {
         id: true, code: true, name: true, shortName: true, machineCount: true,
-        openedOn: true, closedOn: true,
+        openedOn: true, closedOn: true, businessDayStartsAt: true,
         dataSource: { select: { externalStoreId: true } }
       }
     });
@@ -617,9 +851,11 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     };
   }
 
-  private weekPeriod(value?: string): Period {
+  private weekPeriod(value?: string, readLegacy = false): Period {
     const anchor = this.date(/^\d{4}-\d{2}-\d{2}$/.test(value ?? '') ? value! : this.chinaToday());
-    const weekday = (anchor.getUTCDay() + 6) % 7;
+    // Explicit Monday keys still identify persisted reports from the previous calendar.
+    const legacyMonday = readLegacy && value && anchor.getUTCDay() === 1;
+    const weekday = legacyMonday ? 0 : anchor.getUTCDay();
     let start = new Date(anchor.getTime() - weekday * 86_400_000);
     if (!value) start = new Date(start.getTime() - 7 * 86_400_000);
     const previous = new Date(start.getTime() - 7 * 86_400_000);

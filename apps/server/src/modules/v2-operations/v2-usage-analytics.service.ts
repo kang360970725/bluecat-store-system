@@ -199,6 +199,13 @@ export class V2UsageAnalyticsService {
     return { store: this.storeView(store), ...analytics };
   }
 
+  async dailyTraffic(externalStoreId: string, date: string) {
+    const analytics = await this.fetchAnalytics(externalStoreId, date, date, true);
+    if (!analytics.coverageDays.includes(date)) return null;
+    const { sessionStarts, uniqueVisitors, identifiedSessionStarts } = analytics.traffic;
+    return { sessionStarts, uniqueVisitors, hasUnidentifiedVisitors: identifiedSessionStarts < sessionStarts };
+  }
+
   async ranking(
     start: string | undefined,
     end: string | undefined,
@@ -410,7 +417,7 @@ export class V2UsageAnalyticsService {
     });
     const response = await fetch(
       `${base}/bridge/bluecat/v1/operations/usage-analytics?${query}`,
-      { headers: { Authorization: `Bearer ${token}` } }
+      { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) }
     );
     if (!response.ok)
       throw new BadRequestException(

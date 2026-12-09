@@ -1,6 +1,6 @@
 # Current State
 
-Last updated: 2026-12-04
+Last updated: 2026-12-09
 
 ## Repository baseline
 
@@ -9,6 +9,20 @@ Last updated: 2026-12-04
 - Application: Vue 3 web frontend, NestJS API, Prisma/MySQL, Redis.
 - The complete X Manager collector is maintained independently in `kang360970725/DATAN-platform`; this repository consumes its BlueCat Bridge API.
 - Production deployment remains a separately authorized operation; merging code does not authorize deployment.
+
+## In development: store management reports and shared costs (2026-12-07)
+
+- `codex/store-reports-cost-maintenance` includes the December 4 deployed cost rollover and layout commits on top of remote main. The local implementation adds a super-admin shared cost matrix and limits recurring cost edits in Store Center to values in the existing calculation method. New and changed values start in the current Shanghai month. Category/name edits reuse current versions; row removal checks persisted and staged values across stores. The existing historical correction path remains month-specific.
+- The report page includes a daily view, Sunday–Saturday weeks and a legacy Monday–Sunday selector. Store management group configurations reuse encrypted WeCom webhook storage and persist delivery outcomes. Weekly and monthly delivery is due at 12:00 Shanghai time on the confirmed dates. The daily setting defaults to 10:00. Historical weekly and monthly snapshots retain their original dates.
+- The daily report now exposes natural-day and handover-day views. Natural-day revenue only uses X settlement facts that specify midnight boundaries and timestamped valid redemptions. Handover boundaries use actual morning night-shift handovers when captured and the configured store business-day start for missing boundaries. Scheduled delivery continues to use the handover view. Both views label arrival counts as calendar-day usage because the available traffic contract has date-level boundaries. Actual shift/category samples still need manual acceptance.
+- The daily report now reuses the versioned usage-analytics start count and aggregate visitor deduplication, and states when unidentified starts can make the visitor count low. It reconciles the latest valid product-sale records to handover totals, flags overlap instead of counting an event in two shift groups, and persists source references and a calculation rule version. Weekly and monthly redemption rankings record the source references and ranking rule as well.
+- DATAN main and dev currently expose only recharge day summaries in the versioned bill-flow compatibility response. The local report-source implementation counts a group purchase whose title contains the new-member keyword, which cannot establish first recharge, first in-store activation or product attribution. Offline recharge ranking, verified new-member ranking/counts and visits without computer usage remain data dependencies. Confirm snack and errand categories against sample facts. No production data, schema or group configuration has been changed.
+
+- Local verification applied all 74 existing migrations to an isolated MySQL 8 schema. Synthetic store fixtures verified effective cost versions, stale-edit rejection, deletion across selected/unselected stores, cross-midnight sale attribution, report provenance persistence and repeat-safe simulated delivery. Chrome fixture tests covered group scheduling configuration, batch cost editing and category collapse, daily report rendering and full-width PNG export from a narrow viewport. Real collector reconciliation and group delivery remain pending.
+
+- On December 9, the owner identified the X Manager recharge amount ranking tab and the internet member list card-opening field. The reviewed DATAN branch has a member-list reader and a recharge-summary reader. A Bridge response carrying the offline amount ranking and verified first-use/first-recharge product attribution is still unavailable in the reviewed source. Daily group-purchase revenue and new redemption rankings now honor the existing Store brush-purchase flag, including normally named products, while retaining excluded record references.
+
+- X Manager live page verification remains pending because the browser session was unavailable. The reviewed collector member screen exposes opening time; the reviewed Bridge does not return an authoritative first-recharge channel or product linkage. Its recharge routes still return daily summaries rather than the amount leaderboard. Use the amount tab directly if it returns verified offline amount bins for the requested period; otherwise generate complete daily store bins after collection and read them during report generation.
 
 ## Implemented areas
 

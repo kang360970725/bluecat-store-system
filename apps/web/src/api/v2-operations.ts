@@ -229,7 +229,7 @@ export type V2WecomWebhookConfig = {
   id: string;
   name: string;
   webhookMasked: string;
-  reportType: 'SINGLE' | 'MULTI' | 'ALL';
+  reportType: 'SINGLE' | 'MULTI' | 'ALL' | 'MANAGEMENT';
   storeIds: string[];
   enabled: boolean;
   scheduleEnabled: boolean;
@@ -649,6 +649,13 @@ export type V2OperationsMonthlyReport = {
       source: string | null;
     }>;
   }>;
+  rankings?: Array<{
+    code: string;
+    label: string;
+    rows: Array<{ label: string; count: number }>;
+    note: string | null;
+    unit: string;
+  }>;
   groupPurchase?: Array<{
     code: string;
     label: string;
@@ -668,6 +675,19 @@ export type V2OperationsMonthlyReport = {
 export const getV2OperationsMonthlyReport = (storeId: string, month: string) =>
   request<V2OperationsMonthlyReport>(
     `/v2/operations/stores/${storeId}/monthly-report?month=${encodeURIComponent(month)}`
+  );
+export type V2DailyReportBasis = 'HANDOVER' | 'CALENDAR';
+export type V2OperationsDailyReport = {
+  basis?: V2DailyReportBasis;
+  store: { name: string; shortName?: string | null };
+  date: string;
+  shifts: { label: string; amounts: Array<number | null>; handedOverAt: string | null }[];
+  visits: { label: string; value: number | null }[];
+  notes: string[];
+};
+export const getV2OperationsDailyReport = (storeId: string, date: string, basis: V2DailyReportBasis = 'HANDOVER') =>
+  request<V2OperationsDailyReport>(
+    `/v2/operations/stores/${storeId}/daily-report?date=${encodeURIComponent(date)}&basis=${basis}`
   );
 export type V2OperationsWeeklyReport = Omit<
   V2OperationsMonthlyReport,

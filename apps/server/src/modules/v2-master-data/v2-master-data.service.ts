@@ -1,5 +1,5 @@
 import { isLiveSuperAdmin } from '../../common/live-super-admin';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { employeeTestNumberPrefix, employeeTestStoreName } from '../../common/employee-test-access';
 import {
   BadRequestException,
@@ -32,7 +32,7 @@ import {
   CreateV2StoreAreaDto,
   CreateV2AccountDto,
   CreateV2RoleDto,
-  CreateV2StoreCostDto,
+  SaveV2CostMatrixDto,
   CorrectV2StoreCostDto,
   CreateV2StoreDto,
   CreateV2StoreInvestmentDto,
@@ -1606,34 +1606,185 @@ export class V2MasterDataService {
     });
   }
 
-  createStoreCost(
-    storeId: string,
-    dto: CreateV2StoreCostDto,
-    user: CurrentUser
-  ) {
-    if (dto.method === 'RATE' && dto.rate === undefined)
-      throw new BadRequestException('请填写营业额计提比例');
-    if (dto.method === 'FIXED' && dto.fixedAmount === undefined)
-      throw new BadRequestException('请填写固定金额');
-    const effectiveFrom = this.currentCostMonthStart();
-    const data = {
-      ...dto,
-      fixedAmount: dto.method === 'FIXED' ? dto.fixedAmount : null,
-      rate: dto.method === 'RATE' ? dto.rate : null,
-      effectiveFrom,
-      effectiveTo: null,
-      historicalBaseline: false,
-      enabled: true,
-      deletedAt: null,
-      updatedBy: user.id
-    };
-    return this.prisma.v2StoreCostConfig.upsert({
-      where: {
-        storeId_code_effectiveFrom: { storeId, code: dto.code, effectiveFrom }
-      },
-      update: data,
-      create: { storeId, ...data, createdBy: user.id }
-    });
+  async storeCostMatrix(user: CurrentUser) {
+    this.assertSharedCostAccess(user);
+    const month = currentStoreCostMonth();
+    const { stores, items, configs, revision } = await this.readStoreCostMatrix(this.prisma, month);
+    const storeIds = new Set(stores.map((store) => store.id));
+    return { month, revision, stores, items: [...items.values()], configs: configs.filter((config) => storeIds.has(config.storeId)) };
+  }
+
+  async saveStoreCostMatrix(dto: SaveV2CostMatrixDto, user: CurrentUser) {
+    this.assertSharedCostAccess(user);
+    if (dto.month !== currentStoreCostMonth())
+      throw new BadRequestException('成本月份已变化，请刷新后重试');
+    const monthStart = storeCostMonthStart(dto.month);
+    await this.prisma.$transaction(async (tx) => {
+      const { stores, items, configs, revision } = await this.readStoreCostMatrix(tx, dto.month);
+      if (revision !== dto.revision) throw new BadRequestException('成本配置已变化，请刷新后重新提交');
+      const storeIds = new Set(stores.map((store) => store.id));
+      const requested = new Map(dto.items.map((item) => [item.code, item]));
+      const remove = new Set(dto.remove);
+      const key = (storeId: string, code: string) => JSON.stringify([storeId, code]);
+      const current = new Map(configs.map((config) => [key(config.storeId, config.code), config]));
+      const edited = new Map(dto.cells.map((cell) => [key(cell.storeId, cell.code), cell]));
+      if (requested.size !== dto.items.length || edited.size !== dto.cells.length)
+        throw new BadRequestException('有重复的成本项或门店单元格');
+
+      for (const item of requested.values()) {
+        const existing = items.get(item.code);
+        if (remove.has(item.code) || !item.code.trim() || !item.name.trim() || !item.category.trim())
+          throw new BadRequestException('请填写成本名称、编码和类别');
+        if (existing && existing.method !== item.method)
+          throw new BadRequestException('现有成本项的计价方式不能修改');
+        if (!existing && !['FIXED', 'RATE'].includes(item.method))
+          throw new BadRequestException('新增成本项请选择金额或比例计价');
+        items.set(item.code, {
+          ...item, name: item.name.trim(), category: item.category.trim(),
+          frequency: existing?.frequency ?? (item.method === 'RATE' ? V2CostFrequency.MONTHLY : item.frequency)
+        });
+      }
+
+      for (const cell of edited.values()) {
+        const definition = items.get(cell.code);
+        if (!definition || !storeIds.has(cell.storeId))
+          throw new BadRequestException('成本项或门店已变化，请刷新后重试');
+        const existing = current.get(key(cell.storeId, cell.code));
+        const method = existing?.method ?? definition.method;
+        if ((method === 'RATE' && cell.value > 1) ||
+            (method === 'FIXED' && Number(cell.value.toFixed(2)) !== cell.value) ||
+            !['RATE', 'FIXED'].includes(method))
+          throw new BadRequestException('成本值与计价方式不符');
+      }
+
+      const future = remove.size ? await tx.v2StoreCostConfig.findMany({
+        where: { code: { in: [...remove] }, enabled: true, deletedAt: null,
+          effectiveFrom: { gte: new Date(Date.UTC(monthStart.getUTCFullYear(), monthStart.getUTCMonth() + 1, 1)) } },
+        include: { store: { select: { name: true } } }
+      }) : [];
+      const storeNames = new Map(stores.map((store) => [store.id, store.name]));
+      for (const code of remove) {
+        if (!items.has(code)) throw new BadRequestException('成本项已变化，请刷新后重试');
+        const names = new Set<string>();
+        for (const config of configs) {
+          if (config.code === code && !edited.has(key(config.storeId, code)) && this.hasCostValue(config))
+            names.add(config.store.name);
+        }
+        for (const config of future) {
+          if (config.code === code && this.hasCostValue(config)) names.add(config.store.name);
+        }
+        for (const cell of edited.values()) {
+          if (cell.code === code && cell.value !== 0) names.add(storeNames.get(cell.storeId)!);
+        }
+        if (names.size)
+          throw new BadRequestException(`该项成本值不为0，${[...names].map((name) => `《${name}》`).join('')}正在使用该成本项，请校准后再进行删除。`);
+      }
+
+      for (const item of requested.values()) {
+        const definition = items.get(item.code)!;
+        const data = {
+          name: definition.name, category: definition.category, defaultMethod: item.method,
+          defaultFrequency: definition.frequency, enabled: true, deletedAt: null, updatedBy: user.id
+        };
+        await tx.v2CostItemTemplate.upsert({
+          where: { code: item.code },
+          create: { code: item.code, ...data, createdBy: user.id },
+          update: { name: data.name, category: data.category, enabled: true, deletedAt: null, updatedBy: user.id }
+        });
+      }
+
+      for (const config of configs) {
+        if (remove.has(config.code)) continue;
+        const definition = requested.has(config.code) ? items.get(config.code) : undefined;
+        const cell = edited.get(key(config.storeId, config.code));
+        if (definition || cell) {
+          await this.writeStoreCostVersion(tx, config, {
+            ...(definition && { name: definition.name, category: definition.category }),
+            ...(cell && (config.method === 'RATE' ? { rate: cell.value } : { fixedAmount: cell.value }))
+          }, monthStart, user.id);
+          edited.delete(key(config.storeId, config.code));
+        }
+      }
+
+      for (const cell of edited.values()) {
+        if (remove.has(cell.code)) continue;
+        const item = items.get(cell.code)!;
+        const data = {
+          storeId: cell.storeId, code: item.code, name: item.name, category: item.category,
+          method: item.method, frequency: item.frequency,
+          fixedAmount: item.method === 'FIXED' ? cell.value : null,
+          rate: item.method === 'RATE' ? cell.value : null,
+          effectiveFrom: monthStart, effectiveTo: null,
+          historicalBaseline: false, enabled: true, deletedAt: null, updatedBy: user.id
+        };
+        await tx.v2StoreCostConfig.upsert({
+          where: { storeId_code_effectiveFrom: { storeId: cell.storeId, code: item.code, effectiveFrom: monthStart } },
+          create: { ...data, createdBy: user.id }, update: data
+        });
+      }
+
+      if (remove.size) {
+        const code = { in: [...remove] };
+        const deletedAt = new Date();
+        await tx.v2CostItemTemplate.updateMany({
+          where: { code }, data: { enabled: false, deletedAt, updatedBy: user.id }
+        });
+        await tx.v2StoreCostConfig.updateMany({
+          where: { code, enabled: true, deletedAt: null, effectiveFrom: { lt: monthStart },
+            OR: [{ effectiveTo: null }, { effectiveTo: { gte: monthStart } }] },
+          data: { effectiveTo: new Date(monthStart.getTime() - 86_400_000), updatedBy: user.id }
+        });
+        await tx.v2StoreCostConfig.updateMany({
+          where: { code, enabled: true, deletedAt: null, effectiveFrom: { gte: monthStart } },
+          data: { enabled: false, deletedAt, updatedBy: user.id }
+        });
+      }
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    return this.storeCostMatrix(user);
+  }
+
+  private async readStoreCostMatrix(db: Prisma.TransactionClient, month: string) {
+    const start = storeCostMonthStart(month);
+    const end = new Date(start);
+    end.setUTCMonth(end.getUTCMonth() + 1);
+    const [stores, templates, configs] = await Promise.all([
+      db.v2Store.findMany({
+        where: { deletedAt: null, status: { not: 'CLOSED' } },
+        select: { id: true, name: true }, orderBy: { name: 'asc' }
+      }),
+      db.v2CostItemTemplate.findMany({ where: { enabled: true, deletedAt: null } }),
+      db.v2StoreCostConfig.findMany({
+        where: activeStoreCostWindow(start, end),
+        include: { store: { select: { name: true } } },
+        orderBy: [{ effectiveFrom: 'asc' }, { id: 'asc' }]
+      })
+    ]);
+    const items = new Map(templates.map((template) => [template.code, {
+      code: template.code, name: template.name, category: template.category, method: template.defaultMethod, frequency: template.defaultFrequency
+    }]));
+    const current = new Map<string, typeof configs[number]>();
+    for (const config of configs) {
+      if (!items.has(config.code)) items.set(config.code, {
+        code: config.code, name: config.name, category: config.category, method: config.method, frequency: config.frequency
+      });
+      current.set(JSON.stringify([config.storeId, config.code]), config);
+    }
+    const revision = createHash('sha256').update(JSON.stringify([
+      month,
+      stores.map(({ id }) => id).sort(),
+      templates.map(({ id, updatedAt }) => `${id}:${updatedAt}`).sort(),
+      configs.map(({ id, updatedAt }) => `${id}:${updatedAt}`).sort()
+    ])).digest('hex');
+    return { stores, items, configs: [...current.values()], revision };
+  }
+
+  private hasCostValue(config: { fixedAmount: unknown; rate: unknown; formula: unknown }) {
+    return Number(config.fixedAmount ?? 0) !== 0 || Number(config.rate ?? 0) !== 0 || Boolean(config.formula);
+  }
+
+  private assertSharedCostAccess(user: CurrentUser) {
+    if (!user.roles.includes('super_admin'))
+      throw new ForbiddenException('仅超级管理员可维护门店成本项目');
   }
 
   async correctStoreCost(
@@ -1692,85 +1843,70 @@ export class V2MasterDataService {
     const monthStart = this.currentCostMonthStart();
     return this.prisma.$transaction(async (tx) => {
       const existing = await this.requireCurrentStoreCost(tx, id, monthStart);
-      const merged = { ...existing, ...dto };
-      if (merged.method === 'RATE' && merged.rate == null)
-        throw new BadRequestException('请填写营业额计提比例');
-      if (merged.method === 'FIXED' && merged.fixedAmount == null)
-        throw new BadRequestException('请填写固定金额');
-      const data = {
-        templateId: merged.templateId,
-        name: merged.name,
-        code: merged.code,
-        category: merged.category,
-        method: merged.method,
-        frequency: merged.frequency,
-        fixedAmount: merged.method === 'FIXED' ? merged.fixedAmount : null,
-        rate: merged.method === 'RATE' ? merged.rate : null,
-        formula: merged.formula,
-        effectiveTo: null,
-        enabled: true,
-        deletedAt: null,
-        updatedBy: user.id
-      };
-      if (existing.effectiveFrom >= monthStart)
-        return tx.v2StoreCostConfig.update({ where: { id }, data });
-
-      await tx.v2StoreCostConfig.update({
-        where: { id },
-        data: {
-          effectiveTo: new Date(monthStart.getTime() - 86400000),
-          updatedBy: user.id
-        }
-      });
-      return tx.v2StoreCostConfig.upsert({
-        where: {
-          storeId_code_effectiveFrom: {
-            storeId: existing.storeId,
-            code: merged.code,
-            effectiveFrom: monthStart
-          }
-        },
-        update: data,
-        create: {
-          storeId: existing.storeId,
-          ...data,
-          effectiveFrom: monthStart,
-          historicalBaseline: false,
-          createdBy: user.id
-        }
-      });
+      this.assertStoreAccess(user, existing.storeId);
+      const value = existing.method === 'FIXED' ? dto.fixedAmount : dto.rate;
+      if (value == null || !['FIXED', 'RATE'].includes(existing.method))
+        throw new BadRequestException('请填写原计价方式对应的成本值');
+      return this.writeStoreCostVersion(tx, existing, existing.method === 'FIXED'
+        ? { fixedAmount: value } : { rate: value }, monthStart, user.id);
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   }
 
-  async deleteStoreCost(id: string, user: CurrentUser) {
-    const monthStart = this.currentCostMonthStart();
-    return this.prisma.$transaction(async (tx) => {
-      const existing = await this.requireCurrentStoreCost(tx, id, monthStart);
-      const previousMonthEnd = new Date(monthStart.getTime() - 86400000);
-      await tx.v2StoreCostConfig.updateMany({
-        where: {
-          storeId: existing.storeId,
-          code: existing.code,
-          ...activeStoreCostWindow(monthStart, monthStart)
-        },
-        data: { effectiveTo: previousMonthEnd, updatedBy: user.id }
-      });
-      if (existing.effectiveFrom >= monthStart) {
-        const nextMonth = new Date(monthStart);
-        nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
-        await tx.v2StoreCostConfig.updateMany({
-          where: {
-            storeId: existing.storeId,
-            code: existing.code,
-            enabled: true,
-            deletedAt: null,
-            effectiveFrom: { gte: monthStart, lt: nextMonth }
-          },
-          data: { enabled: false, deletedAt: new Date(), updatedBy: user.id }
-        });
+  private async writeStoreCostVersion(
+    tx: Prisma.TransactionClient,
+    existing: Awaited<ReturnType<V2MasterDataService['requireCurrentStoreCost']>>,
+    dto: UpdateV2StoreCostDto,
+    monthStart: Date,
+    userId: string
+  ) {
+    const { id } = existing;
+    const merged = { ...existing, ...dto };
+    if (merged.method === 'RATE' && merged.rate == null)
+      throw new BadRequestException('请填写营业额计提比例');
+    if (merged.method === 'FIXED' && merged.fixedAmount == null)
+      throw new BadRequestException('请填写固定金额');
+    const data = {
+      templateId: merged.templateId,
+      name: merged.name,
+      code: merged.code,
+      category: merged.category,
+      method: merged.method,
+      frequency: merged.frequency,
+      fixedAmount: merged.method === 'FIXED' ? merged.fixedAmount : null,
+      rate: merged.method === 'RATE' ? merged.rate : null,
+      formula: merged.formula,
+      effectiveTo: null,
+      enabled: true,
+      deletedAt: null,
+      updatedBy: userId
+    };
+    if (existing.effectiveFrom >= monthStart)
+      return tx.v2StoreCostConfig.update({ where: { id }, data });
+
+    await tx.v2StoreCostConfig.update({
+      where: { id },
+      data: {
+        effectiveTo: new Date(monthStart.getTime() - 86400000),
+        updatedBy: userId
       }
-      return tx.v2StoreCostConfig.findUniqueOrThrow({ where: { id } });
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    });
+    return tx.v2StoreCostConfig.upsert({
+      where: {
+        storeId_code_effectiveFrom: {
+          storeId: existing.storeId,
+          code: merged.code,
+          effectiveFrom: monthStart
+        }
+      },
+      update: data,
+      create: {
+        storeId: existing.storeId,
+        ...data,
+        effectiveFrom: monthStart,
+        historicalBaseline: false,
+        createdBy: userId
+      }
+    });
   }
 
   private async requireCurrentStoreCost(

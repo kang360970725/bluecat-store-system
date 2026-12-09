@@ -404,6 +404,7 @@
                     @click="resetCostMonth"
                   >返回本月</n-button>
                   <n-button
+                    v-if="costMonth !== realtimeMonth"
                     type="primary"
                     size="small"
                     :disabled="!costMonthReady"
@@ -441,14 +442,7 @@
                               :aria-label="`${costMonth === realtimeMonth ? '编辑' : '修正'}${item.name}`"
                               @click="openEditor('cost', item)"
                             >{{ costMonth === realtimeMonth ? '编辑' : '修正' }}</n-button>
-                            <n-button
-                              v-if="costMonth === realtimeMonth"
-                              size="small"
-                              quaternary
-                              type="error"
-                              :aria-label="`删除${item.name}`"
-                              @click="removeRecord('cost', item)"
-                            >删除</n-button>
+
                           </div>
                         </div>
                       </li>
@@ -1378,14 +1372,15 @@
         <template v-else-if="editorKind === 'cost'">
           <n-grid :cols="2" :x-gap="12" responsive="screen"
             ><n-form-item-gi label="成本名称"
-              ><n-input v-model:value="form.name" /></n-form-item-gi
+              ><n-input v-model:value="form.name" :disabled="costMonth === realtimeMonth" /></n-form-item-gi
             ><n-form-item-gi label="编码"
-              ><n-input v-model:value="form.code" /></n-form-item-gi
+              ><n-input v-model:value="form.code" :disabled="costMonth === realtimeMonth" /></n-form-item-gi
             ><n-form-item-gi label="类别"
-              ><n-input v-model:value="form.category" /></n-form-item-gi
+              ><n-input v-model:value="form.category" :disabled="costMonth === realtimeMonth" /></n-form-item-gi
             ><n-form-item-gi label="计算方式"
               ><n-select
                 v-model:value="form.method"
+                :disabled="costMonth === realtimeMonth"
                 :options="costMethodOptions" /></n-form-item-gi
             ><n-form-item-gi v-if="form.method === 'FIXED'" label="固定金额"
               ><n-input-number
@@ -1408,13 +1403,13 @@
               ><n-select
                 v-model:value="form.frequency"
                 :options="frequencyOptions"
-                :disabled="form.method === 'RATE'" /></n-form-item-gi
+                :disabled="costMonth === realtimeMonth || form.method === 'RATE'" /></n-form-item-gi
           ></n-grid>
           <n-alert
             v-if="costMonth === realtimeMonth"
             type="success"
             :bordered="false"
-            >成本保存后从本月开始永久延续；修改或删除仅影响本月及以后，历史月份不会重算。</n-alert
+            >本次修改从当月起生效，后续月份沿用调整后的值。</n-alert
           >
           <n-alert v-if="form.method === 'RATE'" type="info" :bordered="false"
             >系统将按该月营业额实时计算；当月看板使用预计月营业额，历史月份使用实际月营业额。</n-alert
@@ -1601,12 +1596,10 @@ import { useRoute, useRouter } from 'vue-router';
 import {
   createV2StoreArea,
   createV2StoreAsset,
-  createV2StoreCost,
   correctV2StoreCost,
   createV2StoreInvestment,
   deleteV2StoreArea,
   deleteV2StoreAsset,
-  deleteV2StoreCost,
   deleteV2StoreInvestment,
   getV2StoreArchive,
   saveV2OperatingProfile,
@@ -2636,9 +2629,9 @@ async function saveEditor() {
           reason: String(form.correctionReason).trim()
         });
       } else {
-        await (form.id
-          ? updateV2StoreCost(String(form.id), payload)
-          : createV2StoreCost(storeId, payload));
+        await updateV2StoreCost(String(form.id), {
+          fixedAmount: payload.fixedAmount, rate: payload.rate
+        });
       }
     }
     if (editorKind.value === 'investment')
@@ -2672,13 +2665,6 @@ function removeRecord(kind: string, item: Record<string, unknown>) {
     negativeText: '取消',
     onPositiveClick: async () => {
       const id = String(item.id);
-      if (kind === 'cost') {
-        if (!costMonthReady.value || costMonth.value !== realtimeMonth || shanghaiMonth() !== realtimeMonth) {
-          message.warning('成本月份已变化，请刷新页面后重新操作');
-          return;
-        }
-        await deleteV2StoreCost(id);
-      }
       if (kind === 'investment') await deleteV2StoreInvestment(id);
       if (kind === 'area') await deleteV2StoreArea(id);
       if (kind === 'asset') await deleteV2StoreAsset(id);

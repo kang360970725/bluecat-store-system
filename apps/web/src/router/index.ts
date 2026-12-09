@@ -88,6 +88,12 @@ export const router = createRouter({
           component: V2StoreCenterView
         },
         {
+          path: 'v2/store-costs',
+          name: 'v2-store-costs',
+          component: () => import('@/views/v2/V2StoreCostsView.vue'),
+          meta: { superAdminOnly: true }
+        },
+        {
           path: 'v2/stores/:storeId',
           name: 'v2-store-workspace',
           component: V2StoreWorkspaceView

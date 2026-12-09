@@ -85,17 +85,44 @@ async function run() {
   }
   assert.throws(() => service.listStoreArchive('store', '2026-13'), /成本月份无效/);
 
-  const operator = { id: 'operator' } as CurrentUser;
+  const operator = { id: 'operator', roles: [], accessibleStoreIds: ['store'] } as unknown as CurrentUser;
   const novemberEnd = new Date('2026-11-30T00:00:00Z');
   await service.updateStoreCost(recurring.id, { fixedAmount: 110 }, operator);
   assert.deepEqual(versionWrites.splice(0), [novemberEnd, december, 110]);
 
-  await service.deleteStoreCost(recurring.id, operator);
-  assert.deepEqual(versionWrites, [{
-    storeId: 'store',
-    code: 'rent',
-    ...activeStoreCostWindow(december, december)
-  }, novemberEnd]);
+  await assert.rejects(service.updateStoreCost(recurring.id, { fixedAmount: 110 }, {
+    ...operator, accessibleStoreIds: []
+  }), /无权维护该门店数据/);
+  const matrixMonth = currentStoreCostMonth();
+  const matrixStores = [{ id: 'store', name: '已选门店' }, { id: 'other', name: '未选门店' }];
+  const matrixRows = matrixStores.map((store) => ({
+    ...recurring, id: store.id, storeId: store.id, store, effectiveFrom: storeCostMonthStart(matrixMonth)
+  }));
+  const deletionWrites: unknown[] = [];
+  const matrixDb = {
+    $transaction: async (write: (tx: unknown) => unknown) => write(matrixDb),
+    v2Store: { findMany: async () => matrixStores },
+    v2CostItemTemplate: { ...empty, updateMany: async () => deletionWrites.push('template') },
+    v2StoreCostConfig: {
+      findMany: async ({ where }: Prisma.V2StoreCostConfigFindManyArgs) =>
+        (where?.effectiveFrom as { gte?: Date }).gte ? [] : matrixRows,
+      updateMany: async (write: Prisma.V2StoreCostConfigUpdateManyArgs) => deletionWrites.push(write.data)
+    }
+  };
+  const matrixService = new V2MasterDataService(matrixDb as unknown as PrismaService);
+  const admin = { ...operator, roles: ['super_admin'] };
+  const { revision } = await matrixService.storeCostMatrix(admin);
+  const removal = { month: matrixMonth, revision, items: [], cells: [{ storeId: 'store', code: 'rent', value: 0 }], remove: ['rent'] };
+  await assert.rejects(matrixService.saveStoreCostMatrix({ ...removal, revision: 'stale' }, admin), /配置已变化/);
+  await assert.rejects(matrixService.saveStoreCostMatrix(removal, admin), /未选门店.*正在使用/);
+  assert.deepEqual(deletionWrites, []);
+  await matrixService.saveStoreCostMatrix({
+    ...removal, cells: [...removal.cells, { storeId: 'other', code: 'rent', value: 0 }]
+  }, admin);
+  assert.equal(deletionWrites.length, 3);
+  assert.deepEqual(deletionWrites[1], {
+    effectiveTo: new Date(storeCostMonthStart(matrixMonth).getTime() - 86_400_000), updatedBy: admin.id
+  });
   console.log('Store cost rollover and historical correction regression checks passed');
 }
 
