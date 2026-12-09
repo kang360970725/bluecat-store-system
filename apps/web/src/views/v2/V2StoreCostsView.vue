@@ -44,7 +44,7 @@
                     <span>{{ category }}</span><small>{{ rows.length }} 项</small>
                   </button>
                 </th>
-                <td v-if="visibleStores.length" :colspan="visibleStores.length"></td>
+                <td v-for="store in visibleStores" :key="store.id" class="store-column" aria-hidden="true"></td>
               </tr>
               <template v-if="categoryExpanded(category)">
                 <tr v-for="row in rows" :key="row.code" class="item-row" :class="{ removed: removed.has(row.code) }">
@@ -317,15 +317,35 @@ onMounted(loadMatrix);
 table { width: max-content; min-width: 100%; border-spacing: 0; table-layout: fixed; color: #172d46; }
 th, td { border-bottom: 1px solid #e6edf5; border-right: 1px solid #edf2f7; }
 .item-column { width: 230px; min-width: 230px; max-width: 230px; padding: 8px 16px; text-align: left; position: sticky; left: 0; z-index: 1; background: #fff; box-shadow: 5px 0 9px #14324d07; }
-.store-column { min-width: 141px; width: 141px; max-width: 141px; padding: 11px 10px; --store-heading: #e7effc; --store-surface: #f5f8fe; }
-.store-column:nth-child(3n) { --store-heading: #e8f2ef; --store-surface: #f5faf8; }
-.store-column:nth-child(3n + 1) { --store-heading: #eeebf7; --store-surface: #faf8fd; }
+.store-column {
+  min-width: 141px;
+  width: 141px;
+  max-width: 141px;
+  padding: 11px 10px;
+  --store-heading: #d3e5fc;
+  --store-surface: #e6f0ff;
+  --store-accent: #4e84c2;
+  --store-divider: #c9dcf5;
+  border-right-color: var(--store-divider);
+}
+.store-column:nth-child(3n) {
+  --store-heading: #cce9de;
+  --store-surface: #e2f4ed;
+  --store-accent: #3f8977;
+  --store-divider: #c6e5d8;
+}
+.store-column:nth-child(3n + 1) {
+  --store-heading: #e6d9f7;
+  --store-surface: #f0e8fb;
+  --store-accent: #8668b0;
+  --store-divider: #e3d5f3;
+}
 thead th { position: sticky; top: 0; z-index: 2; text-align: center; color: #304c68; background: #eef4fb; padding-block: 11px; border-top: 1px solid #dce6f2; font-size: 13px; overflow-wrap: anywhere; }
 thead th.item-column { z-index: 3; background: #eef4fb; }
-thead th.store-column { background-color: var(--store-heading); }
+thead th.store-column { background-color: var(--store-heading); box-shadow: inset 0 3px var(--store-accent); }
 thead small { font-weight: 400; color: #63768d; }
-.category-row th, .category-row td { background: #f5f8fc; border-bottom-color: #dfe8f2; }
-.category-row th { padding: 0; }
+.category-row th { padding: 0; background: #f5f8fc; }
+.category-row .store-column { background-color: color-mix(in srgb, var(--store-surface) 72%, #fff); }
 .category-row button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 46px; padding: 9px 12px; text-align: left; color: #234764; cursor: pointer; }
 .category-row button:hover { background: #edf4fd; }
 .category-row small { color: #607790; font-weight: 400; margin-left: auto; white-space: nowrap; }
@@ -337,8 +357,10 @@ thead small { font-weight: 400; color: #63768d; }
 .item-row .item-column { padding-block: 13px; }
 .item-row .store-column { background-color: var(--store-surface); }
 .item-row:hover .item-column { background-color: #f8fbff; }
-.item-row:hover .store-column { background-color: var(--store-heading); }
-.item-row > .store-column.changed-cell { background-color: #e1efff; box-shadow: inset 0 0 0 1px #8dbbf0; }
+.item-row > .store-column.changed-cell { box-shadow: inset 0 0 0 2px #1d6ac4; }
+.store-column :deep(.n-input:not(.n-input--focus):not(.n-input--disabled)) {
+  background-color: color-mix(in srgb, #fff 65%, var(--store-surface));
+}
 .store-column :deep(input) { font-variant-numeric: tabular-nums; text-align: right; }
 .removed .item-name { text-decoration: line-through; color: #8a5060; }
 .matrix-footer { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 12px 20px; border-top: 1px solid #dce6f2; background: #fbfdff; }
