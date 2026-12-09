@@ -200,9 +200,13 @@ export class V2UsageAnalyticsService {
   }
 
   async dailyTraffic(externalStoreId: string, date: string) {
-    const analytics = await this.fetchAnalytics(externalStoreId, date, date, true);
+    const analytics = await this.fetchAnalytics(externalStoreId, date, date);
     if (!analytics.coverageDays.includes(date)) return null;
-    const { sessionStarts, uniqueVisitors, identifiedSessionStarts } = analytics.traffic;
+    // The period aggregate can include visitors whose sessions started before midnight.
+    const daily = analytics.dailyTraffic.find((row) => row.date === date);
+    if (!daily) return null;
+    const { sessionStarts, uniqueVisitors } = daily;
+    const { identifiedSessionStarts } = analytics.traffic;
     return { sessionStarts, uniqueVisitors, hasUnidentifiedVisitors: identifiedSessionStarts < sessionStarts };
   }
 

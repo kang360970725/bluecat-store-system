@@ -14,6 +14,13 @@ On 2026-12-08, the public application bundle had no Device Operations menu or ro
 - The complete X Manager collector is maintained independently in `kang360970725/DATAN-platform`; this repository consumes its BlueCat Bridge API.
 - Production deployment remains a separately authorized operation; merging code does not authorize deployment.
 
+## Daily traffic alignment and cost matrix readability (deployed 2026-12-09)
+
+- A read-only check of December 8 production data found the daily report visitor count higher than the number of starts at all 16 covered stores. The range summary used customer-history visitation, while its start count used session timestamps. One store had 96 starts and 121 history visitors. The daily row for the same date contained 96 starts and 92 unique identifiable visitors. The deployed report uses both numbers from that daily row in both daily views.
+- The deployed cost matrix distinguishes adjacent store columns with muted blue, green and violet, allows more space per row and retains a distinct pending-change highlight.
+- The cost item dialog shows existing categories when the category input is focused, including before any text is typed. A matching trimmed category name uses the same group, with the new cost item kept as a separate row.
+- Release verification preserved all 219 API methods and the existing Prisma migration ledger of 78. The rollback archive is `/opt/bluecat-store-system/.release-backups/daily-traffic-cost-ui-before.3WsAT2`. Restore its `server-main.js` and `web-index.html` to the runtime locations and reload `bluecat-store-server`. Prior frontend assets remain available.
+
 ## First-visit attribution and cost matrix redesign (deployed 2026-12-09)
 
 - The new DATAN Bridge was deployed before the Store consumer. One enabled real store's December 8 snapshot was collected through the audited endpoint. Ten candidates yielded two independently confirmed first visits, no confirmed online activations, two unknown first-charge sources and seven unresolved machine matches. A separate read-only December 2 sample replay using the final cross-midnight logic confirmed six first visits and three online first charges with three uniquely matched products. The Store validator and ranking code accepted both aggregate shapes. No historical backfill was run.

@@ -34,11 +34,21 @@ async function run() {
   let now = realNow();
   let failNext = false;
   Date.now = () => now;
-  globalThis.fetch = async () => {
+  globalThis.fetch = async (input) => {
     bridgeCalls++;
     if (failNext) {
       failNext = false;
       return new Response(null, { status: 503 });
+    }
+    const query = new URL(String(input)).searchParams;
+    if (query.get('start') === '2026-11-12') {
+      assert.equal(query.has('summaryOnly'), false);
+      return Response.json({
+        contractVersion: '1.0',
+        coverageDays: ['2026-11-12', '2026-11-13'],
+        traffic: { sessionStarts: 4, uniqueVisitors: 6, identifiedSessionStarts: 3 },
+        dailyTraffic: [{ date: '2026-11-12', sessionStarts: 4, uniqueVisitors: 2 }]
+      });
     }
     return Response.json({ contractVersion: '1.0' });
   };
@@ -69,6 +79,9 @@ async function run() {
     await assert.rejects(read('2026-11-11'), /HTTP 503/);
     await read('2026-11-11');
     assert.equal(bridgeCalls, 4, 'date ranges are isolated and failures can retry');
+    assert.deepEqual(await service.dailyTraffic('test', '2026-11-12'), {
+      sessionStarts: 4, uniqueVisitors: 2, hasUnidentifiedVisitors: true
+    }, 'daily reports count visitors from the same set of starts');
   } finally {
     globalThis.fetch = realFetch;
     Date.now = realNow;

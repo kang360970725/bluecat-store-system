@@ -216,7 +216,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
         ...(!calendar && (!window.start.actual || !window.end.actual)
           ? [`部分实际晨班交班未采到，缺失边界暂用门店设置 ${cutoff}。`] : []),
         ...(calendar && !calendarSettlement ? ['缺少可核验的零点至零点结算快照。'] : []),
-        '到店人次按自然日内的开台记录统计，人数按可识别访客去重。',
+        '到店人次统计自然日内开台记录，到店人数按同一批开台记录中的可识别访客去重。',
         ...(traffic?.hasUnidentifiedVisitors ? ['存在无法识别的上机访客，实际到店人数可能更多。'] : []),
         ...(hasAmbiguousSales ? ['部分班次时间重叠，相关核销和商品金额待核对。'] : []),
         ...(attribution

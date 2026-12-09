@@ -94,7 +94,8 @@
       <n-form>
         <n-form-item label="名称"><n-input v-model:value="itemDraft.name" :maxlength="80" /></n-form-item>
         <n-form-item label="分类">
-          <n-auto-complete v-model:value="itemDraft.category" :options="categoryOptions" />
+          <n-auto-complete v-model:value="itemDraft.category" :options="categoryOptions" :get-show="() => true"
+            :input-props="{ 'aria-label': '分类' }" placeholder="选择已有分类，或输入新分类" blur-after-select />
         </n-form-item>
         <n-form-item label="计价方式">
           <n-select v-model:value="itemDraft.method" :disabled="editingExisting" :options="itemMethods" />
@@ -181,7 +182,7 @@ function toggleCategory(category: string) {
 }
 
 const categoryOptions = computed(() => [...groups.value.keys()].filter((category) =>
-  category.includes(itemDraft.value.category)
+  category.includes(itemDraft.value.category.trim())
 ));
 const key = (code: string, storeId: string) => JSON.stringify([code, storeId]);
 const currentCells = computed(() => new Map(matrix.value?.configs.map((cell) => [key(cell.code, cell.storeId), cell])));
@@ -316,13 +317,16 @@ onMounted(loadMatrix);
 table { width: max-content; min-width: 100%; border-spacing: 0; table-layout: fixed; color: #172d46; }
 th, td { border-bottom: 1px solid #e6edf5; border-right: 1px solid #edf2f7; }
 .item-column { width: 230px; min-width: 230px; max-width: 230px; padding: 8px 16px; text-align: left; position: sticky; left: 0; z-index: 1; background: #fff; box-shadow: 5px 0 9px #14324d07; }
-.store-column { min-width: 141px; width: 141px; max-width: 141px; padding: 7px 10px; }
+.store-column { min-width: 141px; width: 141px; max-width: 141px; padding: 11px 10px; --store-heading: #e7effc; --store-surface: #f5f8fe; }
+.store-column:nth-child(3n) { --store-heading: #e8f2ef; --store-surface: #f5faf8; }
+.store-column:nth-child(3n + 1) { --store-heading: #eeebf7; --store-surface: #faf8fd; }
 thead th { position: sticky; top: 0; z-index: 2; text-align: center; color: #304c68; background: #eef4fb; padding-block: 11px; border-top: 1px solid #dce6f2; font-size: 13px; overflow-wrap: anywhere; }
 thead th.item-column { z-index: 3; background: #eef4fb; }
+thead th.store-column { background-color: var(--store-heading); }
 thead small { font-weight: 400; color: #63768d; }
 .category-row th, .category-row td { background: #f5f8fc; border-bottom-color: #dfe8f2; }
 .category-row th { padding: 0; }
-.category-row button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 7px 12px; text-align: left; color: #234764; cursor: pointer; }
+.category-row button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 46px; padding: 9px 12px; text-align: left; color: #234764; cursor: pointer; }
 .category-row button:hover { background: #edf4fd; }
 .category-row small { color: #607790; font-weight: 400; margin-left: auto; white-space: nowrap; }
 .category-caret { color: #2878ce; font-size: 15px; }
@@ -330,8 +334,11 @@ thead small { font-weight: 400; color: #63768d; }
 .item-name { min-width: 0; font-weight: 630; overflow-wrap: anywhere; }
 .item-meta small, .readonly-cost { color: #667d94; font-size: 12px; font-weight: 420; white-space: nowrap; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 11px; margin-top: 3px; }
-.item-row:hover > * { background-color: #f8fbff; }
-.item-row > .changed-cell { background-color: #eaf4ff; }
+.item-row .item-column { padding-block: 13px; }
+.item-row .store-column { background-color: var(--store-surface); }
+.item-row:hover .item-column { background-color: #f8fbff; }
+.item-row:hover .store-column { background-color: var(--store-heading); }
+.item-row > .store-column.changed-cell { background-color: #e1efff; box-shadow: inset 0 0 0 1px #8dbbf0; }
 .store-column :deep(input) { font-variant-numeric: tabular-nums; text-align: right; }
 .removed .item-name { text-decoration: line-through; color: #8a5060; }
 .matrix-footer { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 12px 20px; border-top: 1px solid #dce6f2; background: #fbfdff; }
