@@ -3274,9 +3274,6 @@ onBeforeUnmount(stopCollectorLoginPolling);
 .shift-table tbody tr:last-child td {
   border-bottom: 0;
 }
-.collector-login-modal {
-  width: min(460px, calc(100vw - 32px));
-}
 .collector-login-body {
   display: grid;
   justify-items: center;
