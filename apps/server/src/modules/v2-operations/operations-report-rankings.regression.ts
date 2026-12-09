@@ -6,7 +6,45 @@ import { V2UsageAnalyticsService } from './v2-usage-analytics.service';
 import { V2OperationsService } from './v2-operations.service';
 import { dailyReportSvg, managementReportSvg } from './management-report-image';
 import { dailyCalendarFacts, dailyHandoverWindow, dailyReportShiftFacts, isCalendarSettlement } from './daily-report-facts';
+import { rankOfflineRecharge, type RechargeAmountBins } from './offline-recharge-ranking';
 import { rankReportRedemptions } from './operations-report-rankings';
+
+const rechargePeriod = { start: '2026-12-01', end: '2026-12-02' };
+const rechargeFixture: RechargeAmountBins = {
+  ...rechargePeriod, contractVersion: '1.0', externalStoreId: 'FIXTURE',
+  scope: 'COUNTER', coverageDays: ['2026-12-01', '2026-12-02'], missingDays: [], unknownChannelDays: [],
+  rows: [
+    { businessDate: '2026-12-01', principalFen: 10000, transactionCount: 2, sourceHash: 'first', ruleVersion: 'fixture' },
+    { businessDate: '2026-12-02', principalFen: 10000, transactionCount: 5, sourceHash: 'second', ruleVersion: 'fixture' },
+    { businessDate: '2026-12-02', principalFen: 3000, transactionCount: 8, sourceHash: 'second', ruleVersion: 'fixture' },
+    { businessDate: '2026-12-02', principalFen: 90000, transactionCount: 1, sourceHash: 'second', ruleVersion: 'fixture' }
+  ]
+};
+const recharge = rankOfflineRecharge(rechargeFixture, rechargePeriod, 'fixture');
+assert.deepEqual(recharge.rows.map(({ count }) => count), [8, 7, 1]);
+assert.match(recharge.rows[0].label, /30\.00/);
+assert.equal(recharge.note, null);
+assert.equal(rankOfflineRecharge({ ...rechargeFixture, unknownChannelDays: ['2026-12-02'] }, rechargePeriod, 'fixture').rows.length, 0);
+assert.equal(rankOfflineRecharge({ ...rechargeFixture, rows: [] }, rechargePeriod, 'fixture').note, null);
+assert.throws(() => rankOfflineRecharge({ ...rechargeFixture, rows: [...rechargeFixture.rows, rechargeFixture.rows[0]] }, rechargePeriod, 'fixture'));
+
+const monthlyRecharge = {
+  ...rechargeFixture,
+  end: '2026-12-31',
+  coverageDays: Array.from({ length: 31 }, (_, index) => `2026-12-${String(index + 1).padStart(2, '0')}`),
+  rows: [
+    ...rechargeFixture.rows,
+    ...[7000, 8000, 9000].map((principalFen) => ({
+      businessDate: '2026-12-03', principalFen, transactionCount: 7, sourceHash: 'third', ruleVersion: 'fixture'
+    }))
+  ]
+};
+const monthlyTop = rankOfflineRecharge(monthlyRecharge, monthlyRecharge, 'FIXTURE').rows;
+assert.deepEqual(monthlyTop.map(({ count }) => count), [8, 7, 7, 7, 7]);
+assert.match(monthlyTop[1].label, /70\.00/);
+assert.match(monthlyTop[4].label, /100\.00/);
+const partialRecharge = { ...rechargeFixture, coverageDays: ['2026-12-01'], missingDays: ['2026-12-02'], rows: [rechargeFixture.rows[0]] };
+assert.match(rankOfflineRecharge(partialRecharge, rechargePeriod, 'FIXTURE').note ?? '', /1\/2/);
 
 const row = { externalProductId: '123', platform: '美团', productName: '包时畅玩', status: '1' };
 const ranked = rankReportRedemptions([

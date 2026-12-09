@@ -18,6 +18,7 @@ import {
   roundMetric,
   type OperationsMetric
 } from './operations-dashboard.metrics';
+import { rankOfflineRecharge, type RechargeAmountBins } from './offline-recharge-ranking';
 import type { DailyReport, DailyReportBasis, ManagementReport } from './management-report-image';
 import { isReportRedemption, rankReportRedemptions } from './operations-report-rankings';
 import { dailyCalendarFacts, dailyHandoverWindow, dailyReportShiftFacts, isCalendarSettlement, type DailyProductSale } from './daily-report-facts';
@@ -387,7 +388,12 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
       store.machineCount
     );
     const groups = this.groups(period.type, previous, current);
-    const { rankings, redemptionReferences, brushReferences } = await this.rankings(storeId, period, currentSource);
+    const [redemptions, offlineRecharge] = await Promise.all([
+      this.rankings(storeId, period, currentSource),
+      this.offlineRechargeRanking(store.dataSource.externalStoreId, period)
+    ]);
+    const { rankings: redemptionRankings, redemptionReferences, brushReferences } = redemptions;
+    const rankings = [...redemptionRankings.slice(0, 2), offlineRecharge.ranking, ...redemptionRankings.slice(2)];
     const generatedAt = new Date();
     const status = (rankings.some((ranking) => ranking.note) || currentSource.warnings.some((item) => item.includes('coverage_incomplete')))
       ? 'PARTIAL'
@@ -411,6 +417,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     };
     const sourceSummary = {
       redemptionRanking: { ruleVersion: 'redemption-ranking-v2', records: redemptionReferences, brushRecords: brushReferences },
+      offlineRechargeRanking: offlineRecharge.sourceSummary,
       current: { coverage: currentSource.coverage, warnings: currentSource.warnings },
       previous: { coverage: previousSource.coverage, warnings: previousSource.warnings }
     };
@@ -571,6 +578,20 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     ];
   }
 
+  private async offlineRechargeRanking(externalStoreId: string, period: Period) {
+    const definition = { code: 'OFFLINE_RECHARGE', label: '线下充值金额档位前 5', unit: '笔' };
+    try {
+      const query = new URLSearchParams({ externalStoreId, start: period.start, end: period.end });
+      const source = await this.readReportBridge<RechargeAmountBins>(`recharge/amount-bins?${query}`);
+      const { rows, note, sourceSummary } = rankOfflineRecharge(source, period, externalStoreId);
+      return { ranking: { ...definition, rows, note }, sourceSummary };
+    } catch (error) {
+      const reason = this.reason(error);
+      this.logger.warn(`线下充值档位读取失败（${period.type} ${period.key}）：${reason}`);
+      return { ranking: { ...definition, rows: [], note: '线下充值档位数据暂不可用' }, sourceSummary: { reason } };
+    }
+  }
+
   private async rankings(storeId: string, period: Period, source: ReportSource) {
     const from = new Date(`${period.start}T00:00:00+08:00`);
     const until = new Date(new Date(`${period.end}T00:00:00+08:00`).getTime() + 86_400_000);
@@ -590,7 +611,6 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     const rankings = [
       { code: 'MEITUAN', label: '美团团购前 5', rows: ranked.meituan, note, unit: '份' },
       { code: 'DOUYIN', label: '抖音团购前 5', rows: ranked.douyin, note, unit: '份' },
-      { code: 'OFFLINE_RECHARGE', label: '线下充值金额档位前 5', rows: [], note: '缺少逐笔线下充值数据', unit: '笔' },
       { code: 'NEW_MEMBER', label: '新会员团购前 3', rows: [], note: '缺少首充商品与会员激活归因', unit: '人' },
       { code: 'PACKAGE_TIME', label: '包时团购前 3', rows: ranked.packages, note, unit: '份' }
     ];
