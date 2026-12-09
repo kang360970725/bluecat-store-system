@@ -54,6 +54,10 @@ Bridge consumers must upsert by stable business identity and must never accumula
 
 The Bridge `v1` path is the current integration contract version, not the removed legacy Store business implementation. OTA product catalog and recharge bill-flow capability still return explicit warnings until their source collectors exist; values are never fabricated.
 
+### Offline recharge amount bins
+
+DATAN feature commit `1246560` defines authenticated, read-only `GET /bridge/bluecat/v1/recharge/amount-bins?externalStoreId=…&start=YYYY-MM-DD&end=YYYY-MM-DD`. Responses contain complete daily confirmed-counter amount bins, integer `principalFen`, transaction counts, source/rule version references and explicit date coverage. Check `missingDays` and `unknownChannelDays`; a captured day with zero bins is a valid zero. Sum all daily bins by principal amount before taking a period top five. Store report reads use persisted results and never trigger collection. This producer is pending independent deployment and the Store report consumer remains pending.
+
 ## Mapping migration and rollback
 
 Migration `20261011110000_consolidate_external_store_mappings` first records all legacy external IDs as V2 candidates, copies only resolvable confirmed mappings into `V2DataSourceConnection` without overwriting existing V2 bindings, then renames the old table to `legacy_store_external_mappings_archive`. Unmatched, closed-store, duplicate, or otherwise conflicting rows remain reviewable and are not auto-bound. Rollback is code rollback plus renaming the archive table back; production execution requires a separate approval and verified backup.

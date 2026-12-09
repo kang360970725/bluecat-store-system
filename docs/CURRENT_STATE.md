@@ -32,6 +32,8 @@ On 2026-12-08, the public application bundle had no Device Operations menu or ro
 
 - X Manager live page verification remains pending because the browser session was unavailable. The reviewed collector member screen exposes opening time; the reviewed Bridge does not return an authoritative first-recharge channel or product linkage. Its recharge routes still return daily summaries rather than the amount leaderboard. Use the amount tab directly if it returns verified offline amount bins for the requested period; otherwise generate complete daily store bins after collection and read them during report generation.
 
+- DATAN feature commit `1246560` adds the offline amount-bin producer. A live read-only proof showed that the X Manager recharge amount tab has no channel dimension. The new collector uses the bill-flow client label and principal; December 8 dry runs on two stores produced 6 and 36 confirmed counter transactions with no unclassified channels. The producer passed unit and isolated MySQL/HTTP checks. It adds a separate DATAN snapshot table and has not been deployed. The Store report consumer and offline leaderboard remain pending.
+
 ## Implemented areas
 
 - The production source baseline through the 2026-11-19 workforce-scheduling release has been recovered into Git, including the three previously production-only migrations for account-role assignment, encrypted attendance settings and schedule planning fields.
