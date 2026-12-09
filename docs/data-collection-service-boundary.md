@@ -77,3 +77,7 @@ Never copy collector `.env` files, credentials, cookies, signed parameters, stor
 ## Local development
 
 Developers clone the repositories as siblings and start them independently. The business system points its Bridge base URL to the local collector, normally `http://127.0.0.1:8001`.
+
+### Verified new-member attribution
+
+The authenticated read endpoint is `GET /bridge/bluecat/v1/operations/member-attribution?externalStoreId=…&start=YYYY-MM-DD&end=YYYY-MM-DD`. It returns only per-store natural-day aggregates for at most 63 inclusive Shanghai dates. Coverage describes days with a saved snapshot. Each row includes the opening cohort start, verified first visits, confirmed first online recharges, unknown and failed verification counts, counts for confirmed online recharges without a verified product, product counts and a rule version/source hash. No member identity or raw record is transferred. Store daily reports use the matching date; period rankings aggregate by platform and external product ID, apply existing brush-product configuration and require coverage for every date. The preceding historical snapshot path remains separate.

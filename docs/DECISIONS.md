@@ -191,3 +191,10 @@ This is the current business-rule register. New decisions are appended with a da
 - Device desktop ads use admin-only store operations. Each operating store has one playlist of at most four scheduled text, image-only, or image-with-text ads, aimed at the whole store or selected paired seats. A draft is independent of store targeting and retained in its browser tab. Terminals receive only currently valid ads and expire the display within 90 seconds without renewal. Images use private storage and are downloadable only when assigned to the requesting device. The card stays behind foreground applications.
 
 - Device operations defaults to stores with a currently paired terminal. Monitored totals include enabled, bound terminals even when offline. Online totals use the existing heartbeat threshold. All operating stores remain available for initial pairing. Uptime is an elapsed duration with each displayed month representing 30 days.
+
+## 首次上机与首充归因（2026-12-09）
+
+- 新到店会员以本店首次实际开台上机为准。开卡时间确定待核验会员范围，首次上机需要会员活动和独立上机记录在同门店、终端、开始时间一致。到店未上机目前无独立来源。
+- 线上新会员是新到店会员中首笔正数本金来自线上团购核销的子集。首充必须在首次上机前或同一时刻。赠送、无法确认、并列首充和晚于首次上机的充值均不用于来源归因。日表显示已核实人数和待核实提示。
+- 周月报按团购实际激活的去重会员人数取前三。核销需要同店、同会员 ID、同平台且唯一有效订单。Store 的刷单标记照常生效。缺日期时暂不展示排行，日期齐全但部分来源未明时仅展示已核实商品，并提示覆盖范围。
+- 本次 Bridge 以北京时间自然日提供本店数据，交班日报的会员栏沿用自然日口径并明示。上线启用日期以前开卡的会员与跨店历史不在本版本核验范围。

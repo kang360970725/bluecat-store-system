@@ -3,60 +3,92 @@
     <header class="toolbar">
       <div>
         <h1>门店成本维护</h1>
-        <p v-if="matrix">{{ matrix.month }} 起生效，后续月份沿用</p>
+        <p v-if="matrix"><strong>{{ matrix.month }}</strong> 生效，后续月份沿用</p>
       </div>
-      <n-space>
-        <n-button :disabled="!matrix || saving" @click="openItem()">新增成本项</n-button>
-        <n-button type="primary" :disabled="!dirty" :loading="saving" @click="save">提交调整</n-button>
-      </n-space>
+      <n-button secondary :disabled="!matrix || saving" @click="openItem()">新增成本项</n-button>
     </header>
-    <n-alert v-if="error" type="error">{{ error }}</n-alert>
+    <n-alert v-if="error" type="error" :bordered="false">{{ error }}</n-alert>
     <n-spin :show="loading || saving">
-      <n-space class="store-picker" align="center">
-        <n-select v-model:value="selected" multiple filterable :options="storeOptions" placeholder="选择门店" />
-        <n-button :disabled="!matrix" @click="selected = storeOptions.map((store) => store.value)">全选门店</n-button>
-      </n-space>
-      <n-empty v-if="!groups.size && matrix" description="暂无成本项" />
-      <n-collapse v-else-if="groups.size" v-model:expanded-names="expandedCategories">
-        <n-collapse-item v-for="[category, rows] in groups" :key="category" :name="category" :title="category">
-          <div class="matrix-scroll">
-            <table>
-              <thead>
-                <tr><th scope="col">成本项</th><th v-for="store in visibleStores" :key="store.id" scope="col">{{ store.name }}</th></tr>
-              </thead>
-              <tbody>
-                <tr v-for="row in rows" :key="row.code" :class="{ removed: removed.has(row.code) }">
-                  <th scope="row">
-                    <div class="item-name">{{ row.name }}</div>
-                    <n-space size="small">
-                      <n-button v-if="!removed.has(row.code)" text @click="openItem(row)">编辑</n-button>
-                      <n-button v-if="!removed.has(row.code)" text :disabled="!visibleStores.length || !canEdit(row.method)" @click="openFill(row)">填写选中门店</n-button>
-                      <n-button text :type="removed.has(row.code) ? 'default' : 'error'" @click="toggleRemove(row)">{{ removed.has(row.code) ? '撤销删除' : '删除' }}</n-button>
-                    </n-space>
+      <section v-if="matrix" class="matrix-card" aria-label="门店成本矩阵">
+        <div class="matrix-controls">
+          <label class="store-control">
+            <span>门店 <small>{{ visibleStores.length }} / {{ storeOptions.length }} 家</small></span>
+            <n-select v-model:value="selected" multiple filterable :max-tag-count="2"
+              :options="storeOptions" placeholder="选择门店" />
+          </label>
+          <n-button quaternary size="small" :disabled="visibleStores.length === storeOptions.length"
+            @click="selected = storeOptions.map((store) => store.value)">全选门店</n-button>
+          <label class="search-control">
+            <span>成本项</span>
+            <n-input v-model:value="search" clearable placeholder="搜索成本名称或分类" />
+          </label>
+        </div>
+        <n-empty v-if="!groups.size" description="暂无成本项" class="matrix-empty" />
+        <n-empty v-else-if="!visibleGroups.length" description="没有匹配的成本项" class="matrix-empty" />
+        <div v-else class="matrix-scroll" role="region" aria-label="门店成本对比表" tabindex="0">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col" class="item-column">
+                  <div>成本项目</div>
+                  <small>{{ visibleItemCount }} 项 · {{ visibleGroups.length }} 类</small>
+                </th>
+                <th v-for="store in visibleStores" :key="store.id" scope="col" class="store-column">{{ store.name }}</th>
+              </tr>
+            </thead>
+            <tbody v-for="[category, rows] in visibleGroups" :key="category">
+              <tr class="category-row">
+                <th scope="rowgroup" class="item-column">
+                  <button type="button" :aria-expanded="categoryExpanded(category)" @click="toggleCategory(category)">
+                    <span class="category-caret" aria-hidden="true">{{ categoryExpanded(category) ? '▾' : '▸' }}</span>
+                    <span>{{ category }}</span><small>{{ rows.length }} 项</small>
+                  </button>
+                </th>
+                <td v-if="visibleStores.length" :colspan="visibleStores.length"></td>
+              </tr>
+              <template v-if="categoryExpanded(category)">
+                <tr v-for="row in rows" :key="row.code" class="item-row" :class="{ removed: removed.has(row.code) }">
+                  <th scope="row" class="item-column">
+                    <div class="item-meta">
+                      <span class="item-name">{{ row.name }}</span>
+                      <small>{{ removed.has(row.code) ? '待删除' : frequencyLabel(row.frequency) }}</small>
+                    </div>
+                    <div class="row-actions">
+                      <n-button v-if="!removed.has(row.code)" text size="tiny" @click="openItem(row)">编辑</n-button>
+                      <n-button v-if="!removed.has(row.code)" text size="tiny" :disabled="!visibleStores.length || !canEdit(row.method)" @click="openFill(row)">填写选中门店</n-button>
+                      <n-button text size="tiny" class="delete-action" :type="removed.has(row.code) ? 'default' : 'error'"
+                        @click="toggleRemove(row)">{{ removed.has(row.code) ? '撤销删除' : '删除' }}</n-button>
+                    </div>
                   </th>
-                  <td v-for="store in visibleStores" :key="store.id">
-                    <n-input-number
-                      v-if="canEdit(cellMethod(row, store.id))"
-                      :value="displayValue(row, store.id)"
-                      :aria-label="row.name + ' · ' + store.name"
-                      :disabled="removed.has(row.code)"
-                      :min="0"
+                  <td v-for="store in visibleStores" :key="store.id" class="store-column"
+                    :class="{ 'changed-cell': cells.has(key(row.code, store.id)) && !removed.has(row.code) }">
+                    <n-input-number v-if="canEdit(cellMethod(row, store.id))" size="small"
+                      :value="displayValue(row, store.id)" :aria-label="row.name + ' · ' + store.name"
+                      :disabled="removed.has(row.code)" :min="0"
                       :max="cellMethod(row, store.id) === 'RATE' ? 100 : 999999999999"
-                      :precision="cellMethod(row, store.id) === 'RATE' ? 4 : 2"
-                      placeholder="—"
-                      :show-button="false"
-                      @update:value="updateCell(row, store.id, $event)"
-                    >
+                      :precision="cellMethod(row, store.id) === 'RATE' ? 4 : 2" placeholder="—" :show-button="false"
+                      @update:value="updateCell(row, store.id, $event)">
                       <template #suffix>{{ cellMethod(row, store.id) === 'RATE' ? '%' : '元' }}</template>
                     </n-input-number>
-                    <span v-else>{{ cellMethod(row, store.id) === 'FORMULA' ? '公式成本' : '手工成本' }}</span>
+                    <span v-else class="readonly-cost">{{ cellMethod(row, store.id) === 'FORMULA' ? '公式成本' : '手工成本' }}</span>
                   </td>
                 </tr>
-              </tbody>
-            </table>
+              </template>
+            </tbody>
+          </table>
+        </div>
+        <footer class="matrix-footer">
+          <div aria-live="polite" class="draft-status">
+            <strong v-if="dirty">{{ pendingCount }} 处待提交</strong>
+            <span v-else>没有待提交的调整</span>
+            <small v-if="hiddenEditCount">另有 {{ hiddenEditCount }} 处修改在未选门店</small>
           </div>
-        </n-collapse-item>
-      </n-collapse>
+          <n-button type="primary" :disabled="!dirty" :loading="saving" @click="save">提交调整</n-button>
+        </footer>
+      </section>
+      <n-empty v-else-if="!loading && error" class="matrix-empty" description="成本配置未加载">
+        <template #extra><n-button secondary @click="loadMatrix">重试</n-button></template>
+      </n-empty>
     </n-spin>
     <n-modal v-model:show="itemModal" preset="card" :title="editingExisting ? '编辑成本项' : '新增成本项'" class="cost-modal">
       <n-form>
@@ -92,6 +124,7 @@ const loading = ref(false);
 const saving = ref(false);
 const error = ref('');
 const selected = ref<string[]>([]);
+const search = ref('');
 const expandedCategories = ref<string[]>([]);
 const items = ref(new Map<string, CostMatrixItem>());
 const cells = ref(new Map<string, CostMatrixCell>());
@@ -114,7 +147,10 @@ const frequencies = [
 const storeOptions = computed(() => matrix.value?.stores.map((store) => ({ label: store.name, value: store.id })) ?? []);
 const visibleStores = computed(() => matrix.value?.stores.filter((store) => selected.value.includes(store.id)) ?? []);
 const selectedEdits = computed(() => [...cells.value.values()].filter((cell) => selected.value.includes(cell.storeId)));
-const dirty = computed(() => Boolean(items.value.size || selectedEdits.value.length || removed.value.size));
+const hiddenEditCount = computed(() => cells.value.size - selectedEdits.value.length);
+const pendingCount = computed(() => [...items.value.keys()].filter((code) => !removed.value.has(code)).length +
+  selectedEdits.value.filter((cell) => !removed.value.has(cell.code)).length + removed.value.size);
+const dirty = computed(() => pendingCount.value > 0);
 const groups = computed(() => {
   const grouped = new Map<string, CostMatrixItem[]>();
   const rows = new Map(matrix.value?.items.map((item) => [item.code, item]));
@@ -126,6 +162,24 @@ const groups = computed(() => {
   }
   return grouped;
 });
+const visibleGroups = computed(() => {
+  const query = search.value.trim().toLowerCase();
+  return [...groups.value.entries()]
+    .map(([category, rows]) => [category, rows.filter((row) => !query ||
+      `${row.name} ${category}`.toLowerCase().includes(query))] as const)
+    .filter(([, rows]) => rows.length);
+});
+const visibleItemCount = computed(() => visibleGroups.value.reduce((count, [, rows]) => count + rows.length, 0));
+const frequencyLabel = (value: string) => frequencies.find((entry) => entry.value === value)?.label ?? '';
+const categoryExpanded = (category: string) => Boolean(search.value.trim()) || expandedCategories.value.includes(category);
+
+function toggleCategory(category: string) {
+  if (search.value.trim()) search.value = '';
+  const index = expandedCategories.value.indexOf(category);
+  if (index < 0) expandedCategories.value.push(category);
+  else expandedCategories.value.splice(index, 1);
+}
+
 const categoryOptions = computed(() => [...groups.value.keys()].filter((category) =>
   category.includes(itemDraft.value.category)
 ));
@@ -149,7 +203,11 @@ function updateCell(item: CostMatrixItem, storeId: string, value: number | null)
     return;
   }
   const rate = cellMethod(item, storeId) === 'RATE';
-  cells.value.set(id, { code: item.code, storeId, value: Number((value / (rate ? 100 : 1)).toFixed(rate ? 6 : 2)) });
+  const next = Number((value / (rate ? 100 : 1)).toFixed(rate ? 6 : 2));
+  const existing = currentCells.value.get(id);
+  const prior = rate ? existing?.rate : existing?.fixedAmount;
+  if (prior != null && Number(prior) === next) cells.value.delete(id);
+  else cells.value.set(id, { code: item.code, storeId, value: next });
 }
 
 function newCostCode() {
@@ -224,8 +282,9 @@ async function save() {
   }
 }
 
-onMounted(async () => {
+async function loadMatrix() {
   loading.value = true;
+  error.value = '';
   try {
     matrix.value = await getCostMatrix();
     selected.value = storeOptions.value.map((store) => store.value);
@@ -235,23 +294,58 @@ onMounted(async () => {
   } finally {
     loading.value = false;
   }
-});
+}
+
+onMounted(loadMatrix);
 </script>
 
 <style scoped>
-.cost-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-.toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
-.toolbar h1, .toolbar p { margin: 0; }
-.toolbar p { margin-top: 4px; color: #526071; }
-.store-picker { margin-bottom: 16px; }
-.store-picker .n-select { width: min(600px, 74vw); }
-.matrix-scroll { overflow: auto; max-height: 60vh; }
-table { border-spacing: 0; width: max-content; min-width: 100%; }
-th, td { padding: 8px 12px; border-bottom: 1px solid #e2e8f0; text-align: left; min-width: 135px; }
-th:first-child { position: sticky; left: 0; z-index: 1; min-width: 210px; background: #fff; }
-thead th { position: sticky; z-index: 2; top: 0; background: #f4f7fa; }
-thead th:first-child { z-index: 3; background: #f4f7fa; }
-.item-name { margin-bottom: 4px; }
-.removed .item-name { text-decoration: line-through; }
+.cost-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+.toolbar h1 { margin: 0; color: #14263c; letter-spacing: -.025em; font-size: 26px; font-weight: 690; }
+.toolbar p { margin: 6px 0 0; color: #53657a; font-size: 13px; }
+.toolbar p strong { color: #21405e; font-variant-numeric: tabular-nums; }
+.matrix-card { min-width: 0; border: 1px solid #dce6f2; border-radius: 14px; background: #fff; overflow: hidden; }
+.matrix-controls { padding: 16px 20px; display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
+.matrix-controls label { display: grid; gap: 6px; min-width: 0; font-size: 13px; font-weight: 570; color: #28435f; }
+.matrix-controls small { margin-left: 6px; color: #62758c; font-weight: 450; }
+.store-control { flex: 1 1 250px; max-width: 500px; }
+.search-control { margin-left: auto; flex: 0 1 230px; }
+.matrix-scroll { overflow: auto; max-height: min(64vh, 780px); isolation: isolate; scrollbar-color: #bacbde #eef4fa; }
+.matrix-scroll:focus-visible { outline: 2px solid #2275cc; outline-offset: -2px; }
+table { width: max-content; min-width: 100%; border-spacing: 0; table-layout: fixed; color: #172d46; }
+th, td { border-bottom: 1px solid #e6edf5; border-right: 1px solid #edf2f7; }
+.item-column { width: 230px; min-width: 230px; max-width: 230px; padding: 8px 16px; text-align: left; position: sticky; left: 0; z-index: 1; background: #fff; box-shadow: 5px 0 9px #14324d07; }
+.store-column { min-width: 141px; width: 141px; max-width: 141px; padding: 7px 10px; }
+thead th { position: sticky; top: 0; z-index: 2; text-align: center; color: #304c68; background: #eef4fb; padding-block: 11px; border-top: 1px solid #dce6f2; font-size: 13px; overflow-wrap: anywhere; }
+thead th.item-column { z-index: 3; background: #eef4fb; }
+thead small { font-weight: 400; color: #63768d; }
+.category-row th, .category-row td { background: #f5f8fc; border-bottom-color: #dfe8f2; }
+.category-row th { padding: 0; }
+.category-row button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 7px 12px; text-align: left; color: #234764; cursor: pointer; }
+.category-row button:hover { background: #edf4fd; }
+.category-row small { color: #607790; font-weight: 400; margin-left: auto; white-space: nowrap; }
+.category-caret { color: #2878ce; font-size: 15px; }
+.item-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 5px; }
+.item-name { min-width: 0; font-weight: 630; overflow-wrap: anywhere; }
+.item-meta small, .readonly-cost { color: #667d94; font-size: 12px; font-weight: 420; white-space: nowrap; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 11px; margin-top: 3px; }
+.item-row:hover > * { background-color: #f8fbff; }
+.item-row > .changed-cell { background-color: #eaf4ff; }
+.store-column :deep(input) { font-variant-numeric: tabular-nums; text-align: right; }
+.removed .item-name { text-decoration: line-through; color: #8a5060; }
+.matrix-footer { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 12px 20px; border-top: 1px solid #dce6f2; background: #fbfdff; }
+.draft-status { display: grid; gap: 2px; color: #566c83; font-size: 13px; }
+.draft-status strong { color: #155aa5; font-weight: 650; }
+.draft-status small { color: #67552f; }
+.matrix-empty { padding: 42px 10px; }
 .cost-modal { width: min(460px, 94vw); }
+@media (max-width: 620px) {
+  .matrix-controls, .matrix-footer { padding-inline: 12px; }
+  .store-control { flex: 1 1 200px; }
+  .search-control { flex: 1 1 100%; margin-left: 0; }
+  .item-column { width: 152px; min-width: 152px; max-width: 152px; padding-inline: 8px; }
+  .store-column { min-width: 113px; width: 113px; padding-inline: 6px; }
+  .row-actions { gap: 7px; }
+}
 </style>

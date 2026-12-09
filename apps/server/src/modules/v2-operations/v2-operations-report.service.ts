@@ -19,6 +19,7 @@ import {
   type OperationsMetric
 } from './operations-dashboard.metrics';
 import { rankOfflineRecharge, type RechargeAmountBins } from './offline-recharge-ranking';
+import { attributionProductKey, rankNewMemberProducts, validateMemberAttribution, type MemberAttribution } from './new-member-attribution';
 import type { DailyReport, DailyReportBasis, ManagementReport } from './management-report-image';
 import { isReportRedemption, rankReportRedemptions } from './operations-report-rankings';
 import { dailyCalendarFacts, dailyHandoverWindow, dailyReportShiftFacts, isCalendarSettlement, type DailyProductSale } from './daily-report-facts';
@@ -184,7 +185,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     const dayOf = (value: Date) => value.toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' });
     const salesStart = dayOf(transactionStart);
     const salesEnd = calendar ? date : dayOf(transactionEnd);
-    const [redemptions, traffic, sales] = await Promise.all([
+    const [redemptions, traffic, sales, attributionDays] = await Promise.all([
       this.prisma.v2OtaRedemption.findMany({
         where: {
           storeId, businessDate: { gte: this.date(salesStart), lte: this.date(salesEnd) },
@@ -193,8 +194,10 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
         select: { id: true, sourceHash: true, operatedAt: true, amount: true, status: true, productName: true, product: { select: { isBrush: true } } }
       }),
       externalId ? this.usageAnalytics.dailyTraffic(externalId, date).catch(() => null) : null,
-      externalId ? this.dailyProductSales(externalId, salesStart, salesEnd).catch(() => null) : null
+      externalId ? this.dailyProductSales(externalId, salesStart, salesEnd).catch(() => null) : null,
+      externalId ? this.memberAttribution(externalId, date, date).catch(() => []) : []
     ]);
+    const attribution = attributionDays[0];
     const calendarSettlement = settled && isCalendarSettlement(settled.sourcePayload, date, dateAfter) ? settled : null;
     const { shifts: dailyShifts, hasAmbiguousSales, productReferences } = calendar
       ? dailyCalendarFacts(from, until, calendarSettlement, redemptions, sales)
@@ -205,8 +208,8 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
       visits: [
         { label: '到店总人次', value: traffic?.sessionStarts ?? null },
         { label: '到店总人数', value: traffic?.uniqueVisitors ?? null },
-        { label: '到店新会员', value: null },
-        { label: '线上新会员', value: null }
+        { label: '到店新会员（已核实）', value: attribution?.confirmedVisits ?? null },
+        { label: '线上新会员（已核实）', value: attribution?.onlineNewMembers ?? null }
       ],
       notes: [
         calendar ? '自然日统计范围为北京时间 00:00 至次日 00:00。' : `交班日范围（北京时间） ${time(from)} 至 ${time(until)}。`,
@@ -216,7 +219,12 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
         '到店人次按自然日内的开台记录统计，人数按可识别访客去重。',
         ...(traffic?.hasUnidentifiedVisitors ? ['存在无法识别的上机访客，实际到店人数可能更多。'] : []),
         ...(hasAmbiguousSales ? ['部分班次时间重叠，相关核销和商品金额待核对。'] : []),
-        '— 表示数据未确认。新会员需有首次上机与首充来源数据。'
+        ...(attribution
+          ? [`新会员覆盖本店自 ${attribution.cohortStart} 起已采集开卡的会员，以自然日内首次上机统计。`,
+            ...(attribution.unknownRechargeSource || attribution.failedMembers
+              ? [`另有 ${attribution.unknownRechargeSource} 人首充来源未核实，${attribution.failedMembers} 人活动记录未核实。`] : [])]
+          : ['新会员归因数据未采集。']),
+        '— 表示数据未确认。'
       ]
     };
     return {
@@ -230,6 +238,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
         handoverEnd: until.toISOString(),
         trafficDate: date,
         hasTrafficCoverage: traffic !== null,
+        memberAttribution: attribution ? { sourceHash: attribution.sourceHash, ruleVersion: attribution.ruleVersion, cohortStart: attribution.cohortStart } : null,
         shifts: shifts.map(({ id, sourceHash }) => ({ id, sourceHash })),
         redemptions: redemptions.filter(isReportRedemption).map(({ id, sourceHash }) => ({ id, sourceHash })),
         brushRedemptions: redemptions.filter((row) => row.product?.isBrush).map(({ id, sourceHash }) => ({ id, sourceHash })),
@@ -388,14 +397,15 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
       store.machineCount
     );
     const groups = this.groups(period.type, previous, current);
-    const [redemptions, offlineRecharge] = await Promise.all([
+    const [redemptions, offlineRecharge, memberProducts] = await Promise.all([
       this.rankings(storeId, period, currentSource),
-      this.offlineRechargeRanking(store.dataSource.externalStoreId, period)
+      this.offlineRechargeRanking(store.dataSource.externalStoreId, period),
+      this.memberProductRanking(storeId, store.dataSource.externalStoreId, period)
     ]);
     const { rankings: redemptionRankings, redemptionReferences, brushReferences } = redemptions;
-    const rankings = [...redemptionRankings.slice(0, 2), offlineRecharge.ranking, ...redemptionRankings.slice(2)];
+    const rankings = [...redemptionRankings.slice(0, 2), offlineRecharge.ranking, memberProducts.ranking, ...redemptionRankings.slice(2)];
     const generatedAt = new Date();
-    const status = (rankings.some((ranking) => ranking.note) || currentSource.warnings.some((item) => item.includes('coverage_incomplete')))
+    const status = (memberProducts.incomplete || rankings.some((ranking) => ranking.note && ranking.code !== 'NEW_MEMBER') || currentSource.warnings.some((item) => item.includes('coverage_incomplete')))
       ? 'PARTIAL'
       : 'COMPLETE';
     const payload = {
@@ -418,6 +428,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     const sourceSummary = {
       redemptionRanking: { ruleVersion: 'redemption-ranking-v2', records: redemptionReferences, brushRecords: brushReferences },
       offlineRechargeRanking: offlineRecharge.sourceSummary,
+      memberAttributionRanking: memberProducts.sourceSummary,
       current: { coverage: currentSource.coverage, warnings: currentSource.warnings },
       previous: { coverage: previousSource.coverage, warnings: previousSource.warnings }
     };
@@ -578,6 +589,36 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     ];
   }
 
+  private async memberAttribution(externalStoreId: string, start: string, end: string) {
+    const query = new URLSearchParams({ externalStoreId, start, end });
+    const source = await this.readReportBridge<MemberAttribution>(`operations/member-attribution?${query}`);
+    return validateMemberAttribution(source, externalStoreId, start, end);
+  }
+
+  private async memberProductRanking(storeId: string, externalStoreId: string, period: Period) {
+    const definition = { code: 'NEW_MEMBER', label: '新会员团购前 3（已核实）', unit: '人' };
+    try {
+      const [days, brushProducts] = await Promise.all([
+        this.memberAttribution(externalStoreId, period.start, period.end),
+        this.prisma.v2OtaProduct.findMany({
+          where: { storeId, isBrush: true },
+          select: { platform: true, externalProductId: true }
+        })
+      ]);
+      const excluded = new Set(brushProducts.map((entry) => attributionProductKey(entry.platform, entry.externalProductId)));
+      const { rows, note } = rankNewMemberProducts(days, period.start, period.end, excluded);
+      const cohortStart = days.map((day) => day.cohortStart).sort().at(-1);
+      return {
+        ranking: { ...definition, rows, note: note ?? (rows.length ? `统计本店自 ${cohortStart} 起已采集开卡、首充可核验的会员` : null) },
+        incomplete: Boolean(note),
+        sourceSummary: days.map(({ businessDate, cohortStart, sourceHash, ruleVersion }) =>
+          ({ businessDate, cohortStart, sourceHash, ruleVersion }))
+      };
+    } catch {
+      return { ranking: { ...definition, rows: [], note: '新会员归因数据暂不可用' }, incomplete: true, sourceSummary: [] };
+    }
+  }
+
   private async offlineRechargeRanking(externalStoreId: string, period: Period) {
     const definition = { code: 'OFFLINE_RECHARGE', label: '线下充值金额档位前 5', unit: '笔' };
     try {
@@ -611,7 +652,6 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     const rankings = [
       { code: 'MEITUAN', label: '美团团购前 5', rows: ranked.meituan, note, unit: '份' },
       { code: 'DOUYIN', label: '抖音团购前 5', rows: ranked.douyin, note, unit: '份' },
-      { code: 'NEW_MEMBER', label: '新会员团购前 3', rows: [], note: '缺少首充商品与会员激活归因', unit: '人' },
       { code: 'PACKAGE_TIME', label: '包时团购前 3', rows: ranked.packages, note, unit: '份' }
     ];
     return {

@@ -6,8 +6,30 @@ import { V2UsageAnalyticsService } from './v2-usage-analytics.service';
 import { V2OperationsService } from './v2-operations.service';
 import { dailyReportSvg, managementReportSvg } from './management-report-image';
 import { dailyCalendarFacts, dailyHandoverWindow, dailyReportShiftFacts, isCalendarSettlement } from './daily-report-facts';
+import { attributionProductKey, rankNewMemberProducts, validateMemberAttribution, type MemberAttributionDay } from './new-member-attribution';
 import { rankOfflineRecharge, type RechargeAmountBins } from './offline-recharge-ranking';
 import { rankReportRedemptions } from './operations-report-rankings';
+
+const cohortDay: MemberAttributionDay = {
+  businessDate: '2026-12-01', cohortStart: '2026-11-24', ruleVersion: 'fixture', sourceHash: 'snapshot',
+  candidateMembers: 8, confirmedVisits: 4, onlineNewMembers: 3, unknownRechargeSource: 1,
+  unlinkedOnlineProducts: 0, failedMembers: 0,
+  products: [{ platform: 'MEITUAN', productId: '1', label: '会员包', count: 2 },
+    { platform: 'DOUYIN', productId: '2', label: '刷单标记', count: 1 }]
+};
+const memberDays = validateMemberAttribution({
+  contractVersion: '1.0', externalStoreId: 'FIXTURE', start: cohortDay.businessDate, end: cohortDay.businessDate,
+  coverageDays: [cohortDay.businessDate], rows: [cohortDay]
+}, 'fixture', cohortDay.businessDate, cohortDay.businessDate);
+const memberTop = rankNewMemberProducts(memberDays, cohortDay.businessDate, cohortDay.businessDate,
+  new Set([attributionProductKey('DOUYIN', '2')]));
+assert.deepEqual(memberTop.rows, [{ label: '会员包', count: 2 }]);
+assert.match(memberTop.note ?? '', /待核实/);
+assert.equal(rankNewMemberProducts(memberDays, cohortDay.businessDate, '2026-12-02', new Set()).rows.length, 0);
+const twoMemberDays = [...memberDays, { ...cohortDay, businessDate: '2026-12-02' }];
+assert.deepEqual(rankNewMemberProducts(twoMemberDays, cohortDay.businessDate, '2026-12-02',
+  new Set([attributionProductKey('DOUYIN', '2')])).rows, [{ label: '会员包', count: 4 }]);
+
 
 const rechargePeriod = { start: '2026-12-01', end: '2026-12-02' };
 const rechargeFixture: RechargeAmountBins = {

@@ -14,6 +14,13 @@ On 2026-12-08, the public application bundle had no Device Operations menu or ro
 - The complete X Manager collector is maintained independently in `kang360970725/DATAN-platform`; this repository consumes its BlueCat Bridge API.
 - Production deployment remains a separately authorized operation; merging code does not authorize deployment.
 
+## First-visit attribution and cost matrix redesign (deployed 2026-12-09)
+
+- The new DATAN Bridge was deployed before the Store consumer. One enabled real store's December 8 snapshot was collected through the audited endpoint. Ten candidates yielded two independently confirmed first visits, no confirmed online activations, two unknown first-charge sources and seven unresolved machine matches. A separate read-only December 2 sample replay using the final cross-midnight logic confirmed six first visits and three online first charges with three uniquely matched products. The Store validator and ranking code accepted both aggregate shapes. No historical backfill was run.
+- Daily reports use the corresponding Shanghai natural day for verified member counts in both daily views. Cohort coverage starts on December 8, 2026. Weekly and monthly rankings require captured data for all dates in the range and display only verified counts where sources or product links remain unresolved. Full operational period acceptance is pending.
+- The deployed cost screen has a pinned cost column and store header, inline category collapse, a searchable matrix, store selection, highlighted pending edits and a persistent submission bar. Browser fixtures exercised batch edits, submission, search, collapse and narrow-viewport scroll.
+- Production preserved 219 API methods and the existing 78-entry Prisma migration ledger with no schema change. The API and cost matrix authentication boundary, public HTTPS assets and PM2 health were verified. The verified rollback archive is `/opt/bluecat-store-system/.release-backups/member-attribution-before.CGi3D1`. Restore `server-main.js` and `web-index.html` to their runtime paths and reload `bluecat-store-server`; prior assets remain in place.
+
 ## Store management reports and shared costs (deployed 2026-12-09)
 
 - Owner-authorized application release `f4b10b43` is live. Its source includes the December 8 device recovery baseline. Public HTTPS served matching Web entry and asset bytes, while both daily-report modes and the cost matrix rejected anonymous requests. The API diff preserved all device operations and replaced two single-store cost create/delete operations with the shared cost matrix. PM2 was online with zero unstable restarts after reload. The production migration ledger remained at 78. No management group was enabled or test message sent during release.
