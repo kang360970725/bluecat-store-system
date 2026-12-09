@@ -56,7 +56,7 @@ The Bridge `v1` path is the current integration contract version, not the remove
 
 ### Offline recharge amount bins
 
-DATAN feature commit `1246560` defines authenticated, read-only `GET /bridge/bluecat/v1/recharge/amount-bins?externalStoreId=…&start=YYYY-MM-DD&end=YYYY-MM-DD`. Responses contain complete daily confirmed-counter amount bins, integer `principalFen`, transaction counts, source/rule version references and explicit date coverage. Check `missingDays` and `unknownChannelDays`; a captured day with zero bins is a valid zero. Sum all daily bins by principal amount before taking a period top five. Store report reads use persisted results and never trigger collection. This producer is pending independent deployment and the Store report consumer remains pending.
+DATAN feature commit `1246560` defines authenticated, read-only `GET /bridge/bluecat/v1/recharge/amount-bins?externalStoreId=…&start=YYYY-MM-DD&end=YYYY-MM-DD`. Responses contain complete daily confirmed-counter amount bins, integer `principalFen`, transaction counts, source/rule version references and explicit date coverage. Check `missingDays` and `unknownChannelDays`; a captured day with zero bins is a valid zero. Sum all daily bins by principal amount before taking a period top five. Store report reads use persisted results and never trigger collection. The producer was released first on December 9, 2026, then the Store weekly and monthly consumer. Incomplete coverage withholds the ranked rows. The existing persisted-report read path does not invoke the Bridge.
 
 ## Mapping migration and rollback
 
