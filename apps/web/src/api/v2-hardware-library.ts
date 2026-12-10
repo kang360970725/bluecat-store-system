@@ -13,7 +13,7 @@ export function getHardwareLibrary(filters: { page: number; type?: HardwareType;
 }
 
 export const createHardwarePurchase = (body: HardwarePurchaseInput) =>
-  request<{ id: string; batchNumber: string; unitCount: number; replayed: boolean }>(path + '/purchases', {
+  request<{ id: string; batchNumber: string; unitCount: number; replayed: boolean; assetCodes?: string[] }>(path + '/purchases', {
     method: 'POST', body: JSON.stringify(body)
   });
 

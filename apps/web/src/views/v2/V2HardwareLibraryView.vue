@@ -21,7 +21,7 @@
         <div class="inventory-toolbar">
           <div class="inventory-heading"><h2>{{ selectedType ? HARDWARE_TYPES[selectedType] : '全部硬件' }}</h2><span v-if="result">{{ result.total }} 件</span></div>
           <form class="inventory-search" @submit.prevent="search">
-            <n-input v-model:value="searchInput" clearable placeholder="型号、采购批次或序列号" :maxlength="120"
+            <n-input v-model:value="searchInput" clearable placeholder="型号、资产编码、采购批次或序列号" :maxlength="120"
               :input-props="{ 'aria-label': '搜索硬件' }" @clear="clearSearch" />
             <n-button attr-type="submit" secondary>搜索</n-button>
           </form>
@@ -33,7 +33,7 @@
           <div v-if="result?.rows.length" class="asset-table-wrap">
             <table class="asset-table">
               <thead>
-                <tr><th scope="col">硬件</th><th scope="col">采购信息</th><th scope="col">采购单价</th>
+                <tr><th scope="col">硬件</th><th scope="col">资产编码与采购</th><th scope="col">采购单价</th>
                   <th scope="col">折旧估值</th><th scope="col">市场参考</th><th scope="col"><span class="sr-only">操作</span></th></tr>
               </thead>
               <tbody>
@@ -43,11 +43,11 @@
                     <small>{{ HARDWARE_TYPES[item.type] }}<template v-if="item.specification"> · {{ item.specification }}</template></small>
                     <small v-if="item.serialNumber">序列号 {{ item.serialNumber }}</small>
                   </th>
-                  <td data-label="采购信息">
-                    <span>{{ item.assetNumber }}</span><small>{{ item.purchasedOn }}</small>
+                  <td data-label="资产编码与采购">
+                    <span>{{ item.assetNumber }}</span><small>{{ item.purchasedOn || "采购日期待补" }}</small><small v-if="item.inventoryLocation">{{ item.inventoryLocation }}</small>
                   </td>
-                  <td data-label="采购单价" class="number">{{ money(item.unitPrice) }}</td>
-                  <td data-label="折旧估值" class="number"><strong>{{ money(item.residualEstimate) }}</strong>
+                  <td data-label="采购单价" class="number">{{ item.unitPrice === null ? "待补" : money(item.unitPrice) }}</td>
+                  <td data-label="折旧估值" class="number"><strong>{{ item.residualEstimate === null ? "待补采购资料" : money(item.residualEstimate) }}</strong>
                     <small>{{ item.usefulLifeMonths }} 月 · 期末 {{ item.residualPercent }}%</small>
                   </td>
                   <td data-label="市场参考">
@@ -163,9 +163,11 @@ function resetFilters() {
   clearSearch();
 }
 
-function purchaseSaved(saved: { batchNumber: string; unitCount: number; replayed: boolean }) {
+function purchaseSaved(saved: { batchNumber: string; unitCount: number; replayed: boolean; assetCodes?: string[] }) {
   entryMode.value = null;
-  messages.success(saved.replayed ? `批次 ${saved.batchNumber} 已登记` : `已登记 ${saved.unitCount} 件硬件 · 批次 ${saved.batchNumber}`);
+  const firstCode = saved.assetCodes?.[0];
+  const info = saved.unitCount === 1 && firstCode ? `资产编码 ${firstCode}` : `批次 ${saved.batchNumber}`;
+  messages.success(saved.replayed ? `${info} 已登记` : `已登记 ${saved.unitCount} 件硬件 · ${info}`);
   selectedType.value = undefined;
   searchInput.value = saved.batchNumber;
   search();

@@ -10,7 +10,12 @@ export const HARDWARE_TYPES = {
   MONITOR_ARM: '机械臂',
   STORAGE: '硬盘',
   CASE: '机箱',
-  OTHER: '其他'
+  OTHER: '其他',
+  KEYBOARD: '键盘',
+  MOUSE: '鼠标',
+  HEADSET: '耳机',
+  MOUSE_PAD: '鼠标垫',
+  CHAIR: '电竞椅'
 } as const;
 
 export type HardwareType = keyof typeof HARDWARE_TYPES;
@@ -59,15 +64,16 @@ export type HardwareUnitView = {
   id: string;
   assetNumber: string;
   batchNumber: string;
-  purchasedOn: string;
+  purchasedOn: string | null;
+  inventoryLocation?: string | null;
   type: HardwareType;
   brand: string | null;
   model: string;
   specification: string | null;
-  unitPrice: number;
+  unitPrice: number | null;
   usefulLifeMonths: number;
   residualPercent: number;
-  residualEstimate: number;
+  residualEstimate: number | null;
   serialNumber: string | null;
   notes: string | null;
   marketReference: (HardwareReferenceInput & { stale: boolean }) | null;

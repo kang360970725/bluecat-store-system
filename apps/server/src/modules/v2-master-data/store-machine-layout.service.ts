@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { HARDWARE_TYPES, type CurrentUser, type HardwareType, type StoreAreaHardwareResult, type StoreMachineArea, type StoreMachineHardwareLink, type StoreMachineLayout, type StoreMachineRate } from '@bluecat/shared';
@@ -8,6 +8,10 @@ import { HardwareLibraryService } from './hardware-library.service';
 import type { HardwareListDto } from './hardware-library.dto';
 
 const machineKey = (value: string) => value.trim().toUpperCase();
+export function storeMachineAssetCode(storeId: string, machineNumber: string) {
+  return 'PC-' + createHash('sha256').update(JSON.stringify([storeId, machineKey(machineNumber)]))
+    .digest('hex').slice(0, 20).toUpperCase();
+}
 type Snapshot = Pick<StoreMachineLayout, 'capturedAt' | 'areas'>;
 type AssignmentUnit = { id: string; type: HardwareType; brand: string | null; model: string; assetNumber: string };
 type AssignmentModel = Pick<AssignmentUnit, 'type' | 'brand' | 'model'> & { specification: string | null };
@@ -68,12 +72,24 @@ export class StoreMachineLayoutService {
 
   async read(storeId: string, user: CurrentUser): Promise<StoreMachineLayout> {
     const externalStoreId = await this.storeSource(storeId, user);
-    const [source, assignments] = await Promise.all([
+    const [source, assignments, inventory] = await Promise.all([
       this.readSource(externalStoreId),
-      this.prisma.v2StoreMachineHardware.findMany({ where: { storeId }, orderBy: { assignedAt: 'asc' } })
+      this.prisma.v2StoreMachineHardware.findMany({ where: { storeId }, orderBy: { assignedAt: 'asc' } }),
+      this.hardware.listStoreInventory(storeId).catch(() => null)
     ]);
+    const assignedInventory = inventory?.length ? await this.prisma.v2StoreMachineHardware.findMany({
+      where: { hardwareUnitId: { in: inventory.map((unit) => unit.id) } }, select: { hardwareUnitId: true }
+    }) : [];
+    const linked = new Set(assignedInventory.map((row) => row.hardwareUnitId));
     return {
       ...source,
+      assetCodes: Object.fromEntries([...new Set([
+        ...source.areas.flatMap((area) => area.machines), ...assignments.map((link) => link.machineNumber)
+      ])].map((machine) => [machine, storeMachineAssetCode(storeId, machine)])),
+      inventoryAvailable: inventory !== null,
+      inventoryAssets: inventory?.filter((unit) => !linked.has(unit.id)).map((unit) => ({
+        section: unit.batch.inventorySection!, code: unit.assetCode!, type: unit.type, label: [unit.brand, unit.model].filter(Boolean).join(' ')
+      })),
       links: assignments.map(projectLink)
     };
   }

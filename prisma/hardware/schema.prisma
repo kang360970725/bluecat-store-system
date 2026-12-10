@@ -21,6 +21,11 @@ enum V2HardwareType {
   STORAGE
   CASE
   OTHER
+  KEYBOARD
+  MOUSE
+  HEADSET
+  MOUSE_PAD
+  CHAIR
 }
 
 enum V2HardwareReferenceKind {
@@ -32,7 +37,10 @@ enum V2HardwareReferenceKind {
 model V2HardwarePurchaseBatch {
   id            String           @id @default(cuid())
   batchNumber   String           @unique @map("batch_number") @db.VarChar(64)
-  purchasedOn   DateTime         @map("purchased_on") @db.Date
+  purchasedOn   DateTime?        @map("purchased_on") @db.Date
+  inventoryLocation String?     @map("inventory_location") @db.VarChar(160)
+  inventoryStoreId  String?     @map("inventory_store_id") @db.VarChar(191)
+  inventorySection  String?     @map("inventory_section") @db.VarChar(80)
   fingerprint   String           @db.Char(64)
   unitCount     Int              @map("unit_count")
   units         V2HardwareUnit[]
@@ -40,6 +48,7 @@ model V2HardwarePurchaseBatch {
   createdBy     String           @map("created_by")
 
   @@index([purchasedOn])
+  @@index([inventoryStoreId, inventorySection], map: "v2_hardware_inventory_store_section_idx")
   @@map("v2_hardware_purchase_batches")
 }
 
@@ -48,11 +57,12 @@ model V2HardwareUnit {
   batchId              String                   @map("batch_id")
   batch                V2HardwarePurchaseBatch  @relation(fields: [batchId], references: [id])
   position             Int
+  assetCode            String?                  @unique @map("asset_code") @db.VarChar(80)
   type                 V2HardwareType
   brand                String?                  @db.VarChar(80)
   model                String                   @db.VarChar(120)
   specification        String?                  @db.VarChar(200)
-  unitPrice            Decimal                  @map("unit_price") @db.Decimal(14, 2)
+  unitPrice            Decimal?                 @map("unit_price") @db.Decimal(14, 2)
   usefulLifeMonths     Int                      @map("useful_life_months")
   residualPercent      Decimal                  @map("residual_percent") @db.Decimal(5, 2)
   serialNumber         String?                  @map("serial_number") @db.VarChar(120)

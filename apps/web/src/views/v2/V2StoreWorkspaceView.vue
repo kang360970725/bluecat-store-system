@@ -465,7 +465,7 @@
             /></n-tab-pane>
             <n-tab-pane name="assets" tab="区域设备">
               <v2-store-machine-layout v-if="activeTab === 'assets'" :key="archive.store.id"
-                :store-id="archive.store.id" :areas="archive.areas" :assets="archive.assets"
+                :store-id="archive.store.id" :store-name="storeDisplayName(archive.store)" :areas="archive.areas" :assets="archive.assets"
                 :can-manage="canManageStoreMachines" :can-edit-archive="canEditStoreArchive"
                 @add="openEditor" @edit="openEditor" @remove="removeRecord" />
             </n-tab-pane>

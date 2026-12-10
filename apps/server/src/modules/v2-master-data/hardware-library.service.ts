@@ -11,7 +11,9 @@ import { hardwareBatchLimit, type CreateHardwarePurchaseDto, type HardwareListDt
 const pageSize = 25;
 const dayMilliseconds = 86_400_000;
 const marketFreshnessDays = 90;
-const includeBatch = { batch: { select: { batchNumber: true, purchasedOn: true } } } as const;
+const includeBatch = { batch: { select: { batchNumber: true, purchasedOn: true, inventoryLocation: true, inventorySection: true } } } as const;
+const nonAssignableSections = ['吧台', '待核对机位'];
+const assignableStock = { OR: [{ batch: { inventorySection: null } }, { batch: { inventorySection: { notIn: nonAssignableSections } } }] } satisfies Prisma.V2HardwareUnitWhereInput;
 type Unit = Prisma.V2HardwareUnitGetPayload<{ include: typeof includeBatch }>;
 type AssignmentModel = Pick<Unit, 'type' | 'brand' | 'model' | 'specification'>;
 
@@ -58,8 +60,8 @@ export class HardwareLibraryService implements OnModuleDestroy {
     const condition: Prisma.V2HardwareUnitWhereInput = search ? {
       OR: [
         { brand: { contains: search } }, { model: { contains: search } },
-        { specification: { contains: search } }, { serialNumber: { contains: search } },
-        { batch: { batchNumber: { contains: search } } }
+        { specification: { contains: search } }, { assetCode: { contains: search } }, { serialNumber: { contains: search } },
+        { batch: { batchNumber: { contains: search } } }, { batch: { inventoryLocation: { contains: search } } }
       ]
     } : {};
     const typeCounts = db.v2HardwareUnit.groupBy({
@@ -106,7 +108,10 @@ export class HardwareLibraryService implements OnModuleDestroy {
     const fingerprint = createHash('sha256').update(JSON.stringify([dto.purchasedOn, lines])).digest('hex');
     let position = 0;
     const units = lines.flatMap(({ quantity, ...line }) =>
-      Array.from({ length: quantity }, () => ({ ...line, position: ++position, updatedBy: user.id }))
+      Array.from({ length: quantity }, () => {
+        position += 1;
+        return { ...line, position, assetCode: this.assetNumber(batchNumber, position), updatedBy: user.id };
+      })
     );
     try {
       const batch = await db.v2HardwarePurchaseBatch.create({
@@ -116,7 +121,7 @@ export class HardwareLibraryService implements OnModuleDestroy {
         },
         select: { id: true, batchNumber: true, unitCount: true }
       });
-      return { ...batch, replayed: false };
+      return { ...batch, replayed: false, assetCodes: units.map((unit) => unit.assetCode) };
     } catch (error) {
       if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
       const batch = await db.v2HardwarePurchaseBatch.findUnique({
@@ -124,7 +129,8 @@ export class HardwareLibraryService implements OnModuleDestroy {
       });
       if (!batch || batch.fingerprint !== fingerprint)
         throw new ConflictException('采购批次编号已存在，请核对原批次');
-      return { id: batch.id, batchNumber: batch.batchNumber, unitCount: batch.unitCount, replayed: true };
+      return { id: batch.id, batchNumber: batch.batchNumber, unitCount: batch.unitCount, replayed: true,
+        assetCodes: units.map((unit) => unit.assetCode) };
     }
   }
 
@@ -159,6 +165,8 @@ export class HardwareLibraryService implements OnModuleDestroy {
   async findAssignmentUnit(id: string, user: CurrentUser) {
     const unit = await this.database(user).v2HardwareUnit.findUnique({ where: { id }, include: includeBatch });
     if (!unit) throw new NotFoundException('硬件基础配置库中没有这件设备');
+    if (unit.batch.inventorySection && nonAssignableSections.includes(unit.batch.inventorySection))
+      throw new ConflictException(`这件设备已登记在${unit.batch.inventorySection}，暂不可分配`);
     return this.view(unit, shanghaiDate.format(new Date()));
   }
 
@@ -173,8 +181,9 @@ export class HardwareLibraryService implements OnModuleDestroy {
     const models = await this.database(user).v2HardwareUnit.groupBy({
       by: ['brand', 'model', 'specification'],
       where: {
+        ...assignableStock,
         type: query.type,
-        ...(search ? { OR: [{ brand: { contains: search } }, { model: { contains: search } }, { specification: { contains: search } }] } : {})
+        ...(search ? { AND: [{ OR: [{ brand: { contains: search } }, { model: { contains: search } }, { specification: { contains: search } }] }] } : {})
       },
       _min: { id: true },
       orderBy: [{ model: 'asc' }, { brand: 'asc' }, { specification: 'asc' }],
@@ -188,22 +197,34 @@ export class HardwareLibraryService implements OnModuleDestroy {
 
   async listAssignmentUnits(models: AssignmentModel[], user: CurrentUser) {
     const rows = await this.database(user).v2HardwareUnit.findMany({
-      where: { OR: models },
+      where: { ...assignableStock, AND: [{ OR: models }] },
       select: {
         id: true, type: true, brand: true, model: true, specification: true,
-        position: true, batch: { select: { batchNumber: true } }
+        position: true, assetCode: true, batch: { select: { batchNumber: true } }
       },
       orderBy: [{ batch: { purchasedOn: 'asc' } }, { batchId: 'asc' }, { position: 'asc' }]
     });
-    return rows.map(({ batch, position, ...unit }) => ({ ...unit, assetNumber: this.assetNumber(batch.batchNumber, position) }));
+    return rows.map(({ batch, position, assetCode, ...unit }) => ({ ...unit, assetNumber: assetCode ?? this.assetNumber(batch.batchNumber, position) }));
   }
 
   private assetNumber(batchNumber: string, position: number) {
     return `${batchNumber}-${String(position).padStart(3, '0')}`;
   }
 
+  async listStoreInventory(storeId: string) {
+    return this.connection().v2HardwareUnit.findMany({
+      where: { batch: { inventoryStoreId: storeId, inventorySection: { not: null } }, assetCode: { not: null } },
+      select: { id: true, assetCode: true, type: true, brand: true, model: true, batch: { select: { inventorySection: true } } },
+      orderBy: [{ batchId: 'asc' }, { position: 'asc' }]
+    });
+  }
+
   private database(user: CurrentUser) {
     if (!user.roles.includes('super_admin')) throw new ForbiddenException('仅超级管理员可访问硬件基础配置库');
+    return this.connection();
+  }
+
+  private connection() {
     if (this.client) return this.client;
     const hardware = this.config.get<string>('HARDWARE_DATABASE_URL')?.trim();
     if (!hardware) throw new ServiceUnavailableException('硬件数据库尚未配置');
@@ -223,14 +244,14 @@ export class HardwareLibraryService implements OnModuleDestroy {
 
   private view(unit: Unit, asOf: string): HardwareUnitView {
     const date = new Date(asOf + 'T00:00:00Z');
-    const { purchasedOn, batchNumber } = unit.batch;
+    const { purchasedOn, batchNumber, inventoryLocation } = unit.batch;
     return {
-      id: unit.id, batchNumber, purchasedOn: purchasedOn.toISOString().slice(0, 10),
-      assetNumber: this.assetNumber(batchNumber, unit.position),
+      id: unit.id, batchNumber, purchasedOn: purchasedOn?.toISOString().slice(0, 10) ?? null, inventoryLocation,
+      assetNumber: unit.assetCode ?? this.assetNumber(batchNumber, unit.position),
       type: unit.type, brand: unit.brand, model: unit.model, specification: unit.specification,
-      unitPrice: unit.unitPrice.toNumber(), serialNumber: unit.serialNumber, notes: unit.notes,
+      unitPrice: unit.unitPrice?.toNumber() ?? null, serialNumber: unit.serialNumber, notes: unit.notes,
       usefulLifeMonths: unit.usefulLifeMonths, residualPercent: unit.residualPercent.toNumber(),
-      residualEstimate: estimateHardwareResidual(unit.unitPrice, purchasedOn, date, unit.usefulLifeMonths, unit.residualPercent),
+      residualEstimate: unit.unitPrice !== null && purchasedOn ? estimateHardwareResidual(unit.unitPrice, purchasedOn, date, unit.usefulLifeMonths, unit.residualPercent) : null,
       marketReference: unit.referenceAmount !== null && unit.referenceKind && unit.referenceSource && unit.referenceObservedOn ? {
         amount: unit.referenceAmount.toNumber(), kind: unit.referenceKind, source: unit.referenceSource,
         ...(unit.referenceUrl ? { sourceUrl: unit.referenceUrl } : {}),

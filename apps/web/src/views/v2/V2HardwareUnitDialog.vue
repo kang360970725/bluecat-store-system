@@ -4,7 +4,7 @@
     <form id="hardware-unit-form" @submit.prevent="save">
       <div class="unit-identity">
         <strong>{{ unit.brand }} {{ unit.model }}</strong>
-        <span>{{ unit.assetNumber }} · {{ unit.purchasedOn }}</span>
+        <span>{{ unit.assetNumber }} · {{ unit.purchasedOn || "采购日期待补" }}</span>
       </div>
       <div class="unit-grid">
         <label>序列号<n-input v-model:value="serialNumber" :input-props="{ 'aria-label': '序列号' }" :maxlength="120" /></label>

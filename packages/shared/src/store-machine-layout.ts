@@ -41,4 +41,7 @@ export type StoreMachineLayout = {
   capturedAt: string | null;
   areas: StoreMachineArea[];
   links: StoreMachineHardwareLink[];
+  assetCodes?: Record<string, string>;
+  inventoryAssets?: { section: string; code: string; type: HardwareType; label: string }[];
+  inventoryAvailable?: boolean;
 };

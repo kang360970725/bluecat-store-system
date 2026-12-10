@@ -41,7 +41,7 @@
 
     <template #footer>
       <div class="purchase-footer">
-        <div>将生成 <strong>{{ count }}</strong> 件 · 采购合计 <strong>{{ money(total) }}</strong></div>
+        <div>将生成 <strong>{{ count }}</strong> 件并自动生成资产编码 · 采购合计 <strong>{{ money(total) }}</strong></div>
         <div class="footer-actions">
           <n-button :disabled="saving" @click="emit('close')">取消</n-button>
           <n-button type="primary" attr-type="submit" form="hardware-purchase-form" :loading="saving">登记入库</n-button>
@@ -59,11 +59,12 @@ import {
 } from '@bluecat/shared';
 import { NSelect } from '@/components/Select';
 import { createHardwarePurchase } from '@/api/v2-hardware-library';
+import { browserUuid } from '@/utils/uuid';
 
 const props = defineProps<{ batch: boolean; today: string; initialType?: HardwareType }>();
-const emit = defineEmits<{ close: []; saved: [result: { batchNumber: string; unitCount: number; replayed: boolean }] }>();
+const emit = defineEmits<{ close: []; saved: [result: { batchNumber: string; unitCount: number; replayed: boolean; assetCodes?: string[] }] }>();
 const batchNumber = ref('');
-const submissionId = crypto.randomUUID();
+const submissionId = browserUuid();
 const purchasedOn = ref(props.today);
 const error = ref('');
 const saving = ref(false);

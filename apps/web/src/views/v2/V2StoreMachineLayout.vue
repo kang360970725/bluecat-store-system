@@ -6,6 +6,7 @@
         <small v-if="layout?.capturedAt">{{ machineCount }} 个机位 · X 管家快照 {{ capturedLabel }}</small>
       </div>
       <div class="layout-actions">
+        <n-button size="small" secondary :disabled="loading || exporting || (!groups.length && !inventoryGroups.size)" :loading="exporting" @click="exportAssets">导出资产</n-button>
         <n-button v-if="canManage" size="small" secondary :loading="syncing"
           :disabled="layout?.sourceStatus === 'UNMAPPED' || hardwareSaving" @click="sync">同步区域与机位</n-button>
         <n-button v-if="canEditArchive" size="small" secondary @click="emit('add', 'area')">新增区域</n-button>
@@ -71,13 +72,21 @@
           <div v-if="group.machines.length" class="configuration">
             <div class="configuration-head">
               <span>机位</span>
+              <span>蓝猫费率</span>
               <span v-for="slot in hardwareSlots" :key="slot.label">{{ slot.label }}</span>
             </div>
             <ul class="configuration-list" :aria-label="group.name + '机位配置'">
               <li v-for="machine in group.machines" :key="machine" class="configuration-row">
                 <div class="seat">
                   <strong>{{ machine }}</strong>
+                  <small v-if="layout?.assetCodes?.[machine]" class="machine-asset-code"
+                    :title="layout.assetCodes[machine]">{{ layout.assetCodes[machine] }}</small>
                   <small v-if="!group.unmatched && duplicateMachines.has(machine)">机器号重复</small>
+                </div>
+                <div class="machine-rate" :title="memberRateDetails(group.rates)">
+                  <small class="mobile-rate-label">蓝猫费率</small>
+                  <span>基础 {{ memberRate(group.rates, 'HOURLY') }}</span>
+                  <span>包时 {{ memberRate(group.rates, 'PACKAGE') }}</span>
                 </div>
                 <div v-for="slot in slotsForMachine(group, machine)" :key="slot.label" class="configuration-slot">
                   <small class="slot-label">{{ slot.label }}</small>
@@ -113,7 +122,15 @@
             @click="emit('remove', 'area', group.localArea)">删除手工区域</n-button>
         </n-collapse-item>
       </n-collapse>
-      <n-empty v-else-if="!loading" description="暂无区域设备" class="empty-area" />
+      <n-empty v-else-if="!loading && !inventoryGroups.size" description="暂无区域设备" class="empty-area" />
+      <details v-for="[section, assets] in inventoryGroups" :key="section" class="price-details store-inventory">
+        <summary>{{ section }}（{{ assets.length }} 件）</summary>
+        <ul class="manual-assets">
+          <li v-for="asset in assets" :key="asset.code">
+            <div><strong>{{ asset.label }}</strong><small>{{ asset.code }} · {{ HARDWARE_TYPES[asset.type] }}</small></div>
+          </li>
+        </ul>
+      </details>
     </n-spin>
     <n-popover v-if="selection" :show="true" trigger="manual" placement="bottom-start" :show-arrow="false"
       :x="pickerAnchor.x" :y="pickerAnchor.y" :width="pickerAnchor.width" :flip="true"
@@ -140,7 +157,7 @@ type Group = {
   key: string; sourceAreaId?: string; name: string; machines: string[]; rates: StoreMachineRate[] | null;
   assets: Asset[]; localArea?: Area; synced?: boolean; unmatched?: boolean; ratesCapturedAt?: string | null;
 };
-const props = defineProps<{ storeId: string; areas: Area[]; assets: Asset[]; canManage: boolean; canEditArchive: boolean }>();
+const props = defineProps<{ storeId: string; storeName?: string; areas: Area[]; assets: Asset[]; canManage: boolean; canEditArchive: boolean }>();
 const emit = defineEmits<{
   add: [kind: 'area' | 'asset'];
   edit: [kind: 'area' | 'asset', row: Area | Asset];
@@ -150,12 +167,13 @@ const messages = useMessage();
 const layout = ref<StoreMachineLayout>();
 const error = ref('');
 const loading = ref(false);
+const exporting = ref(false);
 const syncing = ref(false);
 type HardwareSlot = { label: string; types: HardwareType[] };
 const mainTypes: HardwareType[] = ['MONITOR', 'CPU', 'GPU', 'MEMORY', 'MOTHERBOARD', 'POWER_SUPPLY', 'COOLER', 'CLOUD_PC', 'MONITOR_ARM'];
 const hardwareSlots: HardwareSlot[] = [
   ...mainTypes.map((type) => ({ label: HARDWARE_TYPES[type], types: [type] })),
-  { label: '其他配件', types: ['STORAGE', 'CASE', 'OTHER'] }
+  { label: '其他配件', types: ['STORAGE', 'CASE', 'KEYBOARD', 'MOUSE', 'HEADSET', 'MOUSE_PAD', 'CHAIR', 'OTHER'] }
 ];
 const selection = ref<{ key: string; machine?: string; areaId?: string; groupKey: string; slot: HardwareSlot; canAssign: boolean }>();
 const pickerAnchor = ref({ x: 0, y: 0, width: 300 });
@@ -184,6 +202,17 @@ const linksByMachine = computed(() => {
   return groups;
 });
 const linkedIds = computed(() => layout.value?.links.map((link) => link.hardwareUnitId) ?? []);
+const inventoryGroups = computed(() => {
+  const groups = new Map<string, NonNullable<StoreMachineLayout['inventoryAssets']>>();
+  const activeCodes = new Set(layout.value?.links.map((link) => link.hardwareNumber));
+  for (const item of layout.value?.inventoryAssets ?? []) {
+    if (activeCodes.has(item.code)) continue;
+    const assets = groups.get(item.section) ?? [];
+    assets.push(item);
+    groups.set(item.section, assets);
+  }
+  return groups;
+});
 const selectedLinks = computed(() => {
   const current = selection.value;
   if (!current?.machine) return [];
@@ -325,6 +354,75 @@ onBeforeUnmount(() => {
   window.removeEventListener('scroll', updatePickerAnchor, true);
 });
 
+function blueCatRates(rates: StoreMachineRate[] | null) {
+  return (rates ?? []).filter((rate) => rate.memberType.trim() === '蓝猫');
+}
+
+function memberRate(rates: StoreMachineRate[] | null, kind: StoreMachineRate['kind']) {
+  const amounts = blueCatRates(rates).filter((rate) => rate.kind === kind).map((rate) => rate.amount);
+  if (!amounts.length) return '—';
+  const min = Math.min(...amounts);
+  const max = Math.max(...amounts);
+  return (min === max ? currency.format(min) : `${currency.format(min)}–${currency.format(max)}`) +
+    (kind === 'HOURLY' ? '/时' : '');
+}
+
+function memberRateDetails(rates: StoreMachineRate[] | null) {
+  return blueCatRates(rates).map((rate) => `${rate.name} ${rate.period} ${currency.format(rate.amount)}`).join('；') || '暂无蓝猫费率';
+}
+
+function csvCell(value: string | number) {
+  const raw = String(value);
+  const safe = /^[=+@-]/.test(raw.trimStart()) || [9, 10, 13].includes(raw.charCodeAt(0)) ? "'" + raw : raw;
+  return '"' + safe.replaceAll('"', '""') + '"';
+}
+
+async function exportAssets() {
+  if (exporting.value) return;
+  const storeId = props.storeId;
+  exporting.value = true;
+  try {
+    const fresh = await getStoreMachineLayout(storeId);
+    if (props.storeId !== storeId) return;
+    if (fresh.inventoryAvailable === false || fresh.sourceStatus === 'UNAVAILABLE') {
+      messages.warning('资产数据暂未完整加载，请稍后重试导出');
+      return;
+    }
+    layout.value = fresh;
+    downloadAssets();
+  } catch (caught) {
+    messages.error(caught instanceof Error ? caught.message : '资产导出失败');
+  } finally {
+    exporting.value = false;
+  }
+}
+
+function downloadAssets() {
+  const rows: (string | number)[][] = [['区域', '机器号', '机位资产编码', '硬件资产编码', '分类', '型号或名称', '数量', '蓝猫基础费率', '蓝猫优惠包时', '蓝猫费率时段']];
+  for (const group of groups.value) {
+    for (const machine of group.machines) {
+      const links = group.unmatched || canAssign(group, machine) ? linksByMachine.value.get(machine) ?? [] : [];
+      const rateColumns = [memberRate(group.rates, 'HOURLY'), memberRate(group.rates, 'PACKAGE'), memberRateDetails(group.rates)];
+      const seatColumns = [group.name, machine, layout.value?.assetCodes?.[machine] ?? ''];
+      if (!links.length) rows.push([...seatColumns, '', '机位', '', '', ...rateColumns]);
+      for (const link of links) rows.push([...seatColumns, link.hardwareNumber, HARDWARE_TYPES[link.hardwareType], link.hardwareLabel, 1, ...rateColumns]);
+    }
+    for (const asset of group.assets) rows.push([group.name, '', '', asset.assetNo, asset.category, asset.name, asset.quantity, '', '', '']);
+  }
+  for (const [section, assets] of inventoryGroups.value) {
+    for (const asset of assets) rows.push([section, '', '', asset.code, HARDWARE_TYPES[asset.type], asset.label, 1, '', '', '']);
+  }
+  const blob = new Blob(['\ufeff', rows.map((row) => row.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `${props.storeName || '门店'}资产清单.csv`;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 5_000);
+}
+
 function priceSummary(rates: StoreMachineRate[] | null) {
   if (rates === null) return '定价未采集';
   if (!rates.length) return '暂无定价';
@@ -428,7 +526,7 @@ watch(groups, (next, old) => {
 .configuration { container: seat-configuration / inline-size; margin-bottom: 10px; }
 .configuration-head, .configuration-row {
   display: grid;
-  grid-template-columns: minmax(57px, .62fr) repeat(3, minmax(0, 1.23fr)) repeat(7, minmax(0, 1fr));
+  grid-template-columns: minmax(83px, .88fr) minmax(116px, 1.3fr) repeat(3, minmax(0, 1.23fr)) repeat(7, minmax(0, 1fr));
   align-items: stretch;
   gap: 6px;
 }
@@ -441,6 +539,9 @@ watch(groups, (next, old) => {
   border-radius: 8px;
 }
 .seat { display: flex; flex-direction: column; justify-content: center; padding-left: 2px; overflow-wrap: anywhere; }
+.seat .machine-asset-code { color: #526c84; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.machine-rate { display: grid; align-content: center; min-width: 0; gap: 2px; font-size: 11px; line-height: 1.3; color: #355e80; font-variant-numeric: tabular-nums; }
+.mobile-rate-label { display: none; }
 .seat strong { color: #183653; font-size: 15px; font-variant-numeric: tabular-nums; }
 .seat small { color: #805924; font-size: 11px; }
 .configuration-slot { min-width: 0; }
@@ -473,6 +574,8 @@ button.hardware-slot:focus-visible { outline: 2px solid #2567aa; outline-offset:
   .configuration-head { display: none; }
   .configuration-row { grid-template-columns: repeat(5, minmax(0, 1fr)); row-gap: 8px; }
   .seat { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; }
+  .machine-rate { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 2px; }
+  .mobile-rate-label { display: inline; }
   .slot-label { display: block; margin: 0 0 3px 2px; color: #52667e; font-size: 11px; }
   .hardware-slot { height: auto; }
   .hardware-slot:not(.slot-filled):not(:hover):not(:focus-visible) { border-color: #e2e9f1; }
