@@ -97,3 +97,4 @@ export type DeviceHealthAssessment = {
 };
 
 export * from './hardware'
+export * from './store-machine-layout';

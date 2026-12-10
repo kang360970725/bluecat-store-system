@@ -22,6 +22,12 @@ On 2026-12-08, the public application bundle had no Device Operations menu or ro
 - Operational depreciation is configurable per unit and uses the Shanghai calendar date, with the calculation isolated from financial ledgers. Manually documented sale comparisons, listing prices and supplier quotes are shown separately. No automatic market feed is configured. Production uses the separately provisioned `bluecat_hardware` schema and an account restricted to its operational reads and writes. The hardware migration ledger contains one migration. The Store ledger remained at 79 and the release preserved 219 existing API methods while adding three authenticated operations. Public HTTPS assets, API health and real database connectivity were verified. No test units were written to production.
 - The checksum-verified rollback archive is `/opt/bluecat-store-system/.release-backups/hardware-library-before.OUCqI2`. Restore `server-main.js`, `web-index.html` and `env.before` to the original runtime paths, then reload `bluecat-store-server`. The separate hardware database can remain in place.
 
+## Store Center machine layout (staged 2026-12-10)
+
+- The previous Store synchronization consumed only `/stores/machines` counts. DATAN had stored machine lists for 16 stores. The new versioned snapshot exposes configured areas, machine numbers and sourced area rate calendars. Read-only runs on two stores verified 131 and 72 machines, and fee coverage in 23 and 15 areas respectively.
+- The Store Center groups synced machine seats and existing manual assets by area. Super administrators can refresh one store and attach existing indivisible hardware units to a seat. Links live in the Store database and refer to existing IDs in the independent hardware database. The unique hardware ID prevents assigning a physical unit twice. A seat change between areas retains the link by machine number. Missing and ambiguous machine numbers remain visible for review.
+- DATAN must release the snapshot route and enable the scoped `machine_layout` task before the Store release and additive association migration. Neither runtime has been deployed for this feature.
+
 ## Inline cost matrix entry (deployed 2026-12-10)
 
 - The first-column header adds a category draft directly in the table. Each category has an inline add control with the item count beside its name. New rows edit the item name and selected store values together. Monthly fixed costs are the default, and optional pricing settings remain available on the row.

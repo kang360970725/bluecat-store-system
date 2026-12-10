@@ -1,0 +1,14 @@
+import type { StoreMachineLayout, StoreMachineHardwareLink } from '@bluecat/shared';
+import { request } from './http';
+
+const path = (storeId: string) => '/v2/master-data/stores/' + encodeURIComponent(storeId) + '/machine-layout';
+
+export const getStoreMachineLayout = (storeId: string) => request<StoreMachineLayout>(path(storeId));
+export const syncStoreMachineLayout = (storeId: string) =>
+  request<StoreMachineLayout>(path(storeId) + '/sync', { method: 'POST' });
+export const assignStoreMachineHardware = (storeId: string, machineNumber: string, hardwareUnitId: string) =>
+  request<StoreMachineHardwareLink>(path(storeId) + '/hardware', {
+    method: 'POST', body: JSON.stringify({ machineNumber, hardwareUnitId })
+  });
+export const removeStoreMachineHardware = (storeId: string, linkId: string) =>
+  request<{ removed: boolean }>(path(storeId) + '/hardware/' + encodeURIComponent(linkId), { method: 'DELETE' });

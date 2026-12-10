@@ -752,6 +752,7 @@ model V2Store {
   costCorrections           V2StoreCostCorrection[]
   investments               V2StoreInvestment[]
   assets                    V2StoreAsset[]
+  machineHardware           V2StoreMachineHardware[]
   areas                     V2StoreArea[]
   accountScopes             V2AccountStoreScope[]
   shifts                    V2StoreShift[]
@@ -2817,4 +2818,20 @@ model V2DeviceDesktopAnnouncement {
   updatedBy   String   @map("updated_by")
 
   @@map("v2_device_desktop_announcements")
+}
+
+model V2StoreMachineHardware {
+  id             String   @id @default(cuid())
+  storeId        String   @map("store_id")
+  store          V2Store  @relation(fields: [storeId], references: [id])
+  machineNumber  String   @map("machine_number") @db.VarChar(80)
+  hardwareUnitId String   @unique @map("hardware_unit_id")
+  hardwareType   String   @map("hardware_type") @db.VarChar(32)
+  hardwareLabel  String   @map("hardware_label") @db.VarChar(220)
+  hardwareNumber String   @map("hardware_number") @db.VarChar(80)
+  assignedAt     DateTime @default(now()) @map("assigned_at")
+  assignedBy     String   @map("assigned_by")
+
+  @@index([storeId, machineNumber])
+  @@map("v2_store_machine_hardware")
 }

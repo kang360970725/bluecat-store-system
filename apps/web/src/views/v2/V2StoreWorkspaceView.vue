@@ -463,34 +463,12 @@
                 @edit="openEditor('investment', $event)"
                 @remove="removeRecord('investment', $event)"
             /></n-tab-pane>
-            <n-tab-pane
-              name="assets"
-              :tab="`区域设备 ${archive.areas.length}/${archive.assets.length}`"
-              ><tab-toolbar title="门店区域与设备"
-                ><template #extra
-                  ><n-button size="small" secondary @click="openEditor('area')"
-                    >新增区域</n-button
-                  ><n-button
-                    size="small"
-                    type="primary"
-                    @click="openEditor('asset')"
-                    >新增设备</n-button
-                  ></template
-                ></tab-toolbar
-              >
-              <h3 class="subsection-title">区域</h3>
-              <record-list
-                :items="archive.areas"
-                empty="尚未设置区域"
-                @edit="openEditor('area', $event)"
-                @remove="removeRecord('area', $event)" />
-              <h3 class="subsection-title">设备</h3>
-              <record-list
-                :items="archive.assets"
-                empty="尚未录入设备资产"
-                @edit="openEditor('asset', $event)"
-                @remove="removeRecord('asset', $event)"
-            /></n-tab-pane>
+            <n-tab-pane name="assets" tab="区域设备">
+              <v2-store-machine-layout v-if="activeTab === 'assets'" :key="archive.store.id"
+                :store-id="archive.store.id" :areas="archive.areas" :assets="archive.assets"
+                :can-manage="canManageStoreMachines" :can-edit-archive="canEditStoreArchive"
+                @add="openEditor" @edit="openEditor" @remove="removeRecord" />
+            </n-tab-pane>
             <n-tab-pane
               name="employees"
               :tab="`员工岗位 ${archive.employments.length}`"
@@ -1638,10 +1616,13 @@ import { storeDisplayName } from '@/utils/store-display';
 import { useAuthStore } from '@/stores/auth';
 import StoreSchedules from '@/components/store/StoreSchedules.vue';
 import V2AttendanceWifiSettings from '@/components/v2/V2AttendanceWifiSettings.vue';
+import V2StoreMachineLayout from './V2StoreMachineLayout.vue';
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
+const canManageStoreMachines = computed(() => Boolean(auth.user?.roles.includes('super_admin')));
+const canEditStoreArchive = computed(() => canManageStoreMachines.value || Boolean(auth.user?.permissions.includes('store:update')));
 const archive = ref<V2StoreArchive | null>(null);
 const performance = ref<V2StorePerformance | null>(null);
 const dashboard = ref<V2OperatingDashboard | null>(null);

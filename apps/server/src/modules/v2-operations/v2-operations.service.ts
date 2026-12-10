@@ -65,7 +65,8 @@ const CAPTURE_MODULES = new Set([
   'members',
   'shifts',
   'branches',
-  'machines'
+  'machines',
+  'machine_layout'
 ]);
 
 @Injectable()
@@ -3856,6 +3857,13 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
       pending,
       mapped: mappedIds.size
     };
+  }
+
+  readStoreMachineLayout(externalStoreId: string) {
+    const query = new URLSearchParams({ externalStoreId });
+    return this.fetchCollector(`/bridge/bluecat/v1/stores/machine-layout?${query}`, {
+      signal: AbortSignal.timeout(12_000)
+    });
   }
 
   async syncAllStoreMachineCounts(user: CurrentUser) {

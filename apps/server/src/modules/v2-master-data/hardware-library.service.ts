@@ -155,6 +155,12 @@ export class HardwareLibraryService implements OnModuleDestroy {
     }
   }
 
+  async findAssignmentUnit(id: string, user: CurrentUser) {
+    const unit = await this.database(user).v2HardwareUnit.findUnique({ where: { id }, include: includeBatch });
+    if (!unit) throw new NotFoundException('硬件基础配置库中没有这件设备');
+    return this.view(unit, shanghaiDate.format(new Date()));
+  }
+
   private database(user: CurrentUser) {
     if (!user.roles.includes('super_admin')) throw new ForbiddenException('仅超级管理员可访问硬件基础配置库');
     if (this.client) return this.client;

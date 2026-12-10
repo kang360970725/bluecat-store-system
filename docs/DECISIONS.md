@@ -69,6 +69,7 @@ This is the current business-rule register. New decisions are appended with a da
 ## Hardware library
 
 - 2026-12-10: The hardware library has its own MySQL database and procurement records. Store and workstation assignment are deferred. Batch intake accepts multiple hardware categories and models, recording each physical unit independently.
+- 2026-12-10: Store Center can assign an existing physical hardware unit to one machine in a store. The Store database owns the assignment and the hardware database continues to own procurement records. The association uses the store and configured machine number. Changing the area alone does not change which machine holds the hardware.
 
 ## Data and crawler integrity
 
