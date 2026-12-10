@@ -7,7 +7,7 @@
       </div>
       <div class="layout-actions">
         <n-button v-if="canManage" size="small" secondary :loading="syncing"
-          :disabled="layout?.sourceStatus === 'UNMAPPED' || hardwareSaving || areaApplying" @click="sync">同步区域与机位</n-button>
+          :disabled="layout?.sourceStatus === 'UNMAPPED' || hardwareSaving" @click="sync">同步区域与机位</n-button>
         <n-button v-if="canEditArchive" size="small" secondary @click="emit('add', 'area')">新增区域</n-button>
         <n-button v-if="canEditArchive" size="small" secondary @click="emit('add', 'asset')">新增设备</n-button>
       </div>
@@ -29,27 +29,29 @@
           <template #header-extra>
             <div class="layout-actions">
               <n-button v-if="canManage && group.sourceAreaId && group.machines.length" text size="small" type="primary"
-                :disabled="hardwareSaving || syncing" @click.stop="openAreaPreset(group)">应用通用配置</n-button>
+                :disabled="hardwareSaving || syncing" @click.stop="openAreaPreset(group)">整区配置</n-button>
               <n-button v-if="canEditArchive && group.localArea" text size="small" @click.stop="emit('edit', 'area', group.localArea)">编辑区域</n-button>
             </div>
           </template>
-          <section v-if="areaPreset?.key === group.key" class="area-preset" :aria-label="group.name + '通用配置'">
+          <section v-if="areaPreset?.key === group.key" class="area-preset" :aria-label="group.name + '整区配置'">
             <div class="preset-heading">
-              <strong>按样板机位应用</strong>
-              <n-button text size="small" :disabled="areaApplying" @click="areaPreset = undefined">收起</n-button>
+              <strong>整区配置</strong>
+              <n-button text size="small" :disabled="hardwareSaving" @click="closeAreaPreset">收起</n-button>
             </div>
-            <p>只补齐本区域的空白硬件类型，每台机位分配同型号的独立设备。</p>
-            <div class="preset-controls">
-              <n-select v-model:value="presetSource" :options="presetSources" filterable clearable
-                placeholder="选择已配置的样板机位" :disabled="areaApplying" aria-label="通用配置样板机位" />
-              <n-button size="small" type="primary" :loading="areaApplying"
-                :disabled="!presetSource || areaApplying" @click="applyAreaPreset(group)">一键应用</n-button>
+            <label class="preset-overwrite">
+              <n-switch v-model:value="replaceExisting" size="small" :disabled="hardwareSaving" aria-label="统一已有型号" />
+              统一已有型号
+            </label>
+            <p>{{ replaceExisting ? '选中型号即应用到整区。已有同型号保留，其他型号会被更换。' : '选中型号即补齐整区空项，保留已有配置。' }}</p>
+            <div class="preset-parts">
+              <button v-for="slot in hardwareSlots" :key="slot.label" type="button" class="preset-part"
+                :disabled="hardwareSaving || syncing" :aria-label="'整区 ' + slot.label"
+                :aria-expanded="Boolean(selection && selection.areaId === group.sourceAreaId && selection.slot.label === slot.label)"
+                @click="openAreaPicker($event, group, slot)">
+                <strong>{{ slot.label }}</strong>
+                <small>已配置 {{ areaSlotCount(group, slot) }}/{{ group.machines.length }}</small>
+              </button>
             </div>
-            <div v-if="presetLinks.length" class="preset-parts">
-              <span v-for="link in presetLinks" :key="link.id">{{ HARDWARE_TYPES[link.hardwareType] }} · {{ link.hardwareLabel }}</span>
-            </div>
-            <p v-if="!presetSources.length">请先为任意一台机位关联硬件，作为样板。</p>
-            <n-alert v-if="areaError" type="warning" :bordered="false">{{ areaError }}</n-alert>
           </section>
           <details v-if="group.rates?.length" class="price-details">
             <summary>查看定价明细（{{ group.rates.length }}）</summary>
@@ -81,7 +83,7 @@
                   <small class="slot-label">{{ slot.label }}</small>
                   <component :is="(slot.links.length || (canManage && canAssign(group, machine))) ? 'button' : 'div'"
                     type="button" class="hardware-slot" :class="{ 'slot-filled': slot.links.length }"
-                    :disabled="hardwareSaving || areaApplying || syncing"
+                    :disabled="hardwareSaving || syncing"
                     :aria-expanded="selection?.groupKey === group.key && selection.machine === machine && selection.slot.label === slot.label"
                     :aria-label="slot.links.length ? machine + ' ' + slot.label + '，查看已关联硬件' :
                       (canManage && canAssign(group, machine) ? machine + ' ' + slot.label + '，选择硬件' : undefined)"
@@ -94,11 +96,6 @@
                     <span v-else>{{ canManage && canAssign(group, machine) ? '＋ 选择' : '—' }}</span>
                   </component>
                 </div>
-                <v2-store-machine-hardware-picker
-                  v-if="selection?.groupKey === group.key && selection.machine === machine" :key="selection.slot.label"
-                  :store-id="storeId" :machine="machine" :label="selection.slot.label" :types="selection.slot.types"
-                  :can-assign="selection.canAssign" :can-manage="canManage" :links="selectedLinks" :linked-ids="linkedIds"
-                  @busy="hardwareSaving = $event" @close="closePicker" @assigned="onAssigned" @removed="onRemoved" />
               </li>
             </ul>
           </div>
@@ -118,16 +115,23 @@
       </n-collapse>
       <n-empty v-else-if="!loading" description="暂无区域设备" class="empty-area" />
     </n-spin>
+    <n-popover v-if="selection" :show="true" trigger="manual" placement="bottom-start" :show-arrow="false"
+      :x="pickerAnchor.x" :y="pickerAnchor.y" :width="pickerAnchor.width" :flip="true"
+      @clickoutside="onPickerOutside">
+      <v2-store-machine-hardware-picker :key="selection.key" :store-id="storeId" :machine="selection.machine"
+        :area-id="selection.areaId" :replace-existing="replaceExisting" :label="selection.slot.label" :types="selection.slot.types"
+        :can-assign="selection.canAssign" :can-manage="canManage" :links="selectedLinks" :linked-ids="linkedIds"
+        @busy="hardwareSaving = $event" @close="closePicker" @assigned="onAssigned" @removed="onRemoved" @applied="onAreaApplied" />
+    </n-popover>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
-import { useMessage } from 'naive-ui';
-import { HARDWARE_TYPES, type HardwareType, type StoreMachineHardwareLink, type StoreMachineLayout, type StoreMachineRate } from '@bluecat/shared';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { NPopover, useMessage } from 'naive-ui';
+import { HARDWARE_TYPES, type StoreAreaHardwareResult, type HardwareType, type StoreMachineHardwareLink, type StoreMachineLayout, type StoreMachineRate } from '@bluecat/shared';
 import type { V2StoreArchive } from '@/api/v2-master-data';
-import { applyStoreAreaHardware, getStoreMachineLayout, syncStoreMachineLayout } from '@/api/v2-store-machine-layout';
-import { NSelect } from '@/components/Select';
+import { getStoreMachineLayout, syncStoreMachineLayout } from '@/api/v2-store-machine-layout';
 import V2StoreMachineHardwarePicker from './V2StoreMachineHardwarePicker.vue';
 
 type Area = V2StoreArchive['areas'][number];
@@ -153,14 +157,12 @@ const hardwareSlots: HardwareSlot[] = [
   ...mainTypes.map((type) => ({ label: HARDWARE_TYPES[type], types: [type] })),
   { label: '其他配件', types: ['STORAGE', 'CASE', 'OTHER'] }
 ];
-const selection = ref<{ machine: string; groupKey: string; slot: HardwareSlot; canAssign: boolean }>();
+const selection = ref<{ key: string; machine?: string; areaId?: string; groupKey: string; slot: HardwareSlot; canAssign: boolean }>();
+const pickerAnchor = ref({ x: 0, y: 0, width: 300 });
 let pickerTrigger: HTMLElement | undefined;
 const hardwareSaving = ref(false);
-const areaApplying = ref(false);
 const areaPreset = ref<Group>();
-const presetSource = ref<string | null>(null);
-const lastPresetSource = ref<string | null>(null);
-const areaError = ref('');
+const replaceExisting = ref(false);
 const openGroups = ref<string[]>([]);
 const currency = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY', maximumFractionDigits: 2 });
 let version = 0;
@@ -182,10 +184,9 @@ const linksByMachine = computed(() => {
   return groups;
 });
 const linkedIds = computed(() => layout.value?.links.map((link) => link.hardwareUnitId) ?? []);
-const presetLinks = computed(() => presetSource.value ? linksByMachine.value.get(presetSource.value) ?? [] : []);
 const selectedLinks = computed(() => {
   const current = selection.value;
-  if (!current) return [];
+  if (!current?.machine) return [];
   return (linksByMachine.value.get(current.machine) ?? []).filter((link) => current.slot.types.includes(link.hardwareType));
 });
 const machineCounts = computed(() => {
@@ -233,77 +234,96 @@ function slotsForMachine(group: Group, machine: string) {
   return hardwareSlots.map((slot) => ({ ...slot, links: links.filter((link) => slot.types.includes(link.hardwareType)) }));
 }
 
-const presetSources = computed(() =>
-  groups.value.filter((group) => group.sourceAreaId).flatMap((group) =>
-    group.machines.filter((machine) => canAssign(group, machine) && linksByMachine.value.has(machine)).map((machine) =>
-      ({ value: machine, label: `${group.name} · 机位 ${machine} · ${linksByMachine.value.get(machine)?.length ?? 0} 件` }))
-  )
-);
-
-function updateOpenGroups(names: string | number | Array<string | number> | null) {
-  if (hardwareSaving.value || areaApplying.value) return;
-  openGroups.value = Array.isArray(names) ? names.map(String) : (names === null ? [] : [String(names)]);
-  if (selection.value && !openGroups.value.includes(selection.value.groupKey)) selection.value = undefined;
+function areaSlotCount(group: Group, slot: HardwareSlot) {
+  return group.machines.filter((machine) =>
+    linksByMachine.value.get(machine)?.some((link) => slot.types.includes(link.hardwareType))
+  ).length;
 }
 
-function openPicker(event: MouseEvent, group: Group, machine: string, slot: HardwareSlot & { links: StoreMachineHardwareLink[] }) {
-  if (hardwareSaving.value || syncing.value || areaApplying.value) return;
-  const editable = props.canManage && canAssign(group, machine);
-  if (!slot.links.length && !editable) return;
-  if (selection.value?.groupKey === group.key && selection.value.machine === machine && selection.value.slot.label === slot.label) {
+function updateOpenGroups(names: string | number | Array<string | number> | null) {
+  if (hardwareSaving.value) return;
+  openGroups.value = Array.isArray(names) ? names.map(String) : (names === null ? [] : [String(names)]);
+  if (selection.value && !openGroups.value.includes(selection.value.groupKey)) closePicker(false);
+}
+
+function updatePickerAnchor() {
+  if (!pickerTrigger || !selection.value) return;
+  const bounds = pickerTrigger.getBoundingClientRect();
+  if (bounds.bottom <= 0 || bounds.top >= window.innerHeight || !pickerTrigger.isConnected) {
+    if (!hardwareSaving.value) closePicker(false);
+    return;
+  }
+  const width = Math.min(340, window.innerWidth - 20);
+  pickerAnchor.value = { x: Math.max(10, Math.min(bounds.left, window.innerWidth - width - 10)), y: bounds.bottom, width };
+}
+
+function openSelection(event: MouseEvent, target: NonNullable<typeof selection.value>) {
+  if (hardwareSaving.value || syncing.value) return;
+  if (selection.value?.key === target.key) {
     closePicker();
     return;
   }
   pickerTrigger = event.currentTarget as HTMLElement;
-  selection.value = { machine, groupKey: group.key, slot, canAssign: editable };
+  selection.value = target;
+  updatePickerAnchor();
 }
 
-function closePicker() {
-  selection.value = undefined;
+function openPicker(event: MouseEvent, group: Group, machine: string, slot: HardwareSlot & { links: StoreMachineHardwareLink[] }) {
+  const editable = props.canManage && canAssign(group, machine);
+  if (!slot.links.length && !editable) return;
+  openSelection(event, { key: JSON.stringify([group.key, machine, slot.label]), machine, groupKey: group.key, slot, canAssign: editable });
+}
+
+function openAreaPicker(event: MouseEvent, group: Group, slot: HardwareSlot) {
+  if (!group.sourceAreaId) return;
+  openSelection(event, { key: JSON.stringify([group.key, slot.label]), areaId: group.sourceAreaId, groupKey: group.key, slot, canAssign: true });
+}
+
+function closePicker(restoreFocus = true) {
   const trigger = pickerTrigger;
+  selection.value = undefined;
   pickerTrigger = undefined;
-  void nextTick(() => trigger?.focus());
+  if (restoreFocus) void nextTick(() => trigger?.focus({ preventScroll: true }));
+}
+
+function onPickerOutside(event: MouseEvent) {
+  if (!hardwareSaving.value && !pickerTrigger?.contains(event.target as Node)) closePicker(false);
+}
+
+function closeAreaPreset() {
+  if (selection.value?.areaId) closePicker(false);
+  areaPreset.value = undefined;
 }
 
 function openAreaPreset(group: Group) {
-  if (areaApplying.value || hardwareSaving.value) return;
+  if (hardwareSaving.value) return;
   if (areaPreset.value?.key === group.key && openGroups.value.includes(group.key)) {
-    areaPreset.value = undefined;
+    closeAreaPreset();
     return;
   }
+  closePicker(false);
   areaPreset.value = group;
-  presetSource.value = presetSources.value.find((option) => option.value === lastPresetSource.value)?.value ??
-    (presetSources.value.length === 1 ? presetSources.value[0].value : null);
-  areaError.value = '';
+  replaceExisting.value = false;
   if (!openGroups.value.includes(group.key)) openGroups.value = [...openGroups.value, group.key];
 }
 
-async function applyAreaPreset(group: Group) {
-  if (!group.sourceAreaId || !presetSource.value || areaApplying.value || hardwareSaving.value) return;
-  const storeId = props.storeId;
-  const source = presetSource.value;
-  areaApplying.value = true;
-  areaError.value = '';
-  try {
-    const result = await applyStoreAreaHardware(storeId, group.sourceAreaId, source);
-    if (storeId !== props.storeId) return;
-    lastPresetSource.value = source;
-    if (layout.value) {
-      const updated = new Set(result.links.map((link) => link.id));
-      layout.value.links = [...layout.value.links.filter((link) => !updated.has(link.id)), ...result.links];
-    }
-    if (result.links.length) {
-      areaPreset.value = undefined;
-      messages.success(`已为 ${result.machineCount} 个机位分配 ${result.links.length} 件硬件`);
-    } else {
-      messages.info('本区域没有需要补齐的机位配置');
-    }
-  } catch (caught) {
-    if (storeId === props.storeId) areaError.value = caught instanceof Error ? caught.message : '应用通用配置失败';
-  } finally {
-    if (storeId === props.storeId) areaApplying.value = false;
+function onAreaApplied(result: StoreAreaHardwareResult) {
+  if (layout.value) {
+    const updated = new Set([...result.links.map((link) => link.id), ...(result.removedLinkIds ?? [])]);
+    layout.value.links = [...layout.value.links.filter((link) => !updated.has(link.id)), ...result.links];
   }
+  if (result.links.length) messages.success(`已为 ${result.machineCount} 个机位分配 ${result.links.length} 件硬件`);
+  else messages.info('该区域的配置已符合本次选择');
 }
+
+onMounted(() => {
+  window.addEventListener('resize', updatePickerAnchor);
+  window.addEventListener('scroll', updatePickerAnchor, true);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', updatePickerAnchor);
+  window.removeEventListener('scroll', updatePickerAnchor, true);
+});
 
 function priceSummary(rates: StoreMachineRate[] | null) {
   if (rates === null) return '定价未采集';
@@ -364,9 +384,8 @@ watch(() => props.storeId, () => {
   selection.value = undefined;
   pickerTrigger = undefined;
   hardwareSaving.value = false;
-  areaApplying.value = false;
   areaPreset.value = undefined;
-  lastPresetSource.value = null;
+  replaceExisting.value = false;
   openGroups.value = [];
   syncing.value = false;
   layout.value = undefined;
@@ -399,9 +418,12 @@ watch(groups, (next, old) => {
 .area-preset { padding: 12px; margin-bottom: 10px; border-radius: 8px; background: #edf4fc; }
 .preset-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .area-preset p { margin: 6px 0; color: #466783; font-size: 12px; }
-.preset-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; max-width: 560px; }
+.preset-overwrite { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; }
 .preset-parts { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
-.preset-parts span { background: #fff; border-radius: 4px; padding: 3px 6px; max-width: 100%; overflow-wrap: anywhere; font-size: 12px; }
+.preset-part { background: #fff; border: 1px solid #dce8f3; border-radius: 6px; padding: 6px 8px; text-align: left; cursor: pointer; color: #22496e; }
+.preset-part strong, .preset-part small { display: block; }
+.preset-part small { color: #536d88; font-size: 11px; margin-top: 2px; }
+.preset-part:not(:disabled):hover, .preset-part[aria-expanded="true"] { border-color: #93b6dc; background: #f6faff; }
 .area-preset :deep(.n-alert) { margin-top: 8px; }
 .configuration { container: seat-configuration / inline-size; margin-bottom: 10px; }
 .configuration-head, .configuration-row {

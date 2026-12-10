@@ -1,12 +1,13 @@
-import { Body, Controller, Delete, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsBoolean, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 import type { CurrentUser } from '@bluecat/shared';
 import { CurrentUserInfo } from '../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PermissionGuard } from '../../common/guards/permission.guard';
 import { StoreMachineLayoutService } from './store-machine-layout.service';
+import { HardwareListDto } from './hardware-library.dto';
 
 class LinkStoreMachineHardwareDto {
   @IsString() @IsNotEmpty() @MaxLength(80) machineNumber!: string;
@@ -15,7 +16,9 @@ class LinkStoreMachineHardwareDto {
 }
 
 class ApplyAreaHardwareDto {
-  @IsString() @IsNotEmpty() @MaxLength(80) sourceMachineNumber!: string;
+  @IsOptional() @IsString() @IsNotEmpty() @MaxLength(80) sourceMachineNumber?: string;
+  @IsOptional() @IsString() @IsNotEmpty() @MaxLength(191) hardwareUnitId?: string;
+  @IsOptional() @IsBoolean() replaceExisting?: boolean;
 }
 
 @ApiTags('v2-store-machine-layout')
@@ -44,7 +47,12 @@ export class StoreMachineLayoutController {
   @Post('areas/:areaId/hardware')
   applyAreaHardware(@Param('storeId') storeId: string, @Param('areaId') areaId: string,
     @Body() dto: ApplyAreaHardwareDto, @CurrentUserInfo() user: CurrentUser) {
-    return this.service.applyAreaHardware(storeId, areaId, dto.sourceMachineNumber, user);
+    return this.service.applyAreaHardware(storeId, areaId, dto, user);
+  }
+
+  @Get('hardware-models')
+  listHardwareModels(@Param('storeId') storeId: string, @Query() query: HardwareListDto, @CurrentUserInfo() user: CurrentUser) {
+    return this.service.listHardwareModels(storeId, query, user);
   }
 
   @Delete('hardware/:linkId')

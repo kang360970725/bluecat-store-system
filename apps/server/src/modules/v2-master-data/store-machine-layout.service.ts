@@ -5,6 +5,7 @@ import { HARDWARE_TYPES, type CurrentUser, type HardwareType, type StoreAreaHard
 import { PrismaService } from '../../database/prisma.service';
 import { V2OperationsService } from '../v2-operations/v2-operations.service';
 import { HardwareLibraryService } from './hardware-library.service';
+import type { HardwareListDto } from './hardware-library.dto';
 
 const machineKey = (value: string) => value.trim().toUpperCase();
 type Snapshot = Pick<StoreMachineLayout, 'capturedAt' | 'areas'>;
@@ -108,35 +109,54 @@ export class StoreMachineLayoutService {
     }
   }
 
-  async applyAreaHardware(storeId: string, areaId: string, sourceMachineNumber: string, user: CurrentUser): Promise<StoreAreaHardwareResult> {
+  async listHardwareModels(storeId: string, query: HardwareListDto, user: CurrentUser) {
     this.assertManage(user);
+    await this.storeSource(storeId, user);
+    if (!query.type) throw new BadRequestException('请选择硬件类型');
+    return this.hardware.listAssignmentModels(query, user);
+  }
+
+  async applyAreaHardware(storeId: string, areaId: string, selection: {
+    sourceMachineNumber?: string; hardwareUnitId?: string; replaceExisting?: boolean
+  }, user: CurrentUser): Promise<StoreAreaHardwareResult> {
+    this.assertManage(user);
+    if (Boolean(selection.sourceMachineNumber) === Boolean(selection.hardwareUnitId) ||
+        (selection.replaceExisting && !selection.hardwareUnitId))
+      throw new BadRequestException('请选择一个硬件型号或一台样板机位');
     const layout = await this.readSource(await this.storeSource(storeId, user));
-    const source = machineKey(sourceMachineNumber);
+    const source = selection.sourceMachineNumber ? machineKey(selection.sourceMachineNumber) : null;
     const area = layout.areas.find((candidate) => candidate.areaId === areaId);
     const counts = new Map<string, number>();
     for (const candidate of layout.areas) {
       for (const machine of candidate.machines) counts.set(machine, (counts.get(machine) ?? 0) + 1);
     }
-    if (!area?.machines.length || counts.get(source) !== 1 || area.machines.some((machine) => counts.get(machine) !== 1))
+    if (!area?.machines.length || (source !== null && counts.get(source) !== 1) || area.machines.some((machine) => counts.get(machine) !== 1))
       throw new BadRequestException('区域或样板机位未同步，或机器号在多个区域重复');
 
     const targets = area.machines.filter((machine) => machine !== source);
     try {
       return await this.withAssignmentLock(storeId, async (tx) => {
         const existing = await tx.v2StoreMachineHardware.findMany({
-          where: { storeId, machineNumber: { in: [source, ...targets] } },
-          select: { machineNumber: true, hardwareType: true, hardwareUnitId: true }
+          where: { storeId, machineNumber: { in: source ? [source, ...targets] : targets } },
+          select: { id: true, machineNumber: true, hardwareType: true, hardwareUnitId: true }
         });
-        const sourceIds = existing.filter((link) => link.machineNumber === source).map((link) => link.hardwareUnitId);
+        const sourceIds = selection.hardwareUnitId ? [selection.hardwareUnitId] :
+          existing.filter((link) => link.machineNumber === source).map((link) => link.hardwareUnitId);
         if (!sourceIds.length) throw new BadRequestException('请先为样板机位关联硬件');
         const sourceModels = await this.hardware.findAssignmentModels(sourceIds, user);
         if (sourceModels.length !== sourceIds.length) throw new ConflictException('样板机位的硬件记录已变更，请重新选择');
 
+        const selectedModel = sourceModels[0];
+        const previous = selection.replaceExisting ? existing.filter((link) => link.hardwareType === selectedModel.type) : [];
+        const registeredModels = previous.length ? await this.hardware.findAssignmentModels(previous.map((link) => link.hardwareUnitId), user) : [];
+        const previousModels = new Map(registeredModels.map((model) => [model.id, modelKey(model)]));
+        const removedLinks = previous.filter((link) => previousModels.get(link.hardwareUnitId) !== modelKey(selectedModel));
         const occupied = new Set(existing.map((link) => JSON.stringify([link.machineNumber, link.hardwareType])));
         const models = new Map<string, { model: AssignmentModel; targets: string[] }>();
         for (const { type, brand, model: modelName, specification } of sourceModels) {
           const model = { type, brand, model: modelName, specification };
           const availableTargets = targets.filter((machine) => !occupied.has(JSON.stringify([machine, model.type])));
+          if (selection.replaceExisting) availableTargets.push(...removedLinks.map((link) => link.machineNumber));
           if (!availableTargets.length) continue;
           const key = modelKey(model);
           const previous = models.get(key);
@@ -170,11 +190,13 @@ export class StoreMachineLayoutService {
           }
           return targets.map((machine, index) => assignmentData(storeId, machine, units[index], user.id));
         });
+        const removedLinkIds = removedLinks.map((link) => link.id);
+        if (removedLinkIds.length) await tx.v2StoreMachineHardware.deleteMany({ where: { storeId, id: { in: removedLinkIds } } });
         await tx.v2StoreMachineHardware.createMany({ data: assignments });
         const links = await tx.v2StoreMachineHardware.findMany({
           where: { storeId, hardwareUnitId: { in: assignments.map((row) => row.hardwareUnitId) } }
         });
-        return { links: links.map(projectLink), machineCount: new Set(links.map((link) => link.machineNumber)).size };
+        return { links: links.map(projectLink), removedLinkIds, machineCount: new Set(links.map((link) => link.machineNumber)).size };
       });
     } catch (error) {
       if (!(error instanceof Prisma.PrismaClientKnownRequestError) || !['P2002', 'P2034'].includes(error.code)) throw error;

@@ -27,7 +27,13 @@ export type StoreMachineHardwareLink = {
 
 export type StoreAreaHardwareResult = {
   links: StoreMachineHardwareLink[];
+  removedLinkIds?: string[];
   machineCount: number;
+};
+
+export type StoreHardwareModelOptions = {
+  rows: { id: string; brand: string | null; model: string; specification: string | null }[];
+  hasMore: boolean;
 };
 
 export type StoreMachineLayout = {

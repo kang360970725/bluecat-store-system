@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, PrismaClient } from '@bluecat/hardware-prisma';
-import type { CurrentUser, HardwareLibraryResult, HardwareUnitView } from '@bluecat/shared';
+import type { CurrentUser, HardwareLibraryResult, HardwareUnitView, StoreHardwareModelOptions } from '@bluecat/shared';
 import { hardwareBatchLimit, type CreateHardwarePurchaseDto, type HardwareListDto, type UpdateHardwareUnitDto } from './hardware-library.dto';
 
 const pageSize = 25;
@@ -166,6 +166,24 @@ export class HardwareLibraryService implements OnModuleDestroy {
     return this.database(user).v2HardwareUnit.findMany({
       where: { id: { in: ids } }, select: { id: true, type: true, brand: true, model: true, specification: true }
     });
+  }
+
+  async listAssignmentModels(query: HardwareListDto, user: CurrentUser): Promise<StoreHardwareModelOptions> {
+    const search = query.search?.trim();
+    const models = await this.database(user).v2HardwareUnit.groupBy({
+      by: ['brand', 'model', 'specification'],
+      where: {
+        type: query.type,
+        ...(search ? { OR: [{ brand: { contains: search } }, { model: { contains: search } }, { specification: { contains: search } }] } : {})
+      },
+      _min: { id: true },
+      orderBy: [{ model: 'asc' }, { brand: 'asc' }, { specification: 'asc' }],
+      skip: (query.page - 1) * pageSize, take: pageSize + 1
+    });
+    return {
+      rows: models.slice(0, pageSize).map(({ _min, brand, model, specification }) => ({ id: _min.id!, brand, model, specification })),
+      hasMore: models.length > pageSize
+    };
   }
 
   async listAssignmentUnits(models: AssignmentModel[], user: CurrentUser) {
