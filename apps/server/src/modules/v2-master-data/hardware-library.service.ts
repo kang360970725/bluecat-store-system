@@ -13,6 +13,7 @@ const dayMilliseconds = 86_400_000;
 const marketFreshnessDays = 90;
 const includeBatch = { batch: { select: { batchNumber: true, purchasedOn: true } } } as const;
 type Unit = Prisma.V2HardwareUnitGetPayload<{ include: typeof includeBatch }>;
+type AssignmentModel = Pick<Unit, 'type' | 'brand' | 'model' | 'specification'>;
 
 const shanghaiDate = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'
@@ -161,6 +162,28 @@ export class HardwareLibraryService implements OnModuleDestroy {
     return this.view(unit, shanghaiDate.format(new Date()));
   }
 
+  async findAssignmentModels(ids: string[], user: CurrentUser) {
+    return this.database(user).v2HardwareUnit.findMany({
+      where: { id: { in: ids } }, select: { id: true, type: true, brand: true, model: true, specification: true }
+    });
+  }
+
+  async listAssignmentUnits(models: AssignmentModel[], user: CurrentUser) {
+    const rows = await this.database(user).v2HardwareUnit.findMany({
+      where: { OR: models },
+      select: {
+        id: true, type: true, brand: true, model: true, specification: true,
+        position: true, batch: { select: { batchNumber: true } }
+      },
+      orderBy: [{ batch: { purchasedOn: 'asc' } }, { batchId: 'asc' }, { position: 'asc' }]
+    });
+    return rows.map(({ batch, position, ...unit }) => ({ ...unit, assetNumber: this.assetNumber(batch.batchNumber, position) }));
+  }
+
+  private assetNumber(batchNumber: string, position: number) {
+    return `${batchNumber}-${String(position).padStart(3, '0')}`;
+  }
+
   private database(user: CurrentUser) {
     if (!user.roles.includes('super_admin')) throw new ForbiddenException('仅超级管理员可访问硬件基础配置库');
     if (this.client) return this.client;
@@ -185,7 +208,7 @@ export class HardwareLibraryService implements OnModuleDestroy {
     const { purchasedOn, batchNumber } = unit.batch;
     return {
       id: unit.id, batchNumber, purchasedOn: purchasedOn.toISOString().slice(0, 10),
-      assetNumber: `${batchNumber}-${String(unit.position).padStart(3, '0')}`,
+      assetNumber: this.assetNumber(batchNumber, unit.position),
       type: unit.type, brand: unit.brand, model: unit.model, specification: unit.specification,
       unitPrice: unit.unitPrice.toNumber(), serialNumber: unit.serialNumber, notes: unit.notes,
       usefulLifeMonths: unit.usefulLifeMonths, residualPercent: unit.residualPercent.toNumber(),

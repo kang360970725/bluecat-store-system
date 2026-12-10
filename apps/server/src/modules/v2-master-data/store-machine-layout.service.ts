@@ -1,13 +1,28 @@
 import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import type { CurrentUser, HardwareType, StoreMachineArea, StoreMachineLayout, StoreMachineRate } from '@bluecat/shared';
+import { HARDWARE_TYPES, type CurrentUser, type HardwareType, type StoreAreaHardwareResult, type StoreMachineArea, type StoreMachineHardwareLink, type StoreMachineLayout, type StoreMachineRate } from '@bluecat/shared';
 import { PrismaService } from '../../database/prisma.service';
 import { V2OperationsService } from '../v2-operations/v2-operations.service';
 import { HardwareLibraryService } from './hardware-library.service';
 
 const machineKey = (value: string) => value.trim().toUpperCase();
 type Snapshot = Pick<StoreMachineLayout, 'capturedAt' | 'areas'>;
+type AssignmentUnit = { id: string; type: HardwareType; brand: string | null; model: string; assetNumber: string };
+type AssignmentModel = Pick<AssignmentUnit, 'type' | 'brand' | 'model'> & { specification: string | null };
+const modelKey = ({ type, brand, model, specification }: AssignmentModel) => JSON.stringify([type, brand, model, specification]);
+
+function assignmentData(storeId: string, machineNumber: string, unit: AssignmentUnit, assignedBy: string) {
+  return {
+    storeId, machineNumber, hardwareUnitId: unit.id, hardwareType: unit.type,
+    hardwareLabel: [unit.brand, unit.model].filter(Boolean).join(' '), hardwareNumber: unit.assetNumber, assignedBy
+  };
+}
+
+function projectLink({ id, machineNumber, hardwareUnitId, hardwareType, hardwareLabel, hardwareNumber }:
+  Omit<StoreMachineHardwareLink, 'hardwareType'> & { hardwareType: string }): StoreMachineHardwareLink {
+  return { id, machineNumber, hardwareUnitId, hardwareType: hardwareType as HardwareType, hardwareLabel, hardwareNumber };
+}
 
 function validRate(rule: StoreMachineRate) {
   return rule && (rule.kind === 'HOURLY' || rule.kind === 'PACKAGE') &&
@@ -58,8 +73,7 @@ export class StoreMachineLayoutService {
     ]);
     return {
       ...source,
-      links: assignments.map(({ id, machineNumber, hardwareUnitId, hardwareType, hardwareLabel, hardwareNumber }) =>
-        ({ id, machineNumber, hardwareUnitId, hardwareType: hardwareType as HardwareType, hardwareLabel, hardwareNumber }))
+      links: assignments.map(projectLink)
     };
   }
 
@@ -81,46 +95,124 @@ export class StoreMachineLayoutService {
     if (layout.sourceStatus !== 'AVAILABLE' || areas.length !== 1)
       throw new BadRequestException('机位未同步或机器号在多个区域重复，请先核对 X 管家');
     const unit = await this.hardware.findAssignmentUnit(hardwareUnitId, user);
-    const data = {
-      storeId, machineNumber: number, hardwareUnitId: unit.id, hardwareType: unit.type,
-      hardwareLabel: [unit.brand, unit.model].filter(Boolean).join(' '), hardwareNumber: unit.assetNumber, assignedBy: user.id
-    };
-    if (replaceLinkId) return this.replaceHardware(data, replaceLinkId);
+    const data = assignmentData(storeId, number, unit, user.id);
     try {
-      return await this.prisma.v2StoreMachineHardware.create({ data });
+      return await this.withAssignmentLock(storeId, (tx) => replaceLinkId ?
+        this.replaceHardware(tx, data, replaceLinkId) : tx.v2StoreMachineHardware.create({ data }));
     } catch (error) {
       if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
+      if (replaceLinkId) throw new ConflictException('这件硬件已关联，请选择其他设备');
       const linked = await this.prisma.v2StoreMachineHardware.findUnique({ where: { hardwareUnitId: unit.id } });
       if (linked?.storeId === storeId && linked.machineNumber === number) return linked;
       throw new ConflictException('这件硬件已关联其他机位，请先解除原关联');
     }
   }
 
-  private async replaceHardware(data: Prisma.V2StoreMachineHardwareUncheckedCreateInput, linkId: string) {
-    const scope = { storeId: data.storeId, machineNumber: data.machineNumber };
+  async applyAreaHardware(storeId: string, areaId: string, sourceMachineNumber: string, user: CurrentUser): Promise<StoreAreaHardwareResult> {
+    this.assertManage(user);
+    const layout = await this.readSource(await this.storeSource(storeId, user));
+    const source = machineKey(sourceMachineNumber);
+    const area = layout.areas.find((candidate) => candidate.areaId === areaId);
+    const counts = new Map<string, number>();
+    for (const candidate of layout.areas) {
+      for (const machine of candidate.machines) counts.set(machine, (counts.get(machine) ?? 0) + 1);
+    }
+    if (!area?.machines.length || counts.get(source) !== 1 || area.machines.some((machine) => counts.get(machine) !== 1))
+      throw new BadRequestException('区域或样板机位未同步，或机器号在多个区域重复');
+
+    const targets = area.machines.filter((machine) => machine !== source);
     try {
-      return await this.prisma.$transaction(async (tx) => {
-        const removed = await tx.v2StoreMachineHardware.deleteMany({
-          where: { ...scope, id: linkId, hardwareType: data.hardwareType }
+      return await this.withAssignmentLock(storeId, async (tx) => {
+        const existing = await tx.v2StoreMachineHardware.findMany({
+          where: { storeId, machineNumber: { in: [source, ...targets] } },
+          select: { machineNumber: true, hardwareType: true, hardwareUnitId: true }
         });
-        if (removed.count) return tx.v2StoreMachineHardware.create({ data });
-        const previous = await tx.v2StoreMachineHardware.findUnique({ where: { id: linkId }, select: { id: true } });
-        const current = await tx.v2StoreMachineHardware.findFirst({ where: { ...scope, hardwareUnitId: data.hardwareUnitId } });
-        if (!previous && current) return current;
-        throw new ConflictException('原关联已变更或硬件类型不匹配，请刷新机位后重试');
+        const sourceIds = existing.filter((link) => link.machineNumber === source).map((link) => link.hardwareUnitId);
+        if (!sourceIds.length) throw new BadRequestException('请先为样板机位关联硬件');
+        const sourceModels = await this.hardware.findAssignmentModels(sourceIds, user);
+        if (sourceModels.length !== sourceIds.length) throw new ConflictException('样板机位的硬件记录已变更，请重新选择');
+
+        const occupied = new Set(existing.map((link) => JSON.stringify([link.machineNumber, link.hardwareType])));
+        const models = new Map<string, { model: AssignmentModel; targets: string[] }>();
+        for (const { type, brand, model: modelName, specification } of sourceModels) {
+          const model = { type, brand, model: modelName, specification };
+          const availableTargets = targets.filter((machine) => !occupied.has(JSON.stringify([machine, model.type])));
+          if (!availableTargets.length) continue;
+          const key = modelKey(model);
+          const previous = models.get(key);
+          if (previous) previous.targets.push(...availableTargets);
+          else models.set(key, { model, targets: availableTargets });
+        }
+        if (!models.size) return { links: [], machineCount: 0 };
+
+        const stock = await this.hardware.listAssignmentUnits([...models.values()].map((entry) => entry.model), user);
+        const busy = new Set<string>();
+        for (let offset = 0; offset < stock.length; offset += 3000) {
+          const linked = await tx.v2StoreMachineHardware.findMany({
+            where: { hardwareUnitId: { in: stock.slice(offset, offset + 3000).map((unit) => unit.id) } },
+            select: { hardwareUnitId: true }
+          });
+          for (const link of linked) busy.add(link.hardwareUnitId);
+        }
+        const free = new Map<string, typeof stock>();
+        for (const unit of stock) {
+          if (busy.has(unit.id)) continue;
+          const key = modelKey(unit);
+          const units = free.get(key) ?? [];
+          units.push(unit);
+          free.set(key, units);
+        }
+        const assignments = [...models].flatMap(([key, { model, targets }]) => {
+          const units = free.get(key) ?? [];
+          if (units.length < targets.length) {
+            const label = [model.brand, model.model, model.specification].filter(Boolean).join(' ');
+            throw new ConflictException(`${HARDWARE_TYPES[model.type]} ${label} 库存不足，需要 ${targets.length} 件，可用 ${units.length} 件`);
+          }
+          return targets.map((machine, index) => assignmentData(storeId, machine, units[index], user.id));
+        });
+        await tx.v2StoreMachineHardware.createMany({ data: assignments });
+        const links = await tx.v2StoreMachineHardware.findMany({
+          where: { storeId, hardwareUnitId: { in: assignments.map((row) => row.hardwareUnitId) } }
+        });
+        return { links: links.map(projectLink), machineCount: new Set(links.map((link) => link.machineNumber)).size };
       });
     } catch (error) {
-      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
-      throw new ConflictException('这件硬件已关联，请选择其他设备');
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || !['P2002', 'P2034'].includes(error.code)) throw error;
+      throw new ConflictException('库存或机位关联刚刚更新，请重新应用通用配置');
     }
+  }
+
+  private async replaceHardware(tx: Prisma.TransactionClient, data: ReturnType<typeof assignmentData>, linkId: string) {
+    const scope = { storeId: data.storeId, machineNumber: data.machineNumber };
+    const removed = await tx.v2StoreMachineHardware.deleteMany({
+      where: { ...scope, id: linkId, hardwareType: data.hardwareType }
+    });
+    if (removed.count) return tx.v2StoreMachineHardware.create({ data });
+    const previous = await tx.v2StoreMachineHardware.findUnique({ where: { id: linkId }, select: { id: true } });
+    if (!previous) {
+      const current = await tx.v2StoreMachineHardware.findFirst({ where: { ...scope, hardwareUnitId: data.hardwareUnitId } });
+      if (current) return current;
+    }
+    throw new ConflictException('原关联已变更或硬件类型不匹配，请刷新机位后重试');
   }
 
   async remove(storeId: string, linkId: string, user: CurrentUser) {
     this.assertManage(user);
     await this.storeSource(storeId, user);
-    const result = await this.prisma.v2StoreMachineHardware.deleteMany({ where: { storeId, id: linkId } });
+    const result = await this.withAssignmentLock(storeId, (tx) =>
+      tx.v2StoreMachineHardware.deleteMany({ where: { storeId, id: linkId } }));
     if (!result.count) throw new NotFoundException('硬件关联不存在');
     return { removed: true };
+  }
+
+  private withAssignmentLock<T>(storeId: string, work: (tx: Prisma.TransactionClient) => Promise<T>) {
+    return this.prisma.$transaction(async (tx) => {
+      // Use the same lock for individual edits and area-wide allocation.
+      const stores = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM v2_stores
+        WHERE id = ${storeId} AND deleted_at IS NULL AND status <> 'CLOSED' FOR UPDATE`;
+      if (!stores.length) throw new NotFoundException('门店不存在或已闭店');
+      return work(tx);
+    }, { timeout: 15_000 });
   }
 
   private async storeSource(storeId: string, user: CurrentUser) {

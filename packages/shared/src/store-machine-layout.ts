@@ -25,6 +25,11 @@ export type StoreMachineHardwareLink = {
   hardwareNumber: string;
 };
 
+export type StoreAreaHardwareResult = {
+  links: StoreMachineHardwareLink[];
+  machineCount: number;
+};
+
 export type StoreMachineLayout = {
   sourceStatus: 'AVAILABLE' | 'UNMAPPED' | 'UNAVAILABLE' | 'EMPTY';
   capturedAt: string | null;

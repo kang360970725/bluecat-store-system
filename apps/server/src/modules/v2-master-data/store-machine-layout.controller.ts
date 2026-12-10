@@ -14,6 +14,10 @@ class LinkStoreMachineHardwareDto {
   @IsOptional() @IsString() @IsNotEmpty() @MaxLength(191) replaceLinkId?: string;
 }
 
+class ApplyAreaHardwareDto {
+  @IsString() @IsNotEmpty() @MaxLength(80) sourceMachineNumber!: string;
+}
+
 @ApiTags('v2-store-machine-layout')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, PermissionGuard)
@@ -35,6 +39,12 @@ export class StoreMachineLayoutController {
   @Post('hardware')
   assign(@Param('storeId') storeId: string, @Body() dto: LinkStoreMachineHardwareDto, @CurrentUserInfo() user: CurrentUser) {
     return this.service.assign(storeId, dto.machineNumber, dto.hardwareUnitId, user, dto.replaceLinkId);
+  }
+
+  @Post('areas/:areaId/hardware')
+  applyAreaHardware(@Param('storeId') storeId: string, @Param('areaId') areaId: string,
+    @Body() dto: ApplyAreaHardwareDto, @CurrentUserInfo() user: CurrentUser) {
+    return this.service.applyAreaHardware(storeId, areaId, dto.sourceMachineNumber, user);
   }
 
   @Delete('hardware/:linkId')

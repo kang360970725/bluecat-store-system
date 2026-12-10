@@ -1,4 +1,4 @@
-import type { StoreMachineLayout, StoreMachineHardwareLink } from '@bluecat/shared';
+import type { StoreAreaHardwareResult, StoreMachineLayout, StoreMachineHardwareLink } from '@bluecat/shared';
 import { request } from './http';
 
 const path = (storeId: string) => '/v2/master-data/stores/' + encodeURIComponent(storeId) + '/machine-layout';
@@ -12,3 +12,8 @@ export const assignStoreMachineHardware = (storeId: string, machineNumber: strin
   });
 export const removeStoreMachineHardware = (storeId: string, linkId: string) =>
   request<{ removed: boolean }>(path(storeId) + '/hardware/' + encodeURIComponent(linkId), { method: 'DELETE' });
+
+export const applyStoreAreaHardware = (storeId: string, areaId: string, sourceMachineNumber: string) =>
+  request<StoreAreaHardwareResult>(path(storeId) + '/areas/' + encodeURIComponent(areaId) + '/hardware', {
+    method: 'POST', body: JSON.stringify({ sourceMachineNumber })
+  });
