@@ -29,7 +29,7 @@
                 <th scope="col" class="item-column">
                   <div class="column-title">
                     <span>成本项目</span>
-                    <button type="button" class="inline-add" aria-label="新增分类" title="新增分类" :disabled="saving" @click="addCategory">+</button>
+                    <button type="button" class="inline-add add-category" aria-label="新增分类" title="新增分类" :disabled="saving" @click="addCategory">+</button>
                   </div>
                   <small>{{ visibleItemCount }} 项 · {{ visibleGroups.length }} 类</small>
                 </th>
@@ -53,7 +53,7 @@
                         :input-props="{ id: category, 'aria-label': '新分类名称' }" placeholder="分类名称" />
                       <small>{{ rows.length }} 项</small>
                     </template>
-                    <button type="button" class="inline-add" :disabled="saving"
+                    <button type="button" class="inline-add add-cost-item" :disabled="saving"
                       :aria-label="'新增成本项 · ' + (draftCategories.get(category)?.name || (draftCategories.has(category) ? '新分类' : category))"
                       title="在此分类下新增成本项" @click="addItem(category)">+</button>
                     <button v-if="draftCategories.has(category) && !rows.length" type="button" class="inline-cancel"
@@ -427,9 +427,12 @@ thead small { font-weight: 400; color: #63768d; }
   line-height: 1;
   cursor: pointer;
 }
-.inline-add { color: #1d5f9e; background: #e0edf9; }
+.add-category { color: #fff; background: #1f5c97; font-weight: 600; }
+.add-cost-item { color: #304c68; background: #fff; border: 1px solid #a3b8cd; border-radius: 50%; }
 .inline-cancel { color: #63768d; }
-.inline-add:hover, .inline-cancel:hover { background: #d4e5f7; }
+.add-category:not(:disabled):hover { background: #164b7e; }
+.add-cost-item:not(:disabled):hover { background: #eaf3fc; border-color: #5481ae; }
+.inline-cancel:hover { background: #d4e5f7; }
 .inline-add:focus-visible, .inline-cancel:focus-visible, .category-toggle:focus-visible {
   outline: 2px solid #2878ce;
   outline-offset: 1px;
