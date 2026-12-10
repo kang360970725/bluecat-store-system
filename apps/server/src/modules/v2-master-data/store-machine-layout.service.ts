@@ -72,7 +72,7 @@ export class StoreMachineLayoutService {
     return this.read(storeId, user);
   }
 
-  async assign(storeId: string, machineNumber: string, hardwareUnitId: string, user: CurrentUser) {
+  async assign(storeId: string, machineNumber: string, hardwareUnitId: string, user: CurrentUser, replaceLinkId?: string) {
     this.assertManage(user);
     const externalStoreId = await this.storeSource(storeId, user);
     const layout = await this.readSource(externalStoreId);
@@ -81,18 +81,37 @@ export class StoreMachineLayoutService {
     if (layout.sourceStatus !== 'AVAILABLE' || areas.length !== 1)
       throw new BadRequestException('机位未同步或机器号在多个区域重复，请先核对 X 管家');
     const unit = await this.hardware.findAssignmentUnit(hardwareUnitId, user);
+    const data = {
+      storeId, machineNumber: number, hardwareUnitId: unit.id, hardwareType: unit.type,
+      hardwareLabel: [unit.brand, unit.model].filter(Boolean).join(' '), hardwareNumber: unit.assetNumber, assignedBy: user.id
+    };
+    if (replaceLinkId) return this.replaceHardware(data, replaceLinkId);
     try {
-      return await this.prisma.v2StoreMachineHardware.create({
-        data: {
-          storeId, machineNumber: number, hardwareUnitId: unit.id, hardwareType: unit.type,
-          hardwareLabel: [unit.brand, unit.model].filter(Boolean).join(' '), hardwareNumber: unit.assetNumber, assignedBy: user.id
-        }
-      });
+      return await this.prisma.v2StoreMachineHardware.create({ data });
     } catch (error) {
       if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
       const linked = await this.prisma.v2StoreMachineHardware.findUnique({ where: { hardwareUnitId: unit.id } });
       if (linked?.storeId === storeId && linked.machineNumber === number) return linked;
       throw new ConflictException('这件硬件已关联其他机位，请先解除原关联');
+    }
+  }
+
+  private async replaceHardware(data: Prisma.V2StoreMachineHardwareUncheckedCreateInput, linkId: string) {
+    const scope = { storeId: data.storeId, machineNumber: data.machineNumber };
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const removed = await tx.v2StoreMachineHardware.deleteMany({
+          where: { ...scope, id: linkId, hardwareType: data.hardwareType }
+        });
+        if (removed.count) return tx.v2StoreMachineHardware.create({ data });
+        const previous = await tx.v2StoreMachineHardware.findUnique({ where: { id: linkId }, select: { id: true } });
+        const current = await tx.v2StoreMachineHardware.findFirst({ where: { ...scope, hardwareUnitId: data.hardwareUnitId } });
+        if (!previous && current) return current;
+        throw new ConflictException('原关联已变更或硬件类型不匹配，请刷新机位后重试');
+      });
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
+      throw new ConflictException('这件硬件已关联，请选择其他设备');
     }
   }
 

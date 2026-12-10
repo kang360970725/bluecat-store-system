@@ -6,9 +6,9 @@ const path = (storeId: string) => '/v2/master-data/stores/' + encodeURIComponent
 export const getStoreMachineLayout = (storeId: string) => request<StoreMachineLayout>(path(storeId));
 export const syncStoreMachineLayout = (storeId: string) =>
   request<StoreMachineLayout>(path(storeId) + '/sync', { method: 'POST' });
-export const assignStoreMachineHardware = (storeId: string, machineNumber: string, hardwareUnitId: string) =>
+export const assignStoreMachineHardware = (storeId: string, machineNumber: string, hardwareUnitId: string, replaceLinkId?: string) =>
   request<StoreMachineHardwareLink>(path(storeId) + '/hardware', {
-    method: 'POST', body: JSON.stringify({ machineNumber, hardwareUnitId })
+    method: 'POST', body: JSON.stringify({ machineNumber, hardwareUnitId, replaceLinkId })
   });
 export const removeStoreMachineHardware = (storeId: string, linkId: string) =>
   request<{ removed: boolean }>(path(storeId) + '/hardware/' + encodeURIComponent(linkId), { method: 'DELETE' });

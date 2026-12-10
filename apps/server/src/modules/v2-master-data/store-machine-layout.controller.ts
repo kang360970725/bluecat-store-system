@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 import type { CurrentUser } from '@bluecat/shared';
 import { CurrentUserInfo } from '../../common/decorators/current-user.decorator';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
@@ -11,6 +11,7 @@ import { StoreMachineLayoutService } from './store-machine-layout.service';
 class LinkStoreMachineHardwareDto {
   @IsString() @IsNotEmpty() @MaxLength(80) machineNumber!: string;
   @IsString() @IsNotEmpty() @MaxLength(191) hardwareUnitId!: string;
+  @IsOptional() @IsString() @IsNotEmpty() @MaxLength(191) replaceLinkId?: string;
 }
 
 @ApiTags('v2-store-machine-layout')
@@ -33,7 +34,7 @@ export class StoreMachineLayoutController {
 
   @Post('hardware')
   assign(@Param('storeId') storeId: string, @Body() dto: LinkStoreMachineHardwareDto, @CurrentUserInfo() user: CurrentUser) {
-    return this.service.assign(storeId, dto.machineNumber, dto.hardwareUnitId, user);
+    return this.service.assign(storeId, dto.machineNumber, dto.hardwareUnitId, user, dto.replaceLinkId);
   }
 
   @Delete('hardware/:linkId')

@@ -44,32 +44,34 @@
               </table>
             </div>
           </details>
-          <div v-if="group.machines.length" class="area-table-wrap">
-            <table class="area-table">
-              <thead><tr><th scope="col">机器号</th><th scope="col">关联硬件</th><th v-if="canManage" scope="col">操作</th></tr></thead>
-              <tbody>
-                <tr v-for="machine in group.machines" :key="machine">
-                  <th scope="row" class="machine-number">{{ machine }}</th>
-                  <td>
-                    <div v-if="groupLinks(group, machine).length" class="hardware-tags">
-                      <div v-for="link in groupLinks(group, machine)" :key="link.id" class="hardware-tag">
-                        <span>{{ HARDWARE_TYPES[link.hardwareType] }} · {{ link.hardwareLabel }} <small>{{ link.hardwareNumber }}</small></span>
-                        <n-popconfirm v-if="canManage" @positive-click="unlink(link)">
-                          <template #trigger><n-button text :aria-label="'解除关联 ' + link.hardwareNumber" :disabled="Boolean(removingId)">×</n-button></template>
-                          解除该硬件与 {{ machine }} 的关联？
-                        </n-popconfirm>
-                      </div>
-                    </div>
-                    <span v-else class="muted">未关联硬件</span>
-                  </td>
-                  <td v-if="canManage" class="machine-action">
-                    <n-button v-if="!group.unmatched && !duplicateMachines.has(machine)" size="small" text type="primary"
-                      :aria-label="'关联硬件 ' + machine" @click="selectMachine = machine">关联硬件</n-button>
-                    <small v-else-if="duplicateMachines.has(machine)" class="muted">机器号重复</small>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+          <div v-if="group.machines.length" class="configuration">
+            <div class="configuration-head">
+              <span>机位</span>
+              <span v-for="slot in hardwareSlots" :key="slot.label">{{ slot.label }}</span>
+            </div>
+            <ul class="configuration-list" :aria-label="group.name + '机位配置'">
+              <li v-for="machine in group.machines" :key="machine" class="configuration-row">
+                <div class="seat">
+                  <strong>{{ machine }}</strong>
+                  <small v-if="!group.unmatched && duplicateMachines.has(machine)">机器号重复</small>
+                </div>
+                <div v-for="slot in slotsForMachine(group, machine)" :key="slot.label" class="configuration-slot">
+                  <small class="slot-label">{{ slot.label }}</small>
+                  <component :is="(slot.links.length || (canManage && canAssign(group, machine))) ? 'button' : 'div'"
+                    type="button" class="hardware-slot" :class="{ 'slot-filled': slot.links.length }"
+                    :aria-label="slot.links.length ? machine + ' ' + slot.label + '，查看已关联硬件' :
+                      (canManage && canAssign(group, machine) ? machine + ' ' + slot.label + '，选择硬件' : undefined)"
+                    :title="slot.links.map((link) => link.hardwareLabel + ' · ' + link.hardwareNumber).join('、') || undefined"
+                    @click="openPicker(group, machine, slot)">
+                    <template v-if="slot.links.length">
+                      <strong>{{ slot.links[0].hardwareLabel }}</strong>
+                      <small>{{ slot.links.length === 1 ? slot.links[0].hardwareNumber : '共 ' + slot.links.length + ' 件' }}</small>
+                    </template>
+                    <span v-else>{{ canManage && canAssign(group, machine) ? '＋ 选择' : '—' }}</span>
+                  </component>
+                </div>
+              </li>
+            </ul>
           </div>
           <ul v-if="group.assets.length" class="manual-assets">
             <li v-for="asset in group.assets" :key="asset.id">
@@ -87,17 +89,20 @@
       </n-collapse>
       <n-empty v-else-if="!loading" description="暂无区域设备" class="empty-area" />
     </n-spin>
-    <v2-store-machine-hardware-picker v-if="selectMachine" :store-id="storeId" :machine="selectMachine"
-      :linked-ids="layout?.links.map((link) => link.hardwareUnitId) ?? []" @close="selectMachine = ''" @assigned="onAssigned" />
+    <v2-store-machine-hardware-picker v-if="selection" :store-id="storeId" :machine="selection.machine"
+      :area="selection.area" :label="selection.slot.label" :types="selection.slot.types" :can-assign="selection.canAssign"
+      :can-manage="canManage" :links="selectedLinks"
+      :linked-ids="layout?.links.map((link) => link.hardwareUnitId) ?? []"
+      @close="selection = undefined" @assigned="onAssigned" @removed="onRemoved" />
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useMessage } from 'naive-ui';
-import { HARDWARE_TYPES, type StoreMachineHardwareLink, type StoreMachineLayout, type StoreMachineRate } from '@bluecat/shared';
+import { HARDWARE_TYPES, type HardwareType, type StoreMachineHardwareLink, type StoreMachineLayout, type StoreMachineRate } from '@bluecat/shared';
 import type { V2StoreArchive } from '@/api/v2-master-data';
-import { getStoreMachineLayout, removeStoreMachineHardware, syncStoreMachineLayout } from '@/api/v2-store-machine-layout';
+import { getStoreMachineLayout, syncStoreMachineLayout } from '@/api/v2-store-machine-layout';
 import V2StoreMachineHardwarePicker from './V2StoreMachineHardwarePicker.vue';
 
 type Area = V2StoreArchive['areas'][number];
@@ -117,8 +122,13 @@ const layout = ref<StoreMachineLayout>();
 const error = ref('');
 const loading = ref(false);
 const syncing = ref(false);
-const removingId = ref('');
-const selectMachine = ref('');
+type HardwareSlot = { label: string; types: HardwareType[] };
+const mainTypes: HardwareType[] = ['MONITOR', 'CPU', 'GPU', 'MEMORY', 'MOTHERBOARD', 'POWER_SUPPLY', 'COOLER', 'CLOUD_PC', 'MONITOR_ARM'];
+const hardwareSlots: HardwareSlot[] = [
+  ...mainTypes.map((type) => ({ label: HARDWARE_TYPES[type], types: [type] })),
+  { label: '其他配件', types: ['STORAGE', 'CASE', 'OTHER'] }
+];
+const selection = ref<{ machine: string; area: string; slot: HardwareSlot; canAssign: boolean }>();
 const openGroups = ref<string[]>([]);
 const currency = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY', maximumFractionDigits: 2 });
 let version = 0;
@@ -138,6 +148,11 @@ const linksByMachine = computed(() => {
     groups.set(link.machineNumber, [...(groups.get(link.machineNumber) ?? []), link]);
   }
   return groups;
+});
+const selectedLinks = computed(() => {
+  const current = selection.value;
+  if (!current) return [];
+  return (linksByMachine.value.get(current.machine) ?? []).filter((link) => current.slot.types.includes(link.hardwareType));
 });
 const machineCounts = computed(() => {
   const counts = new Map<string, number>();
@@ -175,9 +190,19 @@ const groups = computed(() => {
   return result;
 });
 
-function groupLinks(group: Group, machine: string) {
-  if (!group.unmatched && duplicateMachines.value.has(machine)) return [];
-  return linksByMachine.value.get(machine) ?? [];
+function canAssign(group: Group, machine: string) {
+  return !group.unmatched && !duplicateMachines.value.has(machine);
+}
+
+function slotsForMachine(group: Group, machine: string) {
+  const links = canAssign(group, machine) || group.unmatched ? linksByMachine.value.get(machine) ?? [] : [];
+  return hardwareSlots.map((slot) => ({ ...slot, links: links.filter((link) => slot.types.includes(link.hardwareType)) }));
+}
+
+function openPicker(group: Group, machine: string, slot: HardwareSlot & { links: StoreMachineHardwareLink[] }) {
+  const editable = props.canManage && canAssign(group, machine);
+  if (!slot.links.length && !editable) return;
+  selection.value = { machine, area: group.name, slot, canAssign: editable };
 }
 
 function priceSummary(rates: StoreMachineRate[] | null) {
@@ -222,27 +247,21 @@ async function sync() {
   }
 }
 
-function onAssigned(link: StoreMachineHardwareLink) {
-  if (layout.value && !layout.value.links.some((item) => item.id === link.id)) layout.value.links.push(link);
-  messages.success('硬件已关联');
+function onAssigned(link: StoreMachineHardwareLink, replacedId?: string) {
+  if (layout.value) {
+    const links = layout.value.links.filter((item) => item.id !== replacedId && item.id !== link.id);
+    layout.value.links = [...links, link];
+  }
+  messages.success(replacedId ? '硬件已更换' : '硬件已关联');
 }
 
-async function unlink(link: StoreMachineHardwareLink) {
-  const storeId = props.storeId;
-  removingId.value = link.id;
-  try {
-    await removeStoreMachineHardware(storeId, link.id);
-    if (props.storeId === storeId && layout.value) layout.value.links = layout.value.links.filter((item) => item.id !== link.id);
-    messages.success('已解除硬件关联');
-  } catch (caught) {
-    messages.error(caught instanceof Error ? caught.message : '解除关联失败');
-  } finally {
-    removingId.value = '';
-  }
+function onRemoved(id: string) {
+  if (layout.value) layout.value.links = layout.value.links.filter((item) => item.id !== id);
+  messages.success('已解除硬件关联');
 }
 
 watch(() => props.storeId, () => {
-  selectMachine.value = '';
+  selection.value = undefined;
   openGroups.value = [];
   syncing.value = false;
   layout.value = undefined;
@@ -261,8 +280,8 @@ watch(groups, (next, old) => {
 </script>
 
 <style scoped>
-.machine-layout { display: grid; gap: 12px; color: #1e3e5e; }
-.layout-toolbar, .layout-actions, .area-heading, .asset-actions, .hardware-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.machine-layout { display: grid; min-width: 0; gap: 12px; color: #1e3e5e; }
+.layout-toolbar, .layout-actions, .area-heading, .asset-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .layout-toolbar { justify-content: space-between; }
 .layout-toolbar small { display: block; margin-top: 4px; color: #5d7388; }
 .area-list { border: 1px solid #dde8f1; border-radius: 8px; padding: 0 12px 4px; }
@@ -272,10 +291,61 @@ watch(groups, (next, old) => {
 .area-table { width: 100%; border-collapse: collapse; color: #234463; font-size: 13px; }
 .area-table th, .area-table td { padding: 8px; text-align: left; vertical-align: top; border-bottom: 1px solid #e7eef5; }
 .area-table thead { background: #f1f6fb; white-space: nowrap; }
-.machine-number { white-space: nowrap; width: 98px; }
-.machine-action { width: 98px; white-space: nowrap; }
-.hardware-tag { display: inline-flex; align-items: center; gap: 6px; border-radius: 4px; background: #e9f2fc; padding: 3px 7px; overflow-wrap: anywhere; }
-.hardware-tag small, .muted { color: #526c84; }
+.configuration { container: seat-configuration / inline-size; margin-bottom: 10px; }
+.configuration-head, .configuration-row {
+  display: grid;
+  grid-template-columns: minmax(57px, .62fr) repeat(3, minmax(0, 1.23fr)) repeat(7, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 6px;
+}
+.configuration-head { color: #52667e; padding: 7px 9px; font-size: 12px; font-weight: 600; }
+.configuration-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.configuration-row {
+  padding: 8px;
+  background: #f4f7fa;
+  border: 1px solid #e4ecf4;
+  border-radius: 8px;
+}
+.seat { display: flex; flex-direction: column; justify-content: center; padding-left: 2px; overflow-wrap: anywhere; }
+.seat strong { color: #183653; font-size: 15px; font-variant-numeric: tabular-nums; }
+.seat small { color: #805924; font-size: 11px; }
+.configuration-slot { min-width: 0; }
+.slot-label { display: none; }
+.hardware-slot {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-height: 42px;
+  height: 100%;
+  padding: 5px 6px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #536d88;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.3;
+}
+button.hardware-slot { cursor: pointer; }
+button.hardware-slot:hover { background: #ebf3ff; border-color: #9dbce0; color: #164f87; }
+button.hardware-slot:focus-visible { outline: 2px solid #2567aa; outline-offset: 1px; }
+.slot-filled { background: #e6effb; border-color: #d6e4f5; color: #1a4f7d; }
+.hardware-slot strong, .hardware-slot small { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hardware-slot small { color: #476682; font-size: 10px; }
+@container seat-configuration (max-width: 840px) {
+  .configuration-head { display: none; }
+  .configuration-row { grid-template-columns: repeat(5, minmax(0, 1fr)); row-gap: 8px; }
+  .seat { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; }
+  .slot-label { display: block; margin: 0 0 3px 2px; color: #52667e; font-size: 11px; }
+  .hardware-slot { height: auto; }
+  .hardware-slot:not(.slot-filled):not(:hover):not(:focus-visible) { border-color: #e2e9f1; }
+}
+@container seat-configuration (max-width: 510px) {
+  .configuration-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 .price-details { border: 1px solid #deebf5; border-radius: 5px; margin-bottom: 10px; }
 .price-details summary { padding: 7px 8px; cursor: pointer; color: #225780; }
 .rate-time { display: inline-block; padding: 0 8px 6px; color: #526c84; }
