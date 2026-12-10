@@ -1,0 +1,193 @@
+import { createHash } from 'node:crypto';
+import {
+  BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException,
+  ServiceUnavailableException, type OnModuleDestroy
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Prisma, PrismaClient } from '@bluecat/hardware-prisma';
+import type { CurrentUser, HardwareLibraryResult, HardwareUnitView } from '@bluecat/shared';
+import { hardwareBatchLimit, type CreateHardwarePurchaseDto, type HardwareListDto, type UpdateHardwareUnitDto } from './hardware-library.dto';
+
+const pageSize = 25;
+const dayMilliseconds = 86_400_000;
+const marketFreshnessDays = 90;
+const includeBatch = { batch: { select: { batchNumber: true, purchasedOn: true } } } as const;
+type Unit = Prisma.V2HardwareUnitGetPayload<{ include: typeof includeBatch }>;
+
+const shanghaiDate = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'
+});
+
+function checkedDate(value: string, latest: string, label: string) {
+  const date = new Date(value + 'T00:00:00Z');
+  if (Number.isNaN(+date) || date.toISOString().slice(0, 10) !== value || value < '1900-01-01' || value > latest)
+    throw new BadRequestException(`${label}无效或晚于今天`);
+  return date;
+}
+
+export function estimateHardwareResidual(
+  price: Prisma.Decimal, purchasedOn: Date, asOf: Date, lifeMonths: number, residualPercent: Prisma.Decimal
+) {
+  const end = new Date(purchasedOn);
+  const originalDay = end.getUTCDate();
+  end.setUTCDate(1);
+  end.setUTCMonth(end.getUTCMonth() + lifeMonths);
+  const last = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 1, 0)).getUTCDate();
+  end.setUTCDate(Math.min(originalDay, last));
+  const floor = price.mul(residualPercent).div(100);
+  const duration = +end - +purchasedOn;
+  const remaining = Math.max(0, Math.min(duration, +end - +asOf));
+  return floor.plus(price.minus(floor).mul(remaining).div(duration)).toDecimalPlaces(2).toNumber();
+}
+
+@Injectable()
+export class HardwareLibraryService implements OnModuleDestroy {
+  private client?: PrismaClient;
+
+  constructor(private readonly config: ConfigService) {}
+
+  async onModuleDestroy() {
+    await this.client?.$disconnect();
+  }
+
+  async list(query: HardwareListDto, user: CurrentUser): Promise<HardwareLibraryResult> {
+    const db = this.database(user);
+    const asOf = shanghaiDate.format(new Date());
+    const search = query.search?.trim();
+    const condition: Prisma.V2HardwareUnitWhereInput = search ? {
+      OR: [
+        { brand: { contains: search } }, { model: { contains: search } },
+        { specification: { contains: search } }, { serialNumber: { contains: search } },
+        { batch: { batchNumber: { contains: search } } }
+      ]
+    } : {};
+    const typeCounts = db.v2HardwareUnit.groupBy({
+      by: ['type'], where: condition, orderBy: { type: 'asc' }, _count: { _all: true }
+    });
+    const [groups, rows] = await db.$transaction([
+      typeCounts,
+      db.v2HardwareUnit.findMany({
+        where: { ...condition, type: query.type },
+        include: includeBatch,
+        orderBy: [{ batch: { purchasedOn: 'desc' } }, { batchId: 'desc' }, { position: 'asc' }],
+        skip: (query.page - 1) * pageSize, take: pageSize
+      })
+    ]);
+    const categories = groups.map((group) => ({ type: group.type, count: group._count._all }));
+    const total = categories.reduce((sum, group) => sum + (!query.type || group.type === query.type ? group.count : 0), 0);
+    return { total, page: query.page, pageSize, asOf, categories, rows: rows.map((row) => this.view(row, asOf)) };
+  }
+
+  async createPurchase(dto: CreateHardwarePurchaseDto, user: CurrentUser) {
+    const db = this.database(user);
+    const batchNumber = dto.batchNumber.trim().toUpperCase();
+    if (!batchNumber || batchNumber.length > 64 || /[\u0000-\u001f\u007f]/u.test(batchNumber))
+      throw new BadRequestException('请填写有效的采购批次编号');
+    const purchasedOn = checkedDate(dto.purchasedOn, shanghaiDate.format(new Date()), '采购日期');
+    const unitCount = dto.lines.reduce((total, line) => total + line.quantity, 0);
+    if (unitCount < 1 || unitCount > hardwareBatchLimit)
+      throw new BadRequestException(`每个采购批次最多登记 ${hardwareBatchLimit} 件硬件`);
+    const lines = dto.lines.map((line) => {
+      const model = line.model.trim();
+      const serialNumber = line.serialNumber?.trim() || null;
+      if (!model) throw new BadRequestException('请填写每项硬件的型号');
+      if (line.quantity > 1 && serialNumber)
+        throw new BadRequestException('同型号多件录入后，可逐件补填序列号');
+      return {
+        type: line.type, model, serialNumber, quantity: line.quantity,
+        brand: line.brand?.trim() || null, specification: line.specification?.trim() || null,
+        notes: line.notes?.trim() || null, unitPrice: line.unitPrice,
+        usefulLifeMonths: line.usefulLifeMonths, residualPercent: line.residualPercent
+      };
+    });
+    const fingerprint = createHash('sha256').update(JSON.stringify([dto.purchasedOn, lines])).digest('hex');
+    let position = 0;
+    const units = lines.flatMap(({ quantity, ...line }) =>
+      Array.from({ length: quantity }, () => ({ ...line, position: ++position, updatedBy: user.id }))
+    );
+    try {
+      const batch = await db.v2HardwarePurchaseBatch.create({
+        data: {
+          batchNumber, purchasedOn, fingerprint, unitCount, createdBy: user.id,
+          units: { createMany: { data: units } }
+        },
+        select: { id: true, batchNumber: true, unitCount: true }
+      });
+      return { ...batch, replayed: false };
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
+      const batch = await db.v2HardwarePurchaseBatch.findUnique({
+        where: { batchNumber }, select: { id: true, batchNumber: true, unitCount: true, fingerprint: true }
+      });
+      if (!batch || batch.fingerprint !== fingerprint)
+        throw new ConflictException('采购批次编号已存在，请核对原批次');
+      return { id: batch.id, batchNumber: batch.batchNumber, unitCount: batch.unitCount, replayed: true };
+    }
+  }
+
+  async updateUnit(id: string, dto: UpdateHardwareUnitDto, user: CurrentUser) {
+    const db = this.database(user);
+    const asOf = shanghaiDate.format(new Date());
+    const reference = dto.marketReference;
+    if (reference && !reference.source.trim()) throw new BadRequestException('请填写市场参考来源');
+    const observedOn = reference ? checkedDate(reference.observedOn, asOf, '参考日期') : null;
+    try {
+      const unit = await db.v2HardwareUnit.update({
+        where: { id },
+        data: {
+          serialNumber: dto.serialNumber.trim() || null, notes: dto.notes.trim() || null,
+          usefulLifeMonths: dto.usefulLifeMonths, residualPercent: dto.residualPercent, updatedBy: user.id,
+          ...(reference !== undefined ? {
+            referenceAmount: reference?.amount ?? null, referenceKind: reference?.kind ?? null,
+            referenceSource: reference?.source.trim() || null, referenceObservedOn: observedOn,
+            referenceUrl: reference?.sourceUrl?.trim() || null
+          } : {})
+        },
+        include: includeBatch
+      });
+      return this.view(unit, asOf);
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025')
+        throw new NotFoundException('硬件记录不存在');
+      throw error;
+    }
+  }
+
+  private database(user: CurrentUser) {
+    if (!user.roles.includes('super_admin')) throw new ForbiddenException('仅超级管理员可访问硬件基础配置库');
+    if (this.client) return this.client;
+    const hardware = this.config.get<string>('HARDWARE_DATABASE_URL')?.trim();
+    if (!hardware) throw new ServiceUnavailableException('硬件数据库尚未配置');
+    const store = this.config.get<string>('DATABASE_URL');
+    try {
+      const url = new URL(hardware);
+      const database = decodeURIComponent(url.pathname.slice(1));
+      const storeDatabase = store ? decodeURIComponent(new URL(store).pathname.slice(1)) : undefined;
+      if (url.protocol !== 'mysql:' || !database || database.toLowerCase() === storeDatabase?.toLowerCase())
+        throw new Error('invalid hardware database');
+    } catch {
+      throw new ServiceUnavailableException('请为硬件库配置独立的 MySQL 数据库');
+    }
+    this.client = new PrismaClient({ datasourceUrl: hardware });
+    return this.client;
+  }
+
+  private view(unit: Unit, asOf: string): HardwareUnitView {
+    const date = new Date(asOf + 'T00:00:00Z');
+    const { purchasedOn, batchNumber } = unit.batch;
+    return {
+      id: unit.id, batchNumber, purchasedOn: purchasedOn.toISOString().slice(0, 10),
+      assetNumber: `${batchNumber}-${String(unit.position).padStart(3, '0')}`,
+      type: unit.type, brand: unit.brand, model: unit.model, specification: unit.specification,
+      unitPrice: unit.unitPrice.toNumber(), serialNumber: unit.serialNumber, notes: unit.notes,
+      usefulLifeMonths: unit.usefulLifeMonths, residualPercent: unit.residualPercent.toNumber(),
+      residualEstimate: estimateHardwareResidual(unit.unitPrice, purchasedOn, date, unit.usefulLifeMonths, unit.residualPercent),
+      marketReference: unit.referenceAmount !== null && unit.referenceKind && unit.referenceSource && unit.referenceObservedOn ? {
+        amount: unit.referenceAmount.toNumber(), kind: unit.referenceKind, source: unit.referenceSource,
+        ...(unit.referenceUrl ? { sourceUrl: unit.referenceUrl } : {}),
+        observedOn: unit.referenceObservedOn.toISOString().slice(0, 10),
+        stale: +date - +unit.referenceObservedOn > marketFreshnessDays * dayMilliseconds
+      } : null
+    };
+  }
+}

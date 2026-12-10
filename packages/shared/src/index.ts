@@ -95,3 +95,5 @@ export type DeviceHealthAssessment = {
   missing: string[];
   findings: DeviceHealthFinding[];
 };
+
+export * from './hardware'

@@ -55,6 +55,12 @@ export const router = createRouter({
           redirect: '/v2/stores'
         },
         {
+          path: 'v2/hardware-library',
+          name: 'v2-hardware-library',
+          component: () => import('@/views/v2/V2HardwareLibraryView.vue'),
+          meta: { superAdminOnly: true }
+        },
+        {
           path: 'v2/device-monitor',
           name: 'v2-device-monitor',
           component: () => import('@/views/v2/V2DeviceMonitorView.vue'),

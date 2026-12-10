@@ -66,6 +66,10 @@ This is the current business-rule register. New decisions are appended with a da
 - 2026-12-04: The store cost tab opens on the current Asia/Shanghai month. Recurring configurations carry forward while effective, including months without their own configuration rows. Explicitly ended costs stay ended.
 - Current-month cost changes take effect from the start of that month and carry forward into subsequent months. Earlier months retain their versions. An authorized historical correction, including a historical-only addition, applies only to the selected month and does not become a recurring configuration.
 
+## Hardware library
+
+- 2026-12-10: The hardware library has its own MySQL database and procurement records. Store and workstation assignment are deferred. Batch intake accepts multiple hardware categories and models, recording each physical unit independently.
+
 ## Data and crawler integrity
 
 - X Manager raw responses are retained append-only or versioned before normalization and calculation.

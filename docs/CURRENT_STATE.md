@@ -14,6 +14,13 @@ On 2026-12-08, the public application bundle had no Device Operations menu or ro
 - The complete X Manager collector is maintained independently in `kang360970725/DATAN-platform`; this repository consumes its BlueCat Bridge API.
 - Production deployment remains a separately authorized operation; merging code does not authorize deployment.
 
+## Hardware library (deployed 2026-12-10)
+
+- System Management includes a super-admin hardware library. Use single-unit or mixed-model batch intake, browse by type, and find units by model, batch or serial number. A single batch request creates individual numbered unit records. A retry with the same normalized batch number and contents returns the original receipt.
+- The hardware library uses `HARDWARE_DATABASE_URL` and an independent MySQL database, Prisma client and migration ledger. It has no store or workstation relation. The hardware API reports the missing configuration when its database has not been provisioned.
+- Operational depreciation is configurable per unit and uses the Shanghai calendar date, with the calculation isolated from financial ledgers. Manually documented sale comparisons, listing prices and supplier quotes are shown separately. No automatic market feed is configured. Production uses the separately provisioned `bluecat_hardware` schema and an account restricted to its operational reads and writes. The hardware migration ledger contains one migration. The Store ledger remained at 79 and the release preserved 219 existing API methods while adding three authenticated operations. Public HTTPS assets, API health and real database connectivity were verified. No test units were written to production.
+- The checksum-verified rollback archive is `/opt/bluecat-store-system/.release-backups/hardware-library-before.OUCqI2`. Restore `server-main.js`, `web-index.html` and `env.before` to the original runtime paths, then reload `bluecat-store-server`. The separate hardware database can remain in place.
+
 ## Inline cost matrix entry (deployed 2026-12-10)
 
 - The first-column header adds a category draft directly in the table. Each category has an inline add control with the item count beside its name. New rows edit the item name and selected store values together. Monthly fixed costs are the default, and optional pricing settings remain available on the row.

@@ -1,0 +1,71 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../apps/server/node_modules/@bluecat/hardware-prisma"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("HARDWARE_DATABASE_URL")
+}
+
+enum V2HardwareType {
+  MONITOR
+  CPU
+  GPU
+  MEMORY
+  MOTHERBOARD
+  POWER_SUPPLY
+  COOLER
+  CLOUD_PC
+  MONITOR_ARM
+  STORAGE
+  CASE
+  OTHER
+}
+
+enum V2HardwareReferenceKind {
+  SOLD
+  ASKING
+  QUOTE
+}
+
+model V2HardwarePurchaseBatch {
+  id            String           @id @default(cuid())
+  batchNumber   String           @unique @map("batch_number") @db.VarChar(64)
+  purchasedOn   DateTime         @map("purchased_on") @db.Date
+  fingerprint   String           @db.Char(64)
+  unitCount     Int              @map("unit_count")
+  units         V2HardwareUnit[]
+  createdAt     DateTime         @default(now()) @map("created_at")
+  createdBy     String           @map("created_by")
+
+  @@index([purchasedOn])
+  @@map("v2_hardware_purchase_batches")
+}
+
+model V2HardwareUnit {
+  id                   String                   @id @default(cuid())
+  batchId              String                   @map("batch_id")
+  batch                V2HardwarePurchaseBatch  @relation(fields: [batchId], references: [id])
+  position             Int
+  type                 V2HardwareType
+  brand                String?                  @db.VarChar(80)
+  model                String                   @db.VarChar(120)
+  specification        String?                  @db.VarChar(200)
+  unitPrice            Decimal                  @map("unit_price") @db.Decimal(14, 2)
+  usefulLifeMonths     Int                      @map("useful_life_months")
+  residualPercent      Decimal                  @map("residual_percent") @db.Decimal(5, 2)
+  serialNumber         String?                  @map("serial_number") @db.VarChar(120)
+  notes                String?                  @db.VarChar(400)
+  referenceAmount      Decimal?                 @map("reference_amount") @db.Decimal(14, 2)
+  referenceKind        V2HardwareReferenceKind? @map("reference_kind")
+  referenceSource      String?                  @map("reference_source") @db.VarChar(160)
+  referenceUrl         String?                  @map("reference_url") @db.VarChar(500)
+  referenceObservedOn  DateTime?                @map("reference_observed_on") @db.Date
+  updatedAt            DateTime                 @updatedAt @map("updated_at")
+  updatedBy            String                   @map("updated_by")
+
+  @@unique([batchId, position])
+  @@index([type, batchId])
+  @@map("v2_hardware_units")
+}
