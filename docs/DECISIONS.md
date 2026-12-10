@@ -169,6 +169,7 @@ This is the current business-rule register. New decisions are appended with a da
 - Weekly and monthly rankings use valid redemption quantities for Meituan and Douyin separately (top five per platform), counts of offline recharge transactions grouped by actual principal amount (top five amounts), newly activated members attributed to each group-purchase product (top three), and valid package-time redemptions by product (top three).
 - Shared cost maintenance owns item definitions, categories, and deletion. Its matrix applies cell changes to selected stores in one submission. Block removal when any store still has a non-zero effective value, including stores outside the selection, and identify the affected stores. Store-center recurring maintenance edits values only.
 - Recurring cost edits take effect in the current Shanghai month and carry forward until changed. Monthly review remains with the designated operator. Historical corrections retain the existing month-specific process.
+- 2026-12-10: Cost categories may be created and saved before adding any cost item or store value. A category name that matches an existing name after trimming uses the same group. New categories, definitions and selected store values share the cost matrix submit action.
 
 
 ## X Manager report source confirmation (2026-12-09)

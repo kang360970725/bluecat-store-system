@@ -99,9 +99,16 @@ async function run() {
     ...recurring, id: store.id, storeId: store.id, store, effectiveFrom: storeCostMonthStart(matrixMonth)
   }));
   const deletionWrites: unknown[] = [];
+  const savedCategories = new Set<string>();
   const matrixDb = {
     $transaction: async (write: (tx: unknown) => unknown) => write(matrixDb),
     v2Store: { findMany: async () => matrixStores },
+    v2CostCategory: {
+      findMany: async () => [...savedCategories].map((name) => ({ name })),
+      createMany: async ({ data }: { data: { name: string }[] }) => {
+        for (const { name } of data) savedCategories.add(name);
+      }
+    },
     v2CostItemTemplate: { ...empty, updateMany: async () => deletionWrites.push('template') },
     v2StoreCostConfig: {
       findMany: async ({ where }: Prisma.V2StoreCostConfigFindManyArgs) =>
@@ -111,6 +118,14 @@ async function run() {
   };
   const matrixService = new V2MasterDataService(matrixDb as unknown as PrismaService);
   const admin = { ...operator, roles: ['super_admin'] };
+  const emptyMatrix = await matrixService.storeCostMatrix(admin);
+  const categoryOnly = { month: matrixMonth, revision: emptyMatrix.revision, items: [], cells: [], remove: [] };
+  await assert.rejects(matrixService.saveStoreCostMatrix({ ...categoryOnly, categories: [' '] }, admin), /请填写成本分类名称/);
+  const added = await matrixService.saveStoreCostMatrix({ ...categoryOnly, categories: [' 新分类 ', '新分类'] }, admin);
+  assert.deepEqual(added.categories, ['新分类']);
+  assert.notEqual(added.revision, emptyMatrix.revision);
+  assert.deepEqual(added.configs, emptyMatrix.configs, 'an empty category does not create store costs');
+  assert.deepEqual((await matrixService.storeCostMatrix(admin)).categories, ['新分类']);
   const { revision } = await matrixService.storeCostMatrix(admin);
   const removal = { month: matrixMonth, revision, items: [], cells: [{ storeId: 'store', code: 'rent', value: 0 }], remove: ['rent'] };
   await assert.rejects(matrixService.saveStoreCostMatrix({ ...removal, revision: 'stale' }, admin), /配置已变化/);

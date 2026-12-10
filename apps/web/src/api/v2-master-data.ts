@@ -235,6 +235,7 @@ export type CostMatrix = {
   month: string;
   revision: string;
   stores: { id: string; name: string }[];
+  categories?: string[];
   items: CostMatrixItem[];
   configs: Array<Pick<V2StoreArchive['costs'][number], 'code' | 'method' | 'fixedAmount' | 'rate'> & { storeId: string }>;
 };
@@ -242,6 +243,7 @@ export const getCostMatrix = () => request<CostMatrix>('/v2/master-data/store-co
 export const saveCostMatrix = (body: {
   month: string;
   revision: string;
+  categories?: string[];
   items: CostMatrixItem[];
   cells: CostMatrixCell[];
   remove: string[];

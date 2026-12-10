@@ -492,6 +492,9 @@ export class V2CostMatrixCellDto {
 export class SaveV2CostMatrixDto {
   @Matches(/^[a-f0-9]{64}$/) revision!: string;
   @Matches(/^\d{4}-(0[1-9]|1[0-2])$/) month!: string;
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional() @IsArray() @ArrayMaxSize(300) @IsString({ each: true }) @MaxLength(40, { each: true })
+  categories?: string[];
   @IsArray() @ArrayMaxSize(300) @ValidateNested({ each: true }) @Type(() => V2CostMatrixItemDto)
   items!: V2CostMatrixItemDto[];
   @IsArray() @ArrayMaxSize(3000) @ValidateNested({ each: true }) @Type(() => V2CostMatrixCellDto)

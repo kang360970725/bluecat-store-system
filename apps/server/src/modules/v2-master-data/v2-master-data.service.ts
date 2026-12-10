@@ -1609,15 +1609,17 @@ export class V2MasterDataService {
   async storeCostMatrix(user: CurrentUser) {
     this.assertSharedCostAccess(user);
     const month = currentStoreCostMonth();
-    const { stores, items, configs, revision } = await this.readStoreCostMatrix(this.prisma, month);
+    const { stores, categories, items, configs, revision } = await this.readStoreCostMatrix(this.prisma, month);
     const storeIds = new Set(stores.map((store) => store.id));
-    return { month, revision, stores, items: [...items.values()], configs: configs.filter((config) => storeIds.has(config.storeId)) };
+    return { month, revision, stores, categories, items: [...items.values()], configs: configs.filter((config) => storeIds.has(config.storeId)) };
   }
 
   async saveStoreCostMatrix(dto: SaveV2CostMatrixDto, user: CurrentUser) {
     this.assertSharedCostAccess(user);
     if (dto.month !== currentStoreCostMonth())
       throw new BadRequestException('成本月份已变化，请刷新后重试');
+    const categoryNames = [...new Set((dto.categories ?? []).map((name) => name.trim()))];
+    if (categoryNames.includes('')) throw new BadRequestException('请填写成本分类名称');
     const monthStart = storeCostMonthStart(dto.month);
     await this.prisma.$transaction(async (tx) => {
       const { stores, items, configs, revision } = await this.readStoreCostMatrix(tx, dto.month);
@@ -1630,6 +1632,13 @@ export class V2MasterDataService {
       const edited = new Map(dto.cells.map((cell) => [key(cell.storeId, cell.code), cell]));
       if (requested.size !== dto.items.length || edited.size !== dto.cells.length)
         throw new BadRequestException('有重复的成本项或门店单元格');
+
+      if (categoryNames.length) {
+        await tx.v2CostCategory.createMany({
+          data: categoryNames.map((name) => ({ name, createdBy: user.id })),
+          skipDuplicates: true
+        });
+      }
 
       for (const item of requested.values()) {
         const existing = items.get(item.code);
@@ -1747,11 +1756,12 @@ export class V2MasterDataService {
     const start = storeCostMonthStart(month);
     const end = new Date(start);
     end.setUTCMonth(end.getUTCMonth() + 1);
-    const [stores, templates, configs] = await Promise.all([
+    const [stores, categoryRows, templates, configs] = await Promise.all([
       db.v2Store.findMany({
         where: { deletedAt: null, status: { not: 'CLOSED' } },
         select: { id: true, name: true }, orderBy: { name: 'asc' }
       }),
+      db.v2CostCategory.findMany({ select: { name: true }, orderBy: { name: 'asc' } }),
       db.v2CostItemTemplate.findMany({ where: { enabled: true, deletedAt: null } }),
       db.v2StoreCostConfig.findMany({
         where: activeStoreCostWindow(start, end),
@@ -1769,13 +1779,15 @@ export class V2MasterDataService {
       });
       current.set(JSON.stringify([config.storeId, config.code]), config);
     }
+    const categories = categoryRows.map(({ name }) => name);
     const revision = createHash('sha256').update(JSON.stringify([
       month,
       stores.map(({ id }) => id).sort(),
       templates.map(({ id, updatedAt }) => `${id}:${updatedAt}`).sort(),
-      configs.map(({ id, updatedAt }) => `${id}:${updatedAt}`).sort()
+      configs.map(({ id, updatedAt }) => `${id}:${updatedAt}`).sort(),
+      categories
     ])).digest('hex');
-    return { stores, items, configs: [...current.values()], revision };
+    return { stores, categories, items, configs: [...current.values()], revision };
   }
 
   private hasCostValue(config: { fixedAmount: unknown; rate: unknown; formula: unknown }) {

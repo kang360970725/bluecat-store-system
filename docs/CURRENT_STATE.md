@@ -1,6 +1,6 @@
 # Current State
 
-Last updated: 2026-12-09
+Last updated: 2026-12-10
 
 ## Device operations production recovery
 
@@ -13,6 +13,12 @@ On 2026-12-08, the public application bundle had no Device Operations menu or ro
 - Application: Vue 3 web frontend, NestJS API, Prisma/MySQL, Redis.
 - The complete X Manager collector is maintained independently in `kang360970725/DATAN-platform`; this repository consumes its BlueCat Bridge API.
 - Production deployment remains a separately authorized operation; merging code does not authorize deployment.
+
+## Inline cost matrix entry (deployed 2026-12-10)
+
+- The first-column header adds a category draft directly in the table. Each category has an inline add control with the item count beside its name. New rows edit the item name and selected store values together. Monthly fixed costs are the default, and optional pricing settings remain available on the row.
+- The existing save transaction now accepts optional category names and preserves an empty category independently of its cost items. The additive Prisma migration creates one category table. Previous categories remain visible through their existing item definitions. Production applied only `20261210100000_add_v2_cost_categories`, bringing the ledger to 79. The generated Prisma client queried the new table and 16 operating store rows successfully. All 219 API methods were preserved and the public frontend serves the new matrix chunk. No test cost data was written to production.
+- The verified rollback archive is `/opt/bluecat-store-system/.release-backups/inline-cost-categories-before.c7Rbfp`. Restore `server-main.js`, `web-index.html`, the prior schema, and the generated Prisma client at the path in `client-path`, then reload `bluecat-store-server`. The additive table and migration ledger can remain. The archive includes a checksum-verified MySQL dump.
 
 ## Daily traffic alignment and cost matrix readability (deployed 2026-12-09)
 

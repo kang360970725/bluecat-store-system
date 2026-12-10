@@ -1463,6 +1463,14 @@ model V2StoreOperatingProfile {
   @@map("v2_store_operating_profiles")
 }
 
+model V2CostCategory {
+  name      String   @id @db.VarChar(40)
+  createdAt DateTime @default(now()) @map("created_at")
+  createdBy String?  @map("created_by")
+
+  @@map("v2_cost_categories")
+}
+
 model V2CostItemTemplate {
   id               String                  @id @default(cuid())
   name             String

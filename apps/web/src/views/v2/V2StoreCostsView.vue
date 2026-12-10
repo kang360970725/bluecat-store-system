@@ -5,7 +5,6 @@
         <h1>门店成本维护</h1>
         <p v-if="matrix"><strong>{{ matrix.month }}</strong> 生效，后续月份沿用</p>
       </div>
-      <n-button secondary :disabled="!matrix || saving" @click="openItem()">新增成本项</n-button>
     </header>
     <n-alert v-if="error" type="error" :bordered="false">{{ error }}</n-alert>
     <n-spin :show="loading || saving">
@@ -23,14 +22,15 @@
             <n-input v-model:value="search" clearable placeholder="搜索成本名称或分类" />
           </label>
         </div>
-        <n-empty v-if="!groups.size" description="暂无成本项" class="matrix-empty" />
-        <n-empty v-else-if="!visibleGroups.length" description="没有匹配的成本项" class="matrix-empty" />
-        <div v-else class="matrix-scroll" role="region" aria-label="门店成本对比表" tabindex="0">
+        <div class="matrix-scroll" role="region" aria-label="门店成本对比表" tabindex="0">
           <table>
             <thead>
               <tr>
                 <th scope="col" class="item-column">
-                  <div>成本项目</div>
+                  <div class="column-title">
+                    <span>成本项目</span>
+                    <button type="button" class="inline-add" aria-label="新增分类" title="新增分类" :disabled="saving" @click="addCategory">+</button>
+                  </div>
                   <small>{{ visibleItemCount }} 项 · {{ visibleGroups.length }} 类</small>
                 </th>
                 <th v-for="store in visibleStores" :key="store.id" scope="col" class="store-column">{{ store.name }}</th>
@@ -39,10 +39,26 @@
             <tbody v-for="[category, rows] in visibleGroups" :key="category">
               <tr class="category-row">
                 <th scope="rowgroup" class="item-column">
-                  <button type="button" :aria-expanded="categoryExpanded(category)" @click="toggleCategory(category)">
-                    <span class="category-caret" aria-hidden="true">{{ categoryExpanded(category) ? '▾' : '▸' }}</span>
-                    <span>{{ category }}</span><small>{{ rows.length }} 项</small>
-                  </button>
+                  <div class="category-controls">
+                    <button type="button" class="category-toggle" :aria-expanded="categoryExpanded(category)"
+                      :aria-label="draftCategories.has(category) ? '展开或折叠新分类' : undefined"
+                      @click="toggleCategory(category)">
+                      <span class="category-caret" aria-hidden="true">{{ categoryExpanded(category) ? '▾' : '▸' }}</span>
+                      <template v-if="!draftCategories.has(category)">
+                        <span>{{ category }}</span><small>{{ rows.length }} 项</small>
+                      </template>
+                    </button>
+                    <template v-if="draftCategories.has(category)">
+                      <n-input class="category-input" v-model:value="draftCategories.get(category)!.name" size="small" :maxlength="40"
+                        :input-props="{ id: category, 'aria-label': '新分类名称' }" placeholder="分类名称" />
+                      <small>{{ rows.length }} 项</small>
+                    </template>
+                    <button type="button" class="inline-add" :disabled="saving"
+                      :aria-label="'新增成本项 · ' + (draftCategories.get(category)?.name || (draftCategories.has(category) ? '新分类' : category))"
+                      title="在此分类下新增成本项" @click="addItem(category)">+</button>
+                    <button v-if="draftCategories.has(category) && !rows.length" type="button" class="inline-cancel"
+                      aria-label="撤销新增分类" title="撤销新增分类" @click="draftCategories.delete(category)">×</button>
+                  </div>
                 </th>
                 <td v-for="store in visibleStores" :key="store.id" class="store-column" aria-hidden="true"></td>
               </tr>
@@ -50,20 +66,22 @@
                 <tr v-for="row in rows" :key="row.code" class="item-row" :class="{ removed: removed.has(row.code) }">
                   <th scope="row" class="item-column">
                     <div class="item-meta">
-                      <span class="item-name">{{ row.name }}</span>
+                      <n-input v-if="!savedItemCodes.has(row.code)" v-model:value="row.name" size="small" :maxlength="80"
+                        :input-props="{ id: row.code, 'aria-label': '新成本项名称' }" placeholder="成本项名称" />
+                      <span v-else class="item-name">{{ row.name }}</span>
                       <small>{{ removed.has(row.code) ? '待删除' : frequencyLabel(row.frequency) }}</small>
                     </div>
                     <div class="row-actions">
-                      <n-button v-if="!removed.has(row.code)" text size="tiny" @click="openItem(row)">编辑</n-button>
+                      <n-button v-if="!removed.has(row.code)" text size="tiny" @click="openItem(row)">{{ savedItemCodes.has(row.code) ? '编辑' : '计价设置' }}</n-button>
                       <n-button v-if="!removed.has(row.code)" text size="tiny" :disabled="!visibleStores.length || !canEdit(row.method)" @click="openFill(row)">填写选中门店</n-button>
                       <n-button text size="tiny" class="delete-action" :type="removed.has(row.code) ? 'default' : 'error'"
-                        @click="toggleRemove(row)">{{ removed.has(row.code) ? '撤销删除' : '删除' }}</n-button>
+                        @click="toggleRemove(row)">{{ !savedItemCodes.has(row.code) ? '撤销新增' : removed.has(row.code) ? '撤销删除' : '删除' }}</n-button>
                     </div>
                   </th>
                   <td v-for="store in visibleStores" :key="store.id" class="store-column"
                     :class="{ 'changed-cell': cells.has(key(row.code, store.id)) && !removed.has(row.code) }">
                     <n-input-number v-if="canEdit(cellMethod(row, store.id))" size="small"
-                      :value="displayValue(row, store.id)" :aria-label="row.name + ' · ' + store.name"
+                      :value="displayValue(row, store.id)" :aria-label="(row.name || '新成本项') + ' · ' + store.name"
                       :disabled="removed.has(row.code)" :min="0"
                       :max="cellMethod(row, store.id) === 'RATE' ? 100 : 999999999999"
                       :precision="cellMethod(row, store.id) === 'RATE' ? 4 : 2" placeholder="—" :show-button="false"
@@ -74,6 +92,9 @@
                   </td>
                 </tr>
               </template>
+            </tbody>
+            <tbody v-if="!visibleGroups.length">
+              <tr><td class="empty-row" :colspan="visibleStores.length + 1">{{ groups.size ? '没有匹配的成本项' : '暂无成本分类' }}</td></tr>
             </tbody>
           </table>
         </div>
@@ -90,15 +111,15 @@
         <template #extra><n-button secondary @click="loadMatrix">重试</n-button></template>
       </n-empty>
     </n-spin>
-    <n-modal v-model:show="itemModal" preset="card" :title="editingExisting ? '编辑成本项' : '新增成本项'" class="cost-modal">
+    <n-modal v-model:show="itemModal" preset="card" :title="editingExisting ? '编辑成本项' : '计价设置'" class="cost-modal">
       <n-form>
-        <n-form-item label="名称"><n-input v-model:value="itemDraft.name" :maxlength="80" /></n-form-item>
-        <n-form-item label="分类">
+        <n-form-item v-if="editingExisting" label="名称"><n-input v-model:value="itemDraft.name" :maxlength="80" /></n-form-item>
+        <n-form-item v-if="editingExisting" label="分类">
           <n-auto-complete v-model:value="itemDraft.category" :options="categoryOptions" :get-show="() => true"
             :input-props="{ 'aria-label': '分类' }" placeholder="选择已有分类，或输入新分类" blur-after-select />
         </n-form-item>
-        <n-form-item label="计价方式">
-          <n-select v-model:value="itemDraft.method" :disabled="editingExisting" :options="itemMethods" />
+        <n-form-item label="计价方式" :feedback="!editingExisting && draftHasValues ? '清空已填门店值后可修改计价方式' : undefined">
+          <n-select v-model:value="itemDraft.method" :disabled="editingExisting || draftHasValues" :options="itemMethods" />
         </n-form-item>
         <n-form-item label="计价频率">
           <n-select v-model:value="itemDraft.frequency" :disabled="editingExisting || itemDraft.method === 'RATE'" :options="frequencies" />
@@ -114,7 +135,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
 import { NAutoComplete, NInputNumber, useMessage } from 'naive-ui';
 import { NSelect } from '@/components/Select';
 import { getCostMatrix, saveCostMatrix, type CostMatrix, type CostMatrixCell, type CostMatrixItem } from '@/api/v2-master-data';
@@ -127,12 +148,14 @@ const error = ref('');
 const selected = ref<string[]>([]);
 const search = ref('');
 const expandedCategories = ref<string[]>([]);
+const draftCategories = ref(new Map<string, { name: string }>());
 const items = ref(new Map<string, CostMatrixItem>());
 const cells = ref(new Map<string, CostMatrixCell>());
 const removed = ref(new Set<string>());
 const itemModal = ref(false);
 const editingExisting = ref(false);
 const itemDraft = ref<CostMatrixItem>({ code: '', name: '', category: '', method: 'FIXED', frequency: 'MONTHLY' });
+const draftHasValues = computed(() => [...cells.value.values()].some((cell) => cell.code === itemDraft.value.code));
 const fillModal = ref(false);
 const fillItem = ref<CostMatrixItem>();
 const fillValue = ref<number | null>(null);
@@ -149,26 +172,35 @@ const storeOptions = computed(() => matrix.value?.stores.map((store) => ({ label
 const visibleStores = computed(() => matrix.value?.stores.filter((store) => selected.value.includes(store.id)) ?? []);
 const selectedEdits = computed(() => [...cells.value.values()].filter((cell) => selected.value.includes(cell.storeId)));
 const hiddenEditCount = computed(() => cells.value.size - selectedEdits.value.length);
-const pendingCount = computed(() => [...items.value.keys()].filter((code) => !removed.value.has(code)).length +
+const savedItemCodes = computed(() => new Set(matrix.value?.items.map((item) => item.code)));
+const pendingCount = computed(() => draftCategories.value.size + [...items.value.keys()].filter((code) => !removed.value.has(code)).length +
   selectedEdits.value.filter((cell) => !removed.value.has(cell.code)).length + removed.value.size);
 const dirty = computed(() => pendingCount.value > 0);
 const groups = computed(() => {
   const grouped = new Map<string, CostMatrixItem[]>();
   const rows = new Map(matrix.value?.items.map((item) => [item.code, item]));
   for (const [code, item] of items.value) rows.set(code, item);
-  for (const item of [...rows.values()].sort((left, right) => left.name.localeCompare(right.name, 'zh-CN'))) {
+  const existingRows = [...rows.values()].filter((row) => savedItemCodes.value.has(row.code));
+  existingRows.sort((left, right) => left.name.localeCompare(right.name, 'zh-CN'));
+  const newRows = [...rows.values()].filter((row) => !savedItemCodes.value.has(row.code));
+  for (const item of [...existingRows, ...newRows]) {
     const group = grouped.get(item.category) ?? [];
     group.push(item);
     grouped.set(item.category, group);
+  }
+  for (const category of [...(matrix.value?.categories ?? []), ...draftCategories.value.keys()]) {
+    if (!grouped.has(category)) grouped.set(category, []);
   }
   return grouped;
 });
 const visibleGroups = computed(() => {
   const query = search.value.trim().toLowerCase();
   return [...groups.value.entries()]
-    .map(([category, rows]) => [category, rows.filter((row) => !query ||
-      `${row.name} ${category}`.toLowerCase().includes(query))] as const)
-    .filter(([, rows]) => rows.length);
+    .map(([category, rows]) => {
+      const matchesCategory = !query || (draftCategories.value.get(category)?.name ?? category).toLowerCase().includes(query);
+      return [category, matchesCategory ? rows : rows.filter((row) => row.name.toLowerCase().includes(query)), matchesCategory] as const;
+    })
+    .filter(([, rows, matchesCategory]) => matchesCategory || rows.length);
 });
 const visibleItemCount = computed(() => visibleGroups.value.reduce((count, [, rows]) => count + rows.length, 0));
 const frequencyLabel = (value: string) => frequencies.find((entry) => entry.value === value)?.label ?? '';
@@ -182,7 +214,7 @@ function toggleCategory(category: string) {
 }
 
 const categoryOptions = computed(() => [...groups.value.keys()].filter((category) =>
-  category.includes(itemDraft.value.category.trim())
+  !draftCategories.value.has(category) && category.includes(itemDraft.value.category.trim())
 ));
 const key = (code: string, storeId: string) => JSON.stringify([code, storeId]);
 const currentCells = computed(() => new Map(matrix.value?.configs.map((cell) => [key(cell.code, cell.storeId), cell])));
@@ -216,24 +248,46 @@ function newCostCode() {
   return 'cost_' + Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-function openItem(item?: CostMatrixItem) {
-  editingExisting.value = Boolean(item);
-  itemDraft.value = item ? { ...item } : { code: newCostCode(), name: '', category: '', method: 'FIXED', frequency: 'MONTHLY' };
+function expandCategory(category: string) {
+  if (!expandedCategories.value.includes(category)) expandedCategories.value.push(category);
+}
+
+async function addCategory() {
+  const category = newCostCode();
+  search.value = '';
+  draftCategories.value.set(category, { name: '' });
+  expandCategory(category);
+  await nextTick();
+  document.getElementById(category)?.focus();
+}
+
+async function addItem(category: string) {
+  const code = newCostCode();
+  search.value = '';
+  items.value.set(code, { code, category, name: '', method: 'FIXED', frequency: 'MONTHLY' });
+  expandCategory(category);
+  await nextTick();
+  document.getElementById(code)?.focus();
+}
+
+function openItem(item: CostMatrixItem) {
+  editingExisting.value = savedItemCodes.value.has(item.code);
+  itemDraft.value = { ...item };
   itemModal.value = true;
 }
 
 function stageItem() {
   const { code, name, category, method, frequency } = itemDraft.value;
-  if (!name.trim() || !category.trim()) return message.warning('请填写名称和分类');
+  if (editingExisting.value && (!name.trim() || !category.trim())) return message.warning('请填写名称和分类');
   const normalizedCategory = category.trim();
-  items.value.set(code, { code, name: name.trim(), category: normalizedCategory, method, frequency });
-  if (!expandedCategories.value.includes(normalizedCategory)) expandedCategories.value.push(normalizedCategory);
+  items.value.set(code, { code, name: name.trim(), category: normalizedCategory, method, frequency: method === 'RATE' && !editingExisting.value ? 'MONTHLY' : frequency });
+  expandCategory(normalizedCategory);
   itemModal.value = false;
 }
 
 function toggleRemove(item: CostMatrixItem) {
   if (removed.value.delete(item.code)) return;
-  if (matrix.value?.items.some((entry) => entry.code === item.code)) {
+  if (savedItemCodes.value.has(item.code)) {
     removed.value.add(item.code);
   } else {
     items.value.delete(item.code);
@@ -260,6 +314,12 @@ function fillSelected() {
 
 async function save() {
   if (!matrix.value || saving.value) return;
+  const categories = new Map([...draftCategories.value].map(([key, draft]) => [key, draft.name.trim()]));
+  if ([...categories.values()].some((name) => !name)) return message.warning('请填写新增分类名称');
+  const submittedItems = [...items.value.values()].filter((item) => !removed.value.has(item.code)).map((item) => ({
+    ...item, name: item.name.trim(), category: categories.get(item.category) ?? item.category
+  }));
+  if (submittedItems.some((item) => !item.name)) return message.warning('请填写新增成本项名称');
   saving.value = true;
   error.value = '';
   const submitted = selectedEdits.value;
@@ -267,10 +327,13 @@ async function save() {
     matrix.value = await saveCostMatrix({
       month: matrix.value.month,
       revision: matrix.value.revision,
-      items: [...items.value.values()].filter((item) => !removed.value.has(item.code)),
+      categories: [...new Set(categories.values())],
+      items: submittedItems,
       cells: submitted,
       remove: [...removed.value]
     });
+    expandedCategories.value = [...new Set(expandedCategories.value.map((category) => categories.get(category) ?? category))];
+    draftCategories.value.clear();
     items.value.clear();
     for (const cell of submitted) cells.value.delete(key(cell.code, cell.storeId));
     for (const [id, cell] of cells.value) if (removed.value.has(cell.code)) cells.value.delete(id);
@@ -344,12 +407,35 @@ thead th { position: sticky; top: 0; z-index: 2; text-align: center; color: #304
 thead th.item-column { z-index: 3; background: #eef4fb; }
 thead th.store-column { background-color: var(--store-heading); box-shadow: inset 0 3px var(--store-accent); }
 thead small { font-weight: 400; color: #63768d; }
+.column-title { display: flex; align-items: center; gap: 8px; }
 .category-row th { padding: 0; background: #f5f8fc; }
 .category-row .store-column { background-color: color-mix(in srgb, var(--store-surface) 72%, #fff); }
-.category-row button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 46px; padding: 9px 12px; text-align: left; color: #234764; cursor: pointer; }
-.category-row button:hover { background: #edf4fd; }
-.category-row small { color: #607790; font-weight: 400; margin-left: auto; white-space: nowrap; }
+.category-controls { display: flex; align-items: center; gap: 5px; min-height: 46px; padding: 5px 8px; }
+.category-toggle { display: flex; align-items: center; gap: 5px; min-width: 0; padding: 3px; text-align: left; color: #234764; cursor: pointer; }
+.category-toggle span { overflow-wrap: anywhere; }
+.category-controls small { color: #607790; font-weight: 400; white-space: nowrap; }
 .category-caret { color: #2878ce; font-size: 15px; }
+.category-input { min-width: 0; flex: 1; }
+.inline-add, .inline-cancel {
+  display: inline-grid;
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: 5px;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+.inline-add { color: #1d5f9e; background: #e0edf9; }
+.inline-cancel { color: #63768d; }
+.inline-add:hover, .inline-cancel:hover { background: #d4e5f7; }
+.inline-add:focus-visible, .inline-cancel:focus-visible, .category-toggle:focus-visible {
+  outline: 2px solid #2878ce;
+  outline-offset: 1px;
+}
+.inline-add:disabled { opacity: .55; cursor: default; }
+.empty-row { padding: 16px; color: #63768d; }
 .item-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 5px; }
 .item-name { min-width: 0; font-weight: 630; overflow-wrap: anywhere; }
 .item-meta small, .readonly-cost { color: #667d94; font-size: 12px; font-weight: 420; white-space: nowrap; }
