@@ -165,7 +165,7 @@ function resetFilters() {
 
 function purchaseSaved(saved: { batchNumber: string; unitCount: number; replayed: boolean }) {
   entryMode.value = null;
-  messages.success(saved.replayed ? `批次 ${saved.batchNumber} 已登记` : `已登记 ${saved.unitCount} 件硬件`);
+  messages.success(saved.replayed ? `批次 ${saved.batchNumber} 已登记` : `已登记 ${saved.unitCount} 件硬件 · 批次 ${saved.batchNumber}`);
   selectedType.value = undefined;
   searchInput.value = saved.batchNumber;
   search();

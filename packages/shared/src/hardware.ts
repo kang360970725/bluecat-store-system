@@ -33,7 +33,8 @@ export type HardwarePurchaseLine = {
 };
 
 export type HardwarePurchaseInput = {
-  batchNumber: string;
+  batchNumber?: string;
+  submissionId?: string;
   purchasedOn: string;
   lines: HardwarePurchaseLine[];
 };

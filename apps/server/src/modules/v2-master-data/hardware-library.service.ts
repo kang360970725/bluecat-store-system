@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException,
   ServiceUnavailableException, type OnModuleDestroy
@@ -80,10 +80,12 @@ export class HardwareLibraryService implements OnModuleDestroy {
 
   async createPurchase(dto: CreateHardwarePurchaseDto, user: CurrentUser) {
     const db = this.database(user);
-    const batchNumber = dto.batchNumber.trim().toUpperCase();
-    if (!batchNumber || batchNumber.length > 64 || /[\u0000-\u001f\u007f]/u.test(batchNumber))
-      throw new BadRequestException('请填写有效的采购批次编号');
     const purchasedOn = checkedDate(dto.purchasedOn, shanghaiDate.format(new Date()), '采购日期');
+    const manualNumber = dto.batchNumber?.trim().toUpperCase();
+    if (manualNumber && (manualNumber.length > 64 || /[\u0000-\u001f\u007f]/u.test(manualNumber)))
+      throw new BadRequestException('请填写有效的采购批次编号');
+    const suffix = (dto.submissionId ?? randomUUID()).replace(/-/g, '').slice(0, 16).toUpperCase();
+    const batchNumber = manualNumber || `HW-${dto.purchasedOn.replace(/-/g, '')}-${suffix}`;
     const unitCount = dto.lines.reduce((total, line) => total + line.quantity, 0);
     if (unitCount < 1 || unitCount > hardwareBatchLimit)
       throw new BadRequestException(`每个采购批次最多登记 ${hardwareBatchLimit} 件硬件`);

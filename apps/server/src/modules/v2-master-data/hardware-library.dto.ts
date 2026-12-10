@@ -1,7 +1,7 @@
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsNumber, IsOptional, IsString,
-  IsUrl, Matches, Max, MaxLength, Min, ValidateNested
+  IsUrl, IsUUID, Matches, Max, MaxLength, Min, ValidateNested
 } from 'class-validator';
 import { V2HardwareReferenceKind, V2HardwareType } from '@bluecat/hardware-prisma';
 
@@ -32,7 +32,8 @@ export class HardwarePurchaseLineDto extends HardwareValuationDto {
 }
 
 export class CreateHardwarePurchaseDto {
-  @IsString() @MaxLength(64) batchNumber!: string;
+  @IsOptional() @IsString() @MaxLength(64) batchNumber?: string;
+  @IsOptional() @IsUUID('4') submissionId?: string;
   @Matches(dateOnly) purchasedOn!: string;
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100)
   @ValidateNested({ each: true }) @Type(() => HardwarePurchaseLineDto)

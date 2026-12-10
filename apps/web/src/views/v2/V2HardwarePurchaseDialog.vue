@@ -5,7 +5,7 @@
     <form id="hardware-purchase-form" @submit.prevent="save">
       <div class="purchase-summary">
         <label>采购批次编号
-          <n-input v-model:value="batchNumber" :maxlength="64" placeholder="输入采购单或批次编号" :input-props="{ 'aria-label': '采购批次编号' }" />
+          <n-input v-model:value="batchNumber" :maxlength="64" placeholder="留空自动生成" :input-props="{ 'aria-label': '采购批次编号' }" />
         </label>
         <label>采购日期
           <input v-model="purchasedOn" aria-label="采购日期" class="native-date" type="date" :max="today" required />
@@ -63,6 +63,7 @@ import { createHardwarePurchase } from '@/api/v2-hardware-library';
 const props = defineProps<{ batch: boolean; today: string; initialType?: HardwareType }>();
 const emit = defineEmits<{ close: []; saved: [result: { batchNumber: string; unitCount: number; replayed: boolean }] }>();
 const batchNumber = ref('');
+const submissionId = crypto.randomUUID();
 const purchasedOn = ref(props.today);
 const error = ref('');
 const saving = ref(false);
@@ -89,8 +90,8 @@ const addLine = () => lines.value.push(blank());
 async function save() {
   if (saving.value) return;
   error.value = '';
-  if (!batchNumber.value.trim() || !purchasedOn.value) {
-    error.value = '请填写采购批次编号和采购日期';
+  if (!purchasedOn.value) {
+    error.value = '请填写采购日期';
     return;
   }
   if (count.value > HARDWARE_BATCH_LIMIT) {
@@ -114,7 +115,7 @@ async function save() {
   saving.value = true;
   try {
     emit('saved', await createHardwarePurchase({
-      batchNumber: batchNumber.value.trim(), purchasedOn: purchasedOn.value, lines: input
+      batchNumber: batchNumber.value.trim() || undefined, submissionId, purchasedOn: purchasedOn.value, lines: input
     }));
   } catch (caught) {
     error.value = caught instanceof Error ? caught.message : '入库失败，请重试';
