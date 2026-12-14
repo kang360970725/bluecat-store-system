@@ -387,6 +387,16 @@ const dispatchTimeRequired = computed(() =>
   !editingSchedule.value || cadence.value !== editingSchedule.value.cadence
 );
 const dispatchTime = computed(() => due.value ? new Date(due.value + '+08:00') : undefined);
+
+function openDispatchTimePicker(event: MouseEvent) {
+  const input = event.currentTarget as HTMLInputElement;
+  try {
+    input.showPicker?.();
+  } catch {
+    // Browsers that restrict programmatic opening can still use the native control.
+  }
+}
+
 const dispatchPreviewTime = computed(() => {
   const model = editingSchedule.value;
   if (!model) return null;
@@ -1507,6 +1517,7 @@ onUnmounted(() => {
             :data-dispatch-invalid="showDispatchErrors && Boolean(dispatchErrors.due)"
             aria-describedby="task-dispatch-time-help"
             :disabled="busy"
+            @click="openDispatchTimePicker"
           />
           <p v-if="showDispatchErrors && dispatchErrors.due" class="dispatch-field-error" role="alert">{{ dispatchErrors.due }}</p>
           <p id="task-dispatch-time-help" v-if="editingSchedule">
@@ -2238,7 +2249,8 @@ onUnmounted(() => {
 .dispatch-time-label span { font-size: 0.82rem; font-weight: 400; color: #516579; }
 .dispatch-time-input {
   box-sizing: border-box;
-  width: 100%;
+  width: min(100%, 21rem);
+  min-width: 0;
   min-height: 48px;
   border: 1px solid #acbfd0;
   border-radius: 8px;
@@ -2247,6 +2259,7 @@ onUnmounted(() => {
   color: inherit;
   font: inherit;
 }
+.dispatch-time-input:enabled { cursor: pointer; }
 .dispatch-time-input:focus-visible { outline: 2px solid #1671d9; outline-offset: 2px; }
 .dispatch-time-input[aria-invalid="true"] { border-color: #c4384d; }
 .dispatch-field-error { margin: 0; color: #b4233b; font-size: 0.875rem; }
