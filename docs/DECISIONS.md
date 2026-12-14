@@ -205,3 +205,5 @@ This is the current business-rule register. New decisions are appended with a da
 - 线上新会员是新到店会员中首笔正数本金来自线上团购核销的子集。首充必须在首次上机前或同一时刻。赠送、无法确认、并列首充和晚于首次上机的充值均不用于来源归因。日表显示已核实人数和待核实提示。
 - 周月报按团购实际激活的去重会员人数取前三。核销需要同店、同会员 ID、同平台且唯一有效订单。Store 的刷单标记照常生效。缺日期时暂不展示排行，日期齐全但部分来源未明时仅展示已核实商品，并提示覆盖范围。
 - 本次 Bridge 以北京时间自然日提供本店数据，交班日报的会员栏沿用自然日口径并明示。上线启用日期以前开卡的会员与跨店历史不在本版本核验范围。
+
+- The employee mini-program signs into its existing WeChat binding automatically. First binding requires employee credentials. Each WeChat identity and each employee account can have one active binding. Rebinding requires a confirmed unlink by the original WeChat and invalidates its binding-derived session. The acceptance account picker is removed from the mini-program.

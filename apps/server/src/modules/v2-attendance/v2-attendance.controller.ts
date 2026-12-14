@@ -241,6 +241,13 @@ export class V2AttendanceController {
     return this.attendance.bind(user.id, body.password, body.wechatCode);
   }
 
+  @Post('wechat/unbind')
+  @Header('Cache-Control', 'no-store')
+  @UseGuards(JwtAuthGuard)
+  unbindWechat(@CurrentUserInfo() user: CurrentUser, @Body() body: WechatDto) {
+    return this.attendance.unbindWechat(user.id, user.wechatBoundAt, body.wechatCode);
+  }
+
   @Post('wechat/session')
   @Header('Cache-Control', 'no-store')
   openWechatSession(@Body() body: WechatDto) {

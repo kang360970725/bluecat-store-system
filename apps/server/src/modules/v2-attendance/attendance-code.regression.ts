@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { ConfigService } from '@nestjs/config';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
+import { hash } from 'bcryptjs';
 import type { PrismaService } from '../../database/prisma.service';
 import type { AuthService } from '../auth/auth.service';
 import { isClockInTime, normalizeBssid } from './attendance-code';
@@ -83,7 +84,59 @@ async function checkTestAttendance() {
   ]);
 }
 
-void checkTestAttendance().catch((error) => {
+async function checkWechatRebinding() {
+  type Binding = { accountId: string; subject: string; createdAt: Date };
+  const bindings = new Map<string, Binding>();
+  let version = 0;
+  const password = 'employee-fixture';
+  const passwordHash = await hash(password, 4);
+  const db = {
+    v2AttendanceSettings: { findUnique: async () => null },
+    v2Account: { findFirst: async () => ({ passwordHash }) },
+    v2AttendanceWechatBinding: {
+      create: async ({ data }: { data: Omit<Binding, 'createdAt'> }) => {
+        if (bindings.has(data.accountId) || [...bindings.values()].some((row) => row.subject === data.subject))
+          throw new Prisma.PrismaClientKnownRequestError('Duplicate binding', { code: 'P2002', clientVersion: 'fixture' });
+        bindings.set(data.accountId, { ...data, createdAt: new Date(++version) });
+      },
+      findUnique: async ({ where }: { where: { accountId?: string; subject?: string } }) =>
+        where.accountId ? bindings.get(where.accountId) : [...bindings.values()].find((row) => row.subject === where.subject),
+      deleteMany: async ({ where }: { where: Binding }) => {
+        const row = bindings.get(where.accountId);
+        if (row?.subject !== where.subject || row.createdAt.getTime() !== where.createdAt.getTime())
+          return { count: 0 };
+        return { count: bindings.delete(where.accountId) ? 1 : 0 };
+      }
+    }
+  };
+  const service = new V2AttendanceService(db as unknown as PrismaService, new ConfigService({
+    ATTENDANCE_WECHAT_APP_ID: 'fixture-app', ATTENDANCE_WECHAT_APP_SECRET: 'fixture-secret'
+  }), {
+    openWechatSession: async (accountId: string, wechatBoundAt: string) => ({ accountId, wechatBoundAt })
+  } as unknown as AuthService);
+  const fetch = globalThis.fetch;
+  globalThis.fetch = async (url) => Response.json({ openid: new URL(String(url)).searchParams.get('js_code') });
+  try {
+    await assert.rejects(service.openWechatSession('original-wechat'), /请先绑定/);
+    await service.bind('employee', password, 'original-wechat');
+    const oldVersion = bindings.get('employee')!.createdAt.toISOString();
+    assert.deepEqual(await service.openWechatSession('original-wechat'), { accountId: 'employee', wechatBoundAt: oldVersion });
+    await assert.rejects(service.bind('employee', password, 'new-wechat'), /原微信小程序确认解绑/);
+    await assert.rejects(service.bind('other-employee', password, 'original-wechat'), /其他员工账号/);
+    await assert.rejects(service.unbindWechat('employee', undefined, 'original-wechat'), /原绑定微信/);
+    await assert.rejects(service.unbindWechat('employee', oldVersion, 'new-wechat'), /原绑定微信/);
+    assert.deepEqual(await service.unbindWechat('employee', oldVersion, 'original-wechat'), { bound: false });
+    await assert.rejects(service.openWechatSession('original-wechat'), /请先绑定/);
+    await service.bind('employee', password, 'new-wechat');
+    await assert.rejects(service.unbindWechat('employee', oldVersion, 'new-wechat'), /原绑定微信/);
+    assert.equal(bindings.size, 1);
+    assert.notEqual(bindings.get('employee')?.createdAt.toISOString(), oldVersion);
+  } finally {
+    globalThis.fetch = fetch;
+  }
+}
+
+void checkTestAttendance().then(checkWechatRebinding).catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });
