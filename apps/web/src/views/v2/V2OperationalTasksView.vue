@@ -356,12 +356,26 @@ const removeChecklistItem = (id: string) => {
     (item) => item.id !== id
   );
 };
-const options = computed(() =>
+const targetCategory = ref<'all' | 'management' | 'positions'>('all');
+const targetOptions = computed(() =>
   visibleTargets.value.map((target) => ({
     value: targetValue(target),
-    label: `${target.storeName} · ${target.targetName}`
+    label: `${target.storeName} · ${target.targetName}`,
+    managementGroup: target.targetKey.startsWith('group:')
   }))
 );
+const managementTargetOptions = computed(() => targetOptions.value.filter((option) => option.managementGroup));
+const positionTargetOptions = computed(() => targetOptions.value.filter((option) => !option.managementGroup));
+const options = computed(() => {
+  if (targetCategory.value === 'management') return managementTargetOptions.value;
+  if (targetCategory.value === 'positions') return positionTargetOptions.value;
+  return [
+    { type: 'group' as const, key: 'management', label: '门店管理组', children: managementTargetOptions.value },
+    { type: 'group' as const, key: 'positions', label: '其他岗位', children: positionTargetOptions.value }
+  ].filter((group) => group.children.length);
+});
+const targetFallbackOption = (value: string | number) =>
+  targetOptions.value.find((option) => option.value === value) ?? { value, label: '原执行目标已失效，请重新选择' };
 const selectedScheduleTarget = computed({
   get: () => selected.value[0] ?? null,
   set: (target: string | null) => { selected.value = target ? [target] : []; }
@@ -776,6 +790,7 @@ function submitPublish(endpoint: 'schedules' | 'dispatch', payload: object) {
 }
 
 function resetDispatchForm() {
+  targetCategory.value = 'all';
   showDispatchErrors.value = false;
   dispatchAttempt.value = undefined;
   title.value = '';
@@ -798,6 +813,7 @@ function cancelScheduleEdit() {
 }
 
 function loadScheduleForm(schedule: Schedule, copy = false) {
+  targetCategory.value = schedule.targetKey.startsWith('group:') ? 'management' : 'positions';
   showDispatchErrors.value = false;
   clearReferences();
   sourceTask.value = undefined;
@@ -989,6 +1005,7 @@ function act(task: Task, action: 'claim' | 'submit' | 'complete') {
 }
 
 function startRectification(task: Task, index?: number) {
+  targetCategory.value = 'all';
   showDispatchErrors.value = false;
   clearReferences();
   editingSchedule.value = undefined;
@@ -1418,30 +1435,42 @@ onUnmounted(() => {
           :options="cadenceOptions"
           :disabled="busy"
         />
-        <strong>任务执行门店与岗位</strong>
+        <div class="space-y-2">
+          <strong class="block">任务执行门店与岗位</strong>
+          <n-radio-group v-model:value="targetCategory" aria-label="筛选执行目标" :disabled="busy">
+            <n-radio-button value="all">全部执行目标</n-radio-button>
+            <n-radio-button value="management">门店管理组</n-radio-button>
+            <n-radio-button value="positions">其他岗位</n-radio-button>
+          </n-radio-group>
+        </div>
         <n-select
           v-if="editingSchedule"
           v-model:value="selectedScheduleTarget"
           :options="options"
+          :fallback-option="targetFallbackOption"
           clearable
           filterable
           :status="showDispatchErrors && dispatchErrors.targets ? 'error' : undefined"
           :data-dispatch-invalid="showDispatchErrors && Boolean(dispatchErrors.targets)"
-          placeholder="选择一个门店岗位或管理组"
+          :placeholder="targetCategory === 'management' ? '按门店搜索管理组' : '选择一个门店岗位或管理组'"
           :disabled="busy"
         />
         <n-select
           v-else
           v-model:value="selected"
           :options="options"
+          :fallback-option="targetFallbackOption"
           multiple
           filterable
           :max-tag-count="4"
           :status="showDispatchErrors && dispatchErrors.targets ? 'error' : undefined"
           :data-dispatch-invalid="showDispatchErrors && Boolean(dispatchErrors.targets)"
-          placeholder="任务执行门店与岗位（每组生成一项任务）"
+          :placeholder="targetCategory === 'management' ? '按门店搜索并添加管理组' : '按门店或岗位搜索'"
           :disabled="busy"
         />
+        <p v-if="targetCategory === 'management' && !managementTargetOptions.length">
+          当前范围内没有可选的门店管理组，请先维护本店执行组。
+        </p>
         <p v-if="showDispatchErrors && dispatchErrors.targets" class="dispatch-field-error" role="alert">{{ dispatchErrors.targets }}</p>
         <p>
           可选择门店岗位或门店管理组；同一执行组只需一人提交，系统自动记录实际完成人。
