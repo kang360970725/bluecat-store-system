@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { NBadge, NInputNumber } from 'naive-ui';
 import { NSelect } from '@/components/Select';
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { API_BASE_URL, request } from '@/api/http';
 import { useAuthStore } from '@/stores/auth';
 import { browserUuid } from '@/utils/uuid';
@@ -299,6 +299,8 @@ const schedules = ref<Schedule[]>([]);
 const reminders = ref<Reminder[]>([]);
 const recurring = computed(() => cadence.value !== 'ONCE' && !sourceTask.value);
 const dispatchAttempt = ref<{ id: string; signature: string }>();
+const showDispatchErrors = ref(false);
+const dispatchForm = ref<HTMLFormElement>();
 const selectedTask = ref<Task>();
 const editingSchedule = ref<Schedule>();
 const sourceTask = ref<Task>();
@@ -360,6 +362,42 @@ const options = computed(() =>
     label: `${target.storeName} · ${target.targetName}`
   }))
 );
+const selectedScheduleTarget = computed({
+  get: () => selected.value[0] ?? null,
+  set: (target: string | null) => { selected.value = target ? [target] : []; }
+});
+const dispatchTargets = computed(() =>
+  visibleTargets.value.filter((target) => selected.value.includes(targetValue(target)))
+);
+const dispatchTimeRequired = computed(() =>
+  !editingSchedule.value || cadence.value !== editingSchedule.value.cadence
+);
+const dispatchTime = computed(() => due.value ? new Date(due.value + '+08:00') : undefined);
+const dispatchPreviewTime = computed(() => {
+  const model = editingSchedule.value;
+  if (!model) return null;
+  const preview = dispatchTime.value ?? (!dispatchTimeRequired.value ? new Date(model.nextRunAt) : undefined);
+  return preview && Number.isFinite(preview.getTime()) ? time.format(preview) : null;
+});
+const dispatchErrors = computed(() => {
+  const targetCount = dispatchTargets.value.length;
+  const timeValue = dispatchTime.value;
+  return {
+    title: title.value.trim() ? '' : '请填写任务名称',
+    description: description.value.trim() ? '' : '请填写整单说明',
+    targets: !targetCount ? '请选择任务执行门店和岗位'
+      : editingSchedule.value && targetCount !== 1 ? '一个循环模板只能选择一个执行目标'
+      : targetCount !== selected.value.length ? '部分执行目标已失效，请重新选择'
+      : targetCount > 50 ? '每批最多选择 50 个执行目标' : '',
+    due: !timeValue && dispatchTimeRequired.value ? '请选择派发时间或截止时间'
+      : timeValue && !Number.isFinite(timeValue.getTime()) ? '请输入有效的日期和时间'
+      : timeValue && timeValue <= new Date(taskClock.value) ? '请选择晚于当前时间的日期和时间' : '',
+    dueHours: recurring.value && (dueHours.value === null || !Number.isInteger(dueHours.value) || dueHours.value < 1 || dueHours.value > 168)
+      ? '请填写 1 到 168 小时的完成时限' : '',
+    checklist: checklistDrafts.value.some((item) => !item.label.trim())
+      ? '请填写标红的任务项，或删除空项' : ''
+  };
+});
 const selectedStoreKey = computed(() =>
   [
     ...new Set(
@@ -383,6 +421,7 @@ const ccOptions = computed(() =>
   }))
 );
 let ccLoadSequence = 0;
+let pendingCcOptions: Promise<void> | undefined;
 
 async function loadCcOptions(storeIds: string) {
   const sequence = ++ccLoadSequence;
@@ -411,7 +450,7 @@ async function loadCcOptions(storeIds: string) {
   }
 }
 
-watch(selectedStoreKey, (storeIds) => void loadCcOptions(storeIds));
+watch(selectedStoreKey, (storeIds) => { pendingCcOptions = loadCcOptions(storeIds); });
 const taskClock = ref(Date.now());
 const isExpired = (task: Task) => new Date(task.dueAt).getTime() <= taskClock.value;
 const statusText = (task: Task) => {
@@ -610,18 +649,19 @@ async function run(action: () => Promise<void>) {
   }
 }
 
-function dispatch() {
-  if (
-    !title.value.trim() ||
-    !description.value.trim() ||
-    (!due.value && !editingSchedule.value) ||
-    !selected.value.length || referenceError.value
-  )
+async function dispatch() {
+  if (busy.value) return;
+  showDispatchErrors.value = true;
+  taskClock.value = Date.now();
+  if (referenceError.value || Object.values(dispatchErrors.value).some(Boolean)) {
+    await nextTick();
+    const firstInvalid = dispatchForm.value?.querySelector<HTMLElement>('[data-dispatch-invalid="true"]');
+    firstInvalid?.scrollIntoView({ block: 'center' });
     return;
+  }
   void run(async () => {
-    const formTargets = visibleTargets.value
-      .filter((target) => selected.value.includes(targetValue(target)))
-      .map(({ storeId, targetKey }) => ({ storeId, targetKey }));
+    await pendingCcOptions;
+    const formTargets = dispatchTargets.value.map(({ storeId, targetKey }) => ({ storeId, targetKey }));
     const formTitle = title.value.trim();
     const formCategory = category.value.trim() || undefined;
     const formCcUsernames = [...new Set(ccUsernames.value)];
@@ -629,10 +669,6 @@ function dispatch() {
     const checklist = checklistDrafts.value.map((item) => ({
       ...item, label: item.label.trim()
     }));
-    const emptyItem = checklist.findIndex((item) => !item.label);
-    if (emptyItem !== -1) {
-      throw new Error(`请填写任务项 ${emptyItem + 1} 的内容，或删除该项`);
-    }
     if (
       checklist.length > 20 ||
       checklist.some((item) => item.label.length > 120) ||
@@ -643,7 +679,7 @@ function dispatch() {
         '最多 20 个检查项、其中拍照项最多 12 个，名称不能重复且不超过 120 字'
       );
     }
-    const time = due.value ? new Date(due.value + '+08:00').toISOString() : undefined;
+    const time = dispatchTime.value?.toISOString();
     const cadenceValue = cadence.value;
     const isRecurring = cadenceValue !== 'ONCE' && !sourceTask.value;
     if (isRecurring && (!formTargets.length || !dueHours.value)) {
@@ -740,6 +776,7 @@ function submitPublish(endpoint: 'schedules' | 'dispatch', payload: object) {
 }
 
 function resetDispatchForm() {
+  showDispatchErrors.value = false;
   dispatchAttempt.value = undefined;
   title.value = '';
   clearReferences();
@@ -761,6 +798,7 @@ function cancelScheduleEdit() {
 }
 
 function loadScheduleForm(schedule: Schedule, copy = false) {
+  showDispatchErrors.value = false;
   clearReferences();
   sourceTask.value = undefined;
   editingSchedule.value = copy ? undefined : schedule;
@@ -951,6 +989,7 @@ function act(task: Task, action: 'claim' | 'submit' | 'complete') {
 }
 
 function startRectification(task: Task, index?: number) {
+  showDispatchErrors.value = false;
   clearReferences();
   editingSchedule.value = undefined;
   sourceItemIndex.value = index;
@@ -1293,7 +1332,7 @@ onUnmounted(() => {
         <n-button v-if="canManage" size="small" :disabled="busy" @click="activeSection = 'settings'">维护门店执行组</n-button>
         <n-button size="small" :disabled="busy" @click="cancelScheduleEdit">取消编辑</n-button>
       </n-space>
-      <form class="space-y-3" @submit.prevent="dispatch">
+      <form ref="dispatchForm" class="space-y-3" novalidate @submit.prevent="dispatch">
         <label class="block">
           任务类型（选填）
           <input
@@ -1316,15 +1355,21 @@ onUnmounted(() => {
           v-model:value="title"
           maxlength="120"
           placeholder="任务名称"
+          :status="showDispatchErrors && dispatchErrors.title ? 'error' : undefined"
+          :data-dispatch-invalid="showDispatchErrors && Boolean(dispatchErrors.title)"
           :disabled="busy"
         />
+        <p v-if="showDispatchErrors && dispatchErrors.title" class="dispatch-field-error" role="alert">{{ dispatchErrors.title }}</p>
         <n-input
           v-model:value="description"
           type="textarea"
           maxlength="3000"
           placeholder="整单说明，例如巡店范围或统一要求"
+          :status="showDispatchErrors && dispatchErrors.description ? 'error' : undefined"
+          :data-dispatch-invalid="showDispatchErrors && Boolean(dispatchErrors.description)"
           :disabled="busy"
         />
+        <p v-if="showDispatchErrors && dispatchErrors.description" class="dispatch-field-error" role="alert">{{ dispatchErrors.description }}</p>
         <label v-if="!editingSchedule" class="block">
           参考图片（选填，最多 3 张，单张不超过 5 MB）
           <input ref="referenceInput" type="file" class="block mt-1" multiple
@@ -1343,10 +1388,13 @@ onUnmounted(() => {
               添加任务项
             </n-button>
           </div>
+          <p v-if="showDispatchErrors && dispatchErrors.checklist" class="dispatch-field-error" role="alert">{{ dispatchErrors.checklist }}</p>
           <div v-for="(item, index) in checklistDrafts" :key="item.id"
             class="grid min-w-0 gap-2 rounded border p-2 md:grid-cols-[minmax(0,1fr)_auto]">
             <n-input v-model:value="item.label" :placeholder="`任务项 ${index + 1}，例如检查收银台`"
-              :aria-label="`任务项 ${index + 1} 内容`" maxlength="120" :disabled="busy" />
+              :aria-label="`任务项 ${index + 1} 内容`" maxlength="120"
+              :status="showDispatchErrors && !item.label.trim() ? 'error' : undefined"
+              :data-dispatch-invalid="showDispatchErrors && !item.label.trim()" :disabled="busy" />
             <div class="flex flex-wrap items-center gap-2">
               <n-radio-group v-model:value="item.mode" :aria-label="`任务项 ${index + 1} 完成方式`" :disabled="busy">
                 <n-radio-button value="CONFIRM">直接确认</n-radio-button>
@@ -1372,14 +1420,29 @@ onUnmounted(() => {
         />
         <strong>任务执行门店与岗位</strong>
         <n-select
+          v-if="editingSchedule"
+          v-model:value="selectedScheduleTarget"
+          :options="options"
+          clearable
+          filterable
+          :status="showDispatchErrors && dispatchErrors.targets ? 'error' : undefined"
+          :data-dispatch-invalid="showDispatchErrors && Boolean(dispatchErrors.targets)"
+          placeholder="选择一个门店岗位或管理组"
+          :disabled="busy"
+        />
+        <n-select
+          v-else
           v-model:value="selected"
           :options="options"
           multiple
           filterable
           :max-tag-count="4"
+          :status="showDispatchErrors && dispatchErrors.targets ? 'error' : undefined"
+          :data-dispatch-invalid="showDispatchErrors && Boolean(dispatchErrors.targets)"
           placeholder="任务执行门店与岗位（每组生成一项任务）"
           :disabled="busy"
         />
+        <p v-if="showDispatchErrors && dispatchErrors.targets" class="dispatch-field-error" role="alert">{{ dispatchErrors.targets }}</p>
         <p>
           可选择门店岗位或门店管理组；同一执行组只需一人提交，系统自动记录实际完成人。
         </p>
@@ -1403,35 +1466,44 @@ onUnmounted(() => {
         <n-alert v-if="ccError" type="error" :bordered="false">{{
           ccError
         }}</n-alert>
-        <label>
-          {{ editingSchedule ? '调整下次派发时间（选填）' : recurring ? '首次派发时间' : '截止时间' }}（北京时间）
-          <input
-            v-model="due"
+        <section class="dispatch-schedule">
+          <label for="task-dispatch-time" class="dispatch-time-label">
+            {{ editingSchedule ? '调整下次派发时间' : recurring ? '首次派发时间' : '截止时间' }}
+            <span>北京时间 · {{ dispatchTimeRequired ? '必填' : '选填' }}</span>
+          </label>
+          <input id="task-dispatch-time" v-model="due" class="dispatch-time-input"
             type="datetime-local"
-            :required="!editingSchedule || cadence !== editingSchedule.cadence"
+            :aria-required="dispatchTimeRequired"
+            :aria-invalid="showDispatchErrors && Boolean(dispatchErrors.due)"
+            :data-dispatch-invalid="showDispatchErrors && Boolean(dispatchErrors.due)"
+            aria-describedby="task-dispatch-time-help"
             :disabled="busy"
           />
-        </label>
-        <label v-if="recurring">
-          每次任务的完成时限（小时）
-          <n-input-number
-            v-model:value="dueHours"
-            :min="1"
-            :max="168"
-            :precision="0"
-            :disabled="busy"
-          />
-        </label>
-        <p v-if="editingSchedule">
-          保存后预计下次派发 {{ time.format(new Date(due ? due + '+08:00' : editingSchedule.nextRunAt)) }}，
-          {{ selected.length === 1 ? options.find((option) => option.value === selected[0])?.label : '请选择一个执行目标' }}，
-          {{ dueHours }} 小时内完成。{{ editingSchedule.enabled ? '' : '模板当前暂停。' }}
-        </p>
-        <p v-else-if="recurring">
+          <p v-if="showDispatchErrors && dispatchErrors.due" class="dispatch-field-error" role="alert">{{ dispatchErrors.due }}</p>
+          <p id="task-dispatch-time-help" v-if="editingSchedule">
+            {{ dispatchTimeRequired ? '已调整循环周期，请指定下次派发时间。' : '留空沿用原派发时间。' }}
+            <template v-if="dispatchPreviewTime">预计下次派发 {{ dispatchPreviewTime }}。</template>
+            {{ editingSchedule.enabled ? '' : '模板当前暂停。' }}
+          </p>
+          <label v-if="recurring" class="dispatch-time-label">
+            每次任务的完成时限（小时）
+            <n-input-number
+              v-model:value="dueHours"
+              :min="1"
+              :max="168"
+              :precision="0"
+              :status="showDispatchErrors && dispatchErrors.dueHours ? 'error' : undefined"
+              :data-dispatch-invalid="showDispatchErrors && Boolean(dispatchErrors.dueHours)"
+              :disabled="busy"
+            />
+          </label>
+          <p v-if="showDispatchErrors && dispatchErrors.dueHours" class="dispatch-field-error" role="alert">{{ dispatchErrors.dueHours }}</p>
+        </section>
+        <p v-if="recurring && !editingSchedule">
           每个所选目标生成一个循环模板。每月日期不足时，安排在当月最后一天。
         </p>
         <p v-else-if="selected.length > 50">每批最多派发 50 项任务</p>
-        <p v-if="selected.length" aria-live="polite">
+        <p v-if="selected.length && !editingSchedule" aria-live="polite">
           已选 {{ selectedStoreKey.split(',').length }} 家门店、{{
             selected.length
           }}
@@ -1444,17 +1516,7 @@ onUnmounted(() => {
         <n-button
           attr-type="submit"
           type="primary"
-          :disabled="
-            busy ||
-            ccLoading || Boolean(referenceError) ||
-            !title.trim() ||
-            !description.trim() ||
-            (!due && (!editingSchedule || cadence !== editingSchedule.cadence)) ||
-            (editingSchedule && selected.length !== 1) ||
-            !selected.length ||
-            selected.length > 50 ||
-            (recurring && !dueHours)
-          "
+          :disabled="busy"
         >
           {{
             editingSchedule ? '保存模板' : recurring ? '创建循环任务' : sourceTask ? '发布整改' : '立即发布'
@@ -2136,6 +2198,29 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.dispatch-schedule {
+  display: grid;
+  gap: 0.55rem;
+  padding: 1rem;
+  border: 1px solid var(--task-border, #dce6f1);
+  border-radius: 0.75rem;
+}
+.dispatch-time-label { display: grid; gap: 0.4rem; font-weight: 600; }
+.dispatch-time-label span { font-size: 0.82rem; font-weight: 400; color: #516579; }
+.dispatch-time-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  border: 1px solid #acbfd0;
+  border-radius: 8px;
+  padding: 0.65rem 0.85rem;
+  background: var(--task-surface, #fff);
+  color: inherit;
+  font: inherit;
+}
+.dispatch-time-input:focus-visible { outline: 2px solid #1671d9; outline-offset: 2px; }
+.dispatch-time-input[aria-invalid="true"] { border-color: #c4384d; }
+.dispatch-field-error { margin: 0; color: #b4233b; font-size: 0.875rem; }
 .task-category-input {
   display: block;
   width: min(100%, 320px);
