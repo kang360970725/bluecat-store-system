@@ -118,6 +118,12 @@ const managementFilters = ref(emptyFilters());
 const appliedFilters = ref(emptyFilters());
 const managementPage = ref(1);
 const hasNextPage = ref(false);
+const expandedManagedTaskId = ref<string | null>(null);
+const showManagementFilters = ref(false);
+const appliedManagementFilterCount = computed(() => {
+  const { storeId, status, kind } = appliedFilters.value;
+  return [storeId, status, kind].filter(Boolean).length;
+});
 const managementStores = ref<
   Array<{ id: string; name: string; status: string }>
 >([]);
@@ -138,6 +144,14 @@ const kindOptions = [
   { label: '普通任务', value: 'TASK' },
   { label: '整改任务', value: 'RECTIFICATION' }
 ];
+const managementQueues = [
+  { label: '全部任务', status: null, focus: null },
+  { label: '待确认', status: 'SUBMITTED', focus: null },
+  { label: '已逾期', status: 'EXPIRED', focus: null },
+  { label: '有异常', status: null, focus: 'ISSUES' },
+  { label: '未关闭整改', status: null, focus: 'OPEN_RECTIFICATIONS' }
+] as const;
+const hasManagementFilters = computed(() => Object.values(appliedFilters.value).some(Boolean));
 
 type Cadence = 'DAILY' | 'WEEKLY' | 'MONTHLY';
 interface Schedule {
@@ -490,6 +504,10 @@ const statusText = (task: Task) => {
     DONE: '已完成'
   }[task.status];
 };
+const managementStatusTone = (task: Task) => {
+  if ((task.status === 'PENDING' || task.status === 'CLAIMED') && isExpired(task)) return 'error';
+  return ({ PENDING: 'default', CLAIMED: 'info', SUBMITTED: 'warning', DONE: 'success' } as const)[task.status];
+};
 
 async function load(
   page = managementPage.value,
@@ -526,6 +544,9 @@ async function load(
   hasNextAssigned.value = data.hasNextAssigned;
   reminders.value = data.reminders;
   managed.value = data.managed;
+  if (!data.managed.some((task) => task.id === expandedManagedTaskId.value)) {
+    expandedManagedTaskId.value = null;
+  }
   canManage.value = data.canManage;
   canReport.value = data.canReport;
   canReviewExtensions.value = data.canReviewExtensions;
@@ -629,14 +650,22 @@ function submitExtension(approved?: boolean) {
 
 function applyManagementFilters() {
   const filters = { ...managementFilters.value };
-  void run(() => load(1, filters));
+  void run(async () => {
+    await load(1, filters);
+    showManagementFilters.value = false;
+  });
 }
 
-function focusManagement(focus: ManagementFilters['focus']) {
-  managementFilters.value.focus = managementFilters.value.focus === focus ? null : focus;
-  managementFilters.value.status = null;
-  managementFilters.value.kind = null;
+function selectManagementQueue(queue: (typeof managementQueues)[number]) {
+  managementFilters.value.status = queue.status;
+  managementFilters.value.focus = queue.focus;
+  if (queue.focus) managementFilters.value.kind = null;
   applyManagementFilters();
+}
+
+function openManagementReviewQueue() {
+  activeSection.value = 'manage';
+  selectManagementQueue(managementQueues[1]);
 }
 
 function clearManagementFilters() {
@@ -1126,11 +1155,7 @@ onUnmounted(() => {
   <section class="task-workspace space-y-4">
     <header class="workspace-header">
       <div>
-        <p class="workspace-kicker">OPERATIONS WORKSPACE</p>
         <h1 class="workspace-title">运营任务</h1>
-        <p class="workspace-subtitle">
-          集中处理派发、执行、复核与循环任务，配置项按需进入。
-        </p>
       </div>
       <n-space align="center">
         <n-button type="primary" @click="activeSection = 'dispatch'">
@@ -1166,7 +1191,7 @@ onUnmounted(() => {
       </button>
     </div>
 
-    <div class="workspace-overview">
+    <div v-if="activeSection !== 'manage'" class="workspace-overview">
       <button
         class="overview-item"
         type="button"
@@ -1184,7 +1209,7 @@ onUnmounted(() => {
         v-if="canManage"
         class="overview-item"
         type="button"
-        @click="activeSection = 'manage'"
+        @click="openManagementReviewQueue"
       >
         <span>待复核</span>
         <strong>{{
@@ -1718,295 +1743,333 @@ onUnmounted(() => {
       </n-space>
     </n-card>
 
-    <n-card
-      v-if="canReviewExtensions"
-      v-show="activeSection === 'manage'"
-      title="总部补交审批（最早 50 项）"
-    >
-      <p v-if="!pendingExtensions.length">暂无待审批申请</p>
-      <div
-        v-for="extension in pendingExtensions"
-        :key="extension.id"
-        class="border-b py-3"
-      >
-        <p class="font-semibold">
-          {{ extension.task.title }} · {{ extension.task.store.name }} ·
-          {{ extension.task.targetName }}
-        </p>
-        <p>原截止：{{ time.format(new Date(extension.previousDueAt)) }}</p>
-        <p class="whitespace-pre-wrap break-words">{{ extension.reason }}</p>
-        <n-button
-          v-if="extension.canReview"
-          size="small"
-          :disabled="busy"
-          @click="openExtension({ request: extension })"
-          >审核补交</n-button
-        >
-        <p v-else>需由其他总部管理员审核</p>
-      </div>
-    </n-card>
-
-    <n-card
-      v-if="canManage"
-      v-show="activeSection === 'manage'"
-      title="派发进度"
-    >
-      <form class="mb-4" @submit.prevent="applyManagementFilters">
-        <n-space align="center">
-          <n-select
-            v-model:value="managementFilters.storeId"
-            :options="managementStoreOptions"
-            clearable
-            placeholder="全部授权门店"
-            style="width: 200px"
-            :disabled="busy"
-          />
-          <n-select
-            v-model:value="managementFilters.status"
-            :options="statusOptions"
-            clearable
-            placeholder="全部状态"
-            style="width: 140px"
-            :disabled="busy"
-          />
-          <n-select
-            v-model:value="managementFilters.kind"
-            :options="kindOptions"
-            clearable
-            placeholder="全部类型"
-            style="width: 140px"
-            :disabled="busy"
-          />
-          <n-input
-            v-model:value="managementFilters.keyword"
-            maxlength="120"
-            placeholder="搜索任务名称"
-            :disabled="busy"
-          />
-          <n-button attr-type="submit" type="primary" :disabled="busy"
-            >查询</n-button
-          >
-          <n-button :type="managementFilters.status === 'EXPIRED' ? 'error' : 'default'" :disabled="busy"
-            @click="managementFilters.status = managementFilters.status === 'EXPIRED' ? null : 'EXPIRED'; applyManagementFilters()">
-            只看逾期
+    <section v-if="canManage && activeSection === 'manage'" class="management-workspace" aria-label="任务管理">
+      <details v-if="canReviewExtensions" class="management-approvals">
+        <summary>
+          <strong>补交审批</strong>
+          <n-tag size="small" :type="pendingExtensions.length ? 'warning' : 'default'" :bordered="false">
+            {{ pendingExtensions.length === 50 ? '最早 50' : pendingExtensions.length }} 项待审批
+          </n-tag>
+        </summary>
+        <p v-if="!pendingExtensions.length" class="management-approval-content">暂无待审批申请</p>
+        <div v-for="extension in pendingExtensions" :key="extension.id" class="management-approval-content">
+          <div class="management-approval-copy">
+            <strong>{{ extension.task.title }}</strong>
+            <p>{{ extension.task.store.name }} · {{ extension.task.targetName }}</p>
+            <p>原截止 {{ time.format(new Date(extension.previousDueAt)) }}</p>
+            <p class="whitespace-pre-wrap">{{ extension.reason }}</p>
+          </div>
+          <n-button v-if="extension.canReview" size="small" :disabled="busy"
+            @click="openExtension({ request: extension })">
+            审核补交
           </n-button>
-          <n-button :type="managementFilters.focus === 'ISSUES' ? 'warning' : 'default'" :disabled="busy" @click="focusManagement('ISSUES')">有异常</n-button>
-          <n-button :type="managementFilters.focus === 'OPEN_RECTIFICATIONS' ? 'warning' : 'default'" :disabled="busy" @click="focusManagement('OPEN_RECTIFICATIONS')">未关闭整改</n-button>
-          <n-button :disabled="busy" @click="clearManagementFilters"
-            >重置</n-button
-          >
-        </n-space>
-      </form>
-      <p v-if="!managed.length && !busy">当前页暂无符合条件的任务</p>
-      <div v-for="task in managed" :key="task.id" class="border-b py-3">
-        <p class="font-semibold">
-          {{ task.title }} ·
-          <template v-if="task.category">{{ task.category }} · </template
-          >{{ task.sourceTaskId ? '整改 · ' : '' }}
-          <n-tag v-if="statusText(task) === '已逾期'" size="small" type="error">已逾期</n-tag>
-          <template v-else>{{ statusText(task) }}</template>
-        </p>
-        <p>
-          {{ task.store.name }} · {{ task.targetName }} · 截止
-          {{ time.format(new Date(task.dueAt)) }}
-        </p>
-        <p v-if="task.claimerName">认领人：{{ task.claimerName }}</p>
-        <details v-if="task.checklist?.length">
-          <summary>
-            检查清单 · {{ task.checklistConfirmed ? '已逐项确认' : '待确认' }}
-          </summary>
-          <ol class="list-decimal pl-6">
-            <li
-              v-for="(item, index) in normalizedChecklist(task)"
-              :key="item.id"
-            >
-              {{ item.label
-              }}{{ item.mode === 'PHOTO_REQUIRED' ? '（需拍照）' : '' }}
-              <p
-                v-if="task.checklistIssues?.[item.id]"
-                class="whitespace-pre-wrap break-words"
-              >
-                异常：{{ task.checklistIssues[item.id] }}
-              </p>
+          <p v-else>需由其他总部管理员审核</p>
+        </div>
+      </details>
+
+      <section class="management-panel" aria-labelledby="management-title" :aria-busy="busy">
+        <div class="management-toolbar">
+          <h2 id="management-title">派发任务</h2>
+          <div class="management-queues" role="group" aria-label="快捷筛选">
+            <button v-for="queue in managementQueues" :key="queue.label" class="management-queue" type="button"
+              :aria-pressed="queue.status === appliedFilters.status && queue.focus === appliedFilters.focus"
+              :disabled="busy" @click="selectManagementQueue(queue)">
+              {{ queue.label }}
+            </button>
+          </div>
+          <form class="management-filters" :class="{ 'management-filters-expanded': showManagementFilters }"
+            @submit.prevent="applyManagementFilters">
+            <label class="management-filter management-search">
+              <span>任务名称</span>
+              <n-input v-model:value="managementFilters.keyword" maxlength="120" placeholder="输入任务名称"
+                :disabled="busy" />
+            </label>
+            <div id="management-store-filter" class="management-filter management-extra-filter">
+              <span id="management-store-label">门店</span>
+              <n-select v-model:value="managementFilters.storeId" :options="managementStoreOptions"
+                clearable filterable placeholder="全部授权门店" aria-labelledby="management-store-label" :disabled="busy" />
+            </div>
+            <div id="management-status-filter" class="management-filter management-extra-filter">
+              <span id="management-status-label">状态</span>
+              <n-select v-model:value="managementFilters.status" :options="statusOptions"
+                clearable placeholder="全部状态" aria-labelledby="management-status-label" :disabled="busy" />
+            </div>
+            <div id="management-kind-filter" class="management-filter management-extra-filter">
+              <span id="management-kind-label">类型</span>
+              <n-select v-model:value="managementFilters.kind" :options="kindOptions"
+                clearable placeholder="全部类型" aria-labelledby="management-kind-label" :disabled="busy" />
+            </div>
+            <div class="management-filter-actions">
+              <n-button attr-type="submit" type="primary" :disabled="busy">查询</n-button>
+              <n-button class="management-filter-toggle" :aria-expanded="showManagementFilters"
+                aria-controls="management-store-filter management-status-filter management-kind-filter"
+                @click="showManagementFilters = !showManagementFilters">
+                {{ showManagementFilters ? '收起筛选' : '更多筛选' }}
+                <template v-if="!showManagementFilters && appliedManagementFilterCount">
+                  · {{ appliedManagementFilterCount }}
+                </template>
+              </n-button>
+              <n-button :disabled="busy" @click="clearManagementFilters">重置</n-button>
+            </div>
+          </form>
+        </div>
+        <div v-if="managed.length" class="management-list-header management-row-grid" aria-hidden="true">
+          <span>任务</span><span>门店 / 执行对象</span><span>截止时间</span><span>状态</span><span>操作</span>
+        </div>
+        <div v-else class="management-empty" role="status">
+          <template v-if="busy">正在加载任务…</template>
+          <template v-else-if="errorMessage">任务加载失败，请刷新重试。</template>
+          <template v-else-if="hasManagementFilters">
+            <p>没有符合当前筛选条件的任务</p>
+            <n-button size="small" @click="clearManagementFilters">清除筛选</n-button>
+          </template>
+          <template v-else>当前范围内暂无派发任务</template>
+        </div>
+        <article v-for="task in managed" :key="task.id" class="management-task"
+          :class="{ 'management-task-expanded': expandedManagedTaskId === task.id }">
+          <div class="management-row-grid management-task-row">
+            <div class="management-task-identity">
+              <h3>{{ task.title }}</h3>
+              <div v-if="task.category || task.sourceTaskId || task._count?.rectifications" class="management-task-meta">
+                <span v-if="task.category">{{ task.category }}</span>
+                <span v-if="task.sourceTaskId">整改任务</span>
+                <span v-if="task._count?.rectifications">关联整改 {{ task._count.rectifications }} 项</span>
+              </div>
+            </div>
+            <div class="management-task-target">
+              <strong>{{ task.store.name }}</strong>
+              <small>{{ task.targetName }}</small>
+            </div>
+            <div class="management-task-deadline">
+              <small class="management-mobile-label">截止时间</small>
+              <time :datetime="task.dueAt" :class="{ 'management-overdue': managementStatusTone(task) === 'error' }">
+                {{ time.format(new Date(task.dueAt)) }}
+              </time>
+            </div>
+            <div class="management-task-status">
+              <n-tag size="small" :type="managementStatusTone(task)" :bordered="false">{{ statusText(task) }}</n-tag>
+              <small v-if="task.claimerName">{{ task.claimerName }}</small>
+            </div>
+            <div class="management-task-entry">
+              <n-button size="small" :type="task.status === 'SUBMITTED' ? 'primary' : 'default'"
+                :secondary="task.status === 'SUBMITTED'" :aria-expanded="expandedManagedTaskId === task.id"
+                @click="expandedManagedTaskId = expandedManagedTaskId === task.id ? null : task.id">
+                {{ expandedManagedTaskId === task.id ? '收起详情' : task.status === 'SUBMITTED' ? '查看并复核' : '查看详情' }}
+              </n-button>
+            </div>
+          </div>
+          <div v-if="expandedManagedTaskId === task.id" class="management-details">
+            <div class="management-details-grid">
+              <div class="management-detail-column">
+                <section class="management-detail-group">
+                  <h4>任务说明</h4>
+                  <p>{{ task.description }}</p>
+                </section>
+                <section v-if="task.checklist?.length" class="management-detail-group">
+                  <h4>
+                    检查清单 · {{ task.checklistConfirmed ? '已逐项确认' : '待确认' }}
+                  </h4>
+                  <ol class="list-decimal pl-6">
+                    <li
+                      v-for="(item, index) in normalizedChecklist(task)"
+                      :key="item.id"
+                    >
+                      {{ item.label
+                      }}{{ item.mode === 'PHOTO_REQUIRED' ? '（需拍照）' : '' }}
+                      <p
+                        v-if="task.checklistIssues?.[item.id]"
+                        class="whitespace-pre-wrap break-words"
+                      >
+                        异常：{{ task.checklistIssues[item.id] }}
+                      </p>
+                      <n-button
+                        v-if="
+                          task.checklistIssues?.[item.id] &&
+                          !task.sourceTaskId &&
+                          (task.status === 'SUBMITTED' || task.status === 'DONE')
+                        "
+                        size="tiny"
+                        :disabled="busy"
+                        @click="startRectification(task, index)"
+                        >从此项发起整改</n-button
+                      >
+                    </li>
+                  </ol>
+                </section>
+                <section v-if="task.submission" class="management-detail-group">
+                  <h4>完成说明</h4>
+                  <p>{{ task.submission }}</p>
+                </section>
+              </div>
+              <div class="management-detail-column">
+                <section v-if="task.referenceImageCount || task.evidence.length" class="management-detail-group">
+                  <h4>任务照片</h4>
+                  <n-space class="my-2">
+                    <n-button v-for="number in task.referenceImageCount ?? 0" :key="'reference-' + number"
+                      size="small" @click="openPhoto(task.id, number - 1)">参考图 {{ number }}</n-button>
+                    <n-button
+                      v-for="(photo, index) in task.evidence"
+                      :key="photo.id"
+                      size="small"
+                      @click="openPhoto(task.id, photo.id)"
+                    >
+                      {{
+                        photo.checklistItemId
+                          ? checklistLabel(task, photo.checklistItemId)
+                          : `照片 ${index + 1}`
+                      }}
+                    </n-button>
+                  </n-space>
+                </section>
+                <section v-if="task.sourceIssue || task.sourceTask || task.ccRecipients?.length" class="management-detail-group">
+                  <h4>{{ task.sourceTaskId ? '整改关联' : '抄送' }}</h4>
+                  <p v-if="task.ccRecipients?.length">
+                    抄送：{{ task.ccRecipients.map((item) => item.username).join('、') }}
+                  </p>
+                  <p v-if="task.sourceIssue" class="whitespace-pre-wrap break-words">
+                    原检查项：{{ task.sourceIssue.label }} ·
+                    {{ time.format(new Date(task.sourceIssue.submittedAt)) }}<br />
+                    原异常：{{ task.sourceIssue.reason }}
+                  </p>
+                  <div v-if="task.sourceTaskId && task.sourceIssue?.evidenceIds?.length" class="grid gap-2 md:grid-cols-2">
+                    <div>
+                      <strong>整改前</strong>
+                      <n-space>
+                        <n-button v-for="(id, index) in task.sourceIssue.evidenceIds" :key="id" size="small"
+                          @click="openPhoto(task.sourceTaskId, id)">原现场照片 {{ index + 1 }}</n-button>
+                      </n-space>
+                    </div>
+                    <div>
+                      <strong>整改后</strong>
+                      <n-space v-if="task.evidence.length">
+                        <n-button v-for="(photo, index) in task.evidence" :key="photo.id" size="small"
+                          @click="openPhoto(task.id, photo.id)">整改照片 {{ index + 1 }}</n-button>
+                      </n-space>
+                      <p v-else>待上传整改照片</p>
+                    </div>
+                  </div>
+                  <p v-if="task.sourceTask">来源任务：{{ task.sourceTask.title }}</p>
+                </section>
+                <details v-if="task.extensions?.length" class="my-2">
+                  <summary>
+                    补交申请（{{ extensionStatus[task.extensions[0].status] }}）
+                  </summary>
+                  <div v-for="entry in task.extensions" :key="entry.id" class="py-2">
+                    <p>
+                      {{ time.format(new Date(entry.createdAt)) }} ·
+                      {{ extensionStatus[entry.status] }}
+                    </p>
+                    <p class="whitespace-pre-wrap break-words">
+                      申请原因：{{ entry.reason }}
+                    </p>
+                    <p v-if="entry.reviewNote" class="whitespace-pre-wrap break-words">
+                      审核说明：{{ entry.reviewNote }}
+                    </p>
+                    <p v-if="entry.newDueAt">
+                      新截止：{{ time.format(new Date(entry.newDueAt)) }}
+                    </p>
+                  </div>
+                </details>
+                <details v-if="task.reopenHistory.length" class="my-2">
+                  <summary>处理历史（{{ task.reopenHistory.length }} 次）</summary>
+                  <div
+                    v-for="(entry, index) in task.reopenHistory"
+                    :key="index"
+                    class="py-2"
+                  >
+                    <p>
+                      {{ time.format(new Date(entry.createdAt)) }} ·
+                      {{ entry.previousClaimerName || '员工' }}
+                    </p>
+                    <p class="whitespace-pre-wrap break-words">
+                      {{ entry.action === 'RELEASE' ? '释放原因' : '打回原因' }}：{{
+                        entry.reason
+                      }}
+                    </p>
+                    <p
+                      v-if="entry.previousSubmission"
+                      class="whitespace-pre-wrap break-words"
+                    >
+                      原提交：{{ entry.previousSubmission }}
+                    </p>
+                    <p v-if="entry.checklistConfirmed">该轮检查清单已逐项确认</p>
+                    <ul v-if="entry.checklistIssues">
+                      <li
+                        v-for="(note, index) in entry.checklistIssues"
+                        :key="index"
+                        class="whitespace-pre-wrap break-words"
+                      >
+                        {{ checklistLabel(task, index) }}：{{ note }}
+                      </li>
+                    </ul>
+                    <n-space v-if="entry.evidence?.length">
+                      <n-button
+                        v-for="(photo, photoIndex) in entry.evidence"
+                        :key="photo.id"
+                        size="small"
+                        @click="openPhoto(task.id, photo.id)"
+                      >
+                        历史照片 {{ photoIndex + 1 }}
+                      </n-button>
+                    </n-space>
+                  </div>
+                </details>
+              </div>
+            </div>
+            <div class="management-detail-actions">
               <n-button
                 v-if="
-                  task.checklistIssues?.[item.id] &&
+                  (task.status === 'PENDING' || task.status === 'CLAIMED') &&
+                  isExpired(task) &&
+                  task.extensions?.[0]?.status !== 'PENDING'
+                "
+                size="small"
+                :disabled="busy"
+                @click="openExtension({ task })"
+                >申请补交</n-button
+              >
+              <n-button
+                v-if="task.status === 'CLAIMED' && task.claimedAt && !isExpired(task)"
+                :disabled="busy"
+                @click="openReopen(task)"
+                >释放认领</n-button
+              >
+              <n-button
+                v-if="task.status === 'SUBMITTED'"
+                :disabled="busy"
+                @click="openReopen(task)"
+                >打回重开</n-button
+              >
+              <n-button
+                v-if="
                   !task.sourceTaskId &&
                   (task.status === 'SUBMITTED' || task.status === 'DONE')
                 "
-                size="tiny"
                 :disabled="busy"
-                @click="startRectification(task, index)"
-                >从此项发起整改</n-button
+                @click="startRectification(task)"
+                >发起整改</n-button
               >
-            </li>
-          </ol>
-        </details>
-        <p v-if="task.submission" class="whitespace-pre-wrap break-words">
-          完成说明：{{ task.submission }}
-        </p>
-        <n-space v-if="task.referenceImageCount || task.evidence.length" class="my-2">
-          <n-button v-for="number in task.referenceImageCount ?? 0" :key="'reference-' + number"
-            size="small" @click="openPhoto(task.id, number - 1)">参考图 {{ number }}</n-button>
-          <n-button
-            v-for="(photo, index) in task.evidence"
-            :key="photo.id"
-            size="small"
-            @click="openPhoto(task.id, photo.id)"
-          >
-            {{
-              photo.checklistItemId
-                ? checklistLabel(task, photo.checklistItemId)
-                : `照片 ${index + 1}`
-            }}
-          </n-button>
-        </n-space>
-        <details v-if="task.extensions?.length" class="my-2">
-          <summary>
-            补交申请（{{ extensionStatus[task.extensions[0].status] }}）
-          </summary>
-          <div v-for="entry in task.extensions" :key="entry.id" class="py-2">
-            <p>
-              {{ time.format(new Date(entry.createdAt)) }} ·
-              {{ extensionStatus[entry.status] }}
-            </p>
-            <p class="whitespace-pre-wrap break-words">
-              申请原因：{{ entry.reason }}
-            </p>
-            <p v-if="entry.reviewNote" class="whitespace-pre-wrap break-words">
-              审核说明：{{ entry.reviewNote }}
-            </p>
-            <p v-if="entry.newDueAt">
-              新截止：{{ time.format(new Date(entry.newDueAt)) }}
-            </p>
-          </div>
-        </details>
-        <n-button
-          v-if="
-            (task.status === 'PENDING' || task.status === 'CLAIMED') &&
-            isExpired(task) &&
-            task.extensions?.[0]?.status !== 'PENDING'
-          "
-          size="small"
-          :disabled="busy"
-          @click="openExtension({ task })"
-          >申请补交</n-button
-        >
-        <p v-if="task.ccRecipients?.length">
-          抄送：{{ task.ccRecipients.map((item) => item.username).join('、') }}
-        </p>
-        <p v-if="task.sourceIssue" class="whitespace-pre-wrap break-words">
-          原检查项：{{ task.sourceIssue.label }} ·
-          {{ time.format(new Date(task.sourceIssue.submittedAt)) }}<br />
-          原异常：{{ task.sourceIssue.reason }}
-        </p>
-        <div v-if="task.sourceTaskId && task.sourceIssue?.evidenceIds?.length" class="grid gap-2 md:grid-cols-2">
-          <div>
-            <strong>整改前</strong>
-            <n-space>
-              <n-button v-for="(id, index) in task.sourceIssue.evidenceIds" :key="id" size="small"
-                @click="openPhoto(task.sourceTaskId, id)">原现场照片 {{ index + 1 }}</n-button>
-            </n-space>
-          </div>
-          <div>
-            <strong>整改后</strong>
-            <n-space v-if="task.evidence.length">
-              <n-button v-for="(photo, index) in task.evidence" :key="photo.id" size="small"
-                @click="openPhoto(task.id, photo.id)">整改照片 {{ index + 1 }}</n-button>
-            </n-space>
-            <p v-else>待上传整改照片</p>
-          </div>
-        </div>
-        <p v-if="task.sourceTask">来源任务：{{ task.sourceTask.title }}</p>
-        <p v-if="task._count?.rectifications">
-          关联整改：{{ task._count.rectifications }} 项
-        </p>
-        <details v-if="task.reopenHistory.length" class="my-2">
-          <summary>处理历史（{{ task.reopenHistory.length }} 次）</summary>
-          <div
-            v-for="(entry, index) in task.reopenHistory"
-            :key="index"
-            class="py-2"
-          >
-            <p>
-              {{ time.format(new Date(entry.createdAt)) }} ·
-              {{ entry.previousClaimerName || '员工' }}
-            </p>
-            <p class="whitespace-pre-wrap break-words">
-              {{ entry.action === 'RELEASE' ? '释放原因' : '打回原因' }}：{{
-                entry.reason
-              }}
-            </p>
-            <p
-              v-if="entry.previousSubmission"
-              class="whitespace-pre-wrap break-words"
-            >
-              原提交：{{ entry.previousSubmission }}
-            </p>
-            <p v-if="entry.checklistConfirmed">该轮检查清单已逐项确认</p>
-            <ul v-if="entry.checklistIssues">
-              <li
-                v-for="(note, index) in entry.checklistIssues"
-                :key="index"
-                class="whitespace-pre-wrap break-words"
-              >
-                {{ checklistLabel(task, index) }}：{{ note }}
-              </li>
-            </ul>
-            <n-space v-if="entry.evidence?.length">
               <n-button
-                v-for="(photo, photoIndex) in entry.evidence"
-                :key="photo.id"
-                size="small"
-                @click="openPhoto(task.id, photo.id)"
+                v-if="task.status === 'SUBMITTED'"
+                :disabled="busy"
+                type="primary"
+                @click="act(task, 'complete')"
+                >确认完成</n-button
               >
-                历史照片 {{ photoIndex + 1 }}
-              </n-button>
-            </n-space>
+            </div>
           </div>
-        </details>
-        <n-button
-          v-if="task.status === 'CLAIMED' && task.claimedAt && !isExpired(task)"
-          :disabled="busy"
-          @click="openReopen(task)"
-          >释放认领</n-button
-        >
-        <n-button
-          v-if="task.status === 'SUBMITTED'"
-          :disabled="busy"
-          @click="openReopen(task)"
-          >打回重开</n-button
-        >
-        <n-button
-          v-if="
-            !task.sourceTaskId &&
-            (task.status === 'SUBMITTED' || task.status === 'DONE')
-          "
-          :disabled="busy"
-          @click="startRectification(task)"
-          >发起整改</n-button
-        >
-        <n-button
-          v-if="task.status === 'SUBMITTED'"
-          :disabled="busy"
-          @click="act(task, 'complete')"
-          >确认完成</n-button
-        >
-      </div>
-      <n-space align="center" class="mt-4">
-        <n-button
-          :disabled="busy || managementPage <= 1"
-          @click="run(() => load(managementPage - 1))"
-          >上一页</n-button
-        >
-        <span>第 {{ managementPage }} 页</span>
-        <n-button
-          :disabled="busy || !hasNextPage"
-          @click="run(() => load(managementPage + 1))"
-          >下一页</n-button
-        >
-      </n-space>
-    </n-card>
+        </article>
+        <footer v-if="managed.length || managementPage > 1" class="management-pagination">
+          <span role="status">第 {{ managementPage }} 页 · 本页 {{ managed.length }} 条</span>
+          <div>
+            <n-button size="small" :disabled="busy || managementPage <= 1"
+              @click="run(() => load(managementPage - 1))">上一页</n-button>
+            <n-button size="small" :disabled="busy || !hasNextPage"
+              @click="run(() => load(managementPage + 1))">下一页</n-button>
+          </div>
+        </footer>
+      </section>
+    </section>
 
     </div>
     <n-modal
@@ -2280,24 +2343,13 @@ onUnmounted(() => {
 
 .workspace-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 24px;
-  padding: 24px 26px;
+  padding: 16px 20px;
   border: 1px solid #dce7f4;
-  border-radius: 18px;
-  background:
-    radial-gradient(circle at 90% 10%, rgb(41 121 255 / 10%), transparent 35%),
-    linear-gradient(135deg, #f8fbff, #ffffff 58%);
-  box-shadow: 0 12px 34px rgb(30 64 175 / 7%);
-}
-
-.workspace-kicker {
-  margin: 0 0 4px;
-  color: #4372b7;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
+  border-radius: 14px;
+  background: #fff;
 }
 
 .workspace-title {
@@ -2306,11 +2358,6 @@ onUnmounted(() => {
   font-size: 26px;
   font-weight: 750;
   line-height: 1.25;
-}
-
-.workspace-subtitle {
-  margin: 7px 0 0;
-  color: var(--task-muted);
 }
 
 .workspace-overview {
@@ -2412,6 +2459,266 @@ onUnmounted(() => {
   outline-offset: 2px;
 }
 
+.management-workspace {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  color: var(--task-ink);
+  container-type: inline-size;
+}
+
+.management-panel,
+.management-approvals {
+  min-width: 0;
+  border: 1px solid var(--task-border);
+  border-radius: 14px;
+  background: #fff;
+}
+
+.management-approvals summary {
+  padding: 12px 18px;
+  cursor: pointer;
+}
+
+.management-approvals summary strong {
+  margin-inline: 6px 10px;
+}
+
+.management-approval-content {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--task-border);
+  overflow-wrap: anywhere;
+}
+
+.management-approval-copy {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.management-approval-copy p {
+  margin-top: 4px;
+  color: var(--task-muted);
+}
+
+.management-toolbar {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+}
+
+.management-toolbar h2 {
+  font-size: 19px;
+  font-weight: 700;
+}
+
+.management-queues,
+.management-filter-actions,
+.management-detail-actions,
+.management-pagination > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.management-queue {
+  min-height: 36px;
+  padding: 5px 12px;
+  border: 1px solid #d7e1ed;
+  border-radius: 8px;
+  color: #42536c;
+  cursor: pointer;
+}
+
+.management-queue:hover:not(:disabled),
+.management-queue[aria-pressed='true'] {
+  border-color: #9db9ee;
+  background: #eaf2ff;
+  color: #174397;
+}
+
+.management-queue[aria-pressed='true'] { font-weight: 700; }
+.management-queue:disabled { cursor: default; opacity: 0.65; }
+.management-queue:focus-visible,
+.management-approvals summary:focus-visible,
+.management-details summary:focus-visible {
+  outline: 2px solid #174397;
+  outline-offset: 2px;
+}
+
+.management-filters {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.45fr) minmax(136px, 1.2fr) minmax(124px, 0.9fr) minmax(124px, 0.9fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+
+.management-filter {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.management-filter > span {
+  color: #42536c;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.management-filter-actions .management-filter-toggle { display: none; }
+
+.management-row-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.35fr) minmax(8rem, 1fr) minmax(4.5rem, 0.65fr) 7rem;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 18px;
+}
+
+.management-list-header {
+  border-block: 1px solid var(--task-border);
+  background: #f4f7fb;
+  color: #52647c;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.management-task + .management-task {
+  border-top: 1px solid var(--task-border);
+}
+
+.management-task-row {
+  min-height: 72px;
+  overflow-wrap: anywhere;
+}
+
+.management-task-row:hover { background: #f9fbfe; }
+.management-task-expanded .management-task-row { background: #f1f6ff; }
+.management-task-identity h3 { font-size: 14px; font-weight: 700; line-height: 1.45; }
+.management-task-target strong { display: block; font-weight: 600; }
+.management-task-meta,
+.management-task-row small {
+  display: block;
+  margin-top: 3px;
+  color: var(--task-muted);
+  font-size: 12px;
+}
+
+.management-task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+
+.management-task-deadline time { font-size: 13px; font-variant-numeric: tabular-nums; }
+.management-overdue { color: #ae243b; font-weight: 600; }
+.management-task-row .management-mobile-label { display: none; }
+
+.management-details {
+  padding: 16px 18px;
+  border-top: 1px solid #dee8f6;
+  background: #f8fafd;
+  overflow-wrap: anywhere;
+}
+
+.management-details-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.management-detail-column {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.management-detail-group,
+.management-detail-column > details {
+  padding: 12px;
+  border: 1px solid var(--task-border);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.management-detail-group h4 { margin-bottom: 6px; font-weight: 700; }
+.management-detail-group p { white-space: pre-wrap; }
+.management-detail-group ol li + li { margin-top: 8px; }
+.management-detail-column > details { margin: 0; }
+.management-detail-column summary { cursor: pointer; font-weight: 600; }
+.management-detail-column :deep(.n-button) { max-width: 100%; }
+.management-detail-column :deep(.n-button__content) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.management-detail-actions {
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+.management-detail-actions:empty { display: none; }
+
+.management-empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 36px 16px;
+  border-top: 1px solid var(--task-border);
+  color: var(--task-muted);
+  text-align: center;
+}
+
+.management-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--task-border);
+  color: var(--task-muted);
+  font-size: 13px;
+}
+
+@container (max-width: 790px) {
+  .management-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .management-filter-actions { grid-column: 2; justify-self: end; }
+  .management-list-header { display: none; }
+  .management-task-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'title status' 'target deadline' 'entry entry';
+    align-items: start;
+    gap: 8px 12px;
+  }
+  .management-task:first-of-type { border-top: 1px solid var(--task-border); }
+  .management-task-identity { grid-area: title; }
+  .management-task-target { grid-area: target; }
+  .management-task-deadline { grid-area: deadline; text-align: right; }
+  .management-task-row .management-mobile-label { display: block; margin-top: 0; }
+  .management-task-status { grid-area: status; max-width: 8rem; text-align: right; }
+  .management-task-entry { grid-area: entry; justify-self: end; }
+  .management-details-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@container (max-width: 430px) {
+  .management-toolbar,
+  .management-row-grid,
+  .management-details,
+  .management-pagination { padding-inline: 12px; }
+  .management-search { grid-column: 1 / -1; }
+  .management-filter-actions { grid-column: 1 / -1; justify-self: start; }
+  .management-filter-actions .management-filter-toggle { display: inline-flex; }
+  .management-filters:not(.management-filters-expanded) .management-extra-filter { display: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .workspace-tab {
     transition: none;
@@ -2436,7 +2743,9 @@ onUnmounted(() => {
 @media (max-width: 900px) {
   .workspace-header {
     flex-direction: column;
-    padding: 20px;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 14px;
   }
 
   .workspace-overview {
