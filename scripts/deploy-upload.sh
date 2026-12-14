@@ -26,6 +26,10 @@ tar -xf "$LOCAL_ARCHIVE" -C "$LOCAL_STAGE/source"
   test -s apps/server/dist/main.js
   test -s apps/web/dist/index.html
   node --check apps/server/dist/main.js
+  if grep -Eq "require\\(['\"]@bluecat/shared['\"]\\)" apps/server/dist/main.js; then
+    echo "Server bundle still depends on uncompiled workspace TypeScript." >&2
+    exit 1
+  fi
 )
 
 echo "Packing committed source and build artifacts..."
