@@ -279,10 +279,22 @@ export class V2AttendanceService {
       const existing = await this.prisma.v2AttendanceWechatBinding.findUnique({
         where: { accountId }
       });
-      if (existing?.subject !== subject)
-        throw new ConflictException('微信或员工账号已绑定，请联系人事');
+      if (existing && existing.subject !== subject)
+        throw new ConflictException('该员工账号已绑定其他微信，请先在原微信小程序确认解绑');
+      if (!existing)
+        throw new ConflictException('当前微信已绑定其他员工账号，请先解绑');
     }
     return { bound: true };
+  }
+
+  async unbindWechat(accountId: string, wechatBoundAt: string | undefined, wechatCode: string) {
+    if (!wechatBoundAt) throw new ForbiddenException('请使用原绑定微信登录后再解绑');
+    const subject = await this.wechatSubject(wechatCode);
+    const result = await this.prisma.v2AttendanceWechatBinding.deleteMany({
+      where: { accountId, subject, createdAt: new Date(wechatBoundAt) }
+    });
+    if (!result.count) throw new ForbiddenException('请在原绑定微信的小程序中确认解绑');
+    return { bound: false };
   }
 
   async openWechatSession(wechatCode: string) {
