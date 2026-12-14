@@ -18,7 +18,9 @@ interface Report {
   canExport: boolean;
   stores: Array<{ id: string; name: string; status: string }>;
   total: Counts;
-  rows: Array<Counts & { storeId: string; storeName: string }>;
+  openRectifications: number;
+  repeatedIssues?: Array<{ storeId: string; storeName: string; label: string; count: number }>;
+  rows: Array<Counts & { storeId: string; storeName: string; openRectifications: number }>;
 }
 
 const auth = useAuthStore();
@@ -183,6 +185,7 @@ onMounted(() => void load());
               <th>待确认</th>
               <th>已完成</th>
               <th>已逾期</th>
+              <th>未关闭整改</th>
               <th>完成率</th>
             </tr>
           </thead>
@@ -195,6 +198,7 @@ onMounted(() => void load());
               <td>{{ report.total.submitted }}</td>
               <td>{{ report.total.done }}</td>
               <td>{{ report.total.overdue }}</td>
+              <td>{{ report.openRectifications }}</td>
               <td>{{ rate(report.total) }}</td>
             </tr>
             <tr v-for="row in report.rows" :key="row.storeId">
@@ -205,14 +209,26 @@ onMounted(() => void load());
               <td>{{ row.submitted }}</td>
               <td>{{ row.done }}</td>
               <td>{{ row.overdue }}</td>
+              <td>{{ row.openRectifications }}</td>
               <td>{{ rate(row) }}</td>
             </tr>
             <tr v-if="!report.rows.length">
-              <td colspan="8">当前范围暂无任务</td>
+              <td colspan="9">当前范围暂无任务</td>
             </tr>
           </tbody>
         </n-table>
       </div>
+      <n-card v-if="report.repeatedIssues?.length" title="重复出现的巡店异常（前 20 项）">
+        <p>按所选期间和门店统计仍保留的已提交或已完成巡店结果。同店同名检查项出现至少两次才列入。</p>
+        <n-table striped>
+          <thead><tr><th>门店</th><th>检查项</th><th>异常次数</th></tr></thead>
+          <tbody>
+            <tr v-for="item in report.repeatedIssues" :key="item.storeId + '/' + item.label">
+              <td>{{ item.storeName }}</td><td>{{ item.label }}</td><td>{{ item.count }}</td>
+            </tr>
+          </tbody>
+        </n-table>
+      </n-card>
     </template>
   </section>
 </template>

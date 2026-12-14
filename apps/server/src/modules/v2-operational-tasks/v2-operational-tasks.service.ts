@@ -78,6 +78,7 @@ export interface TaskListFilters {
   status?: V2OperationalTaskStatus | 'EXPIRED';
   kind?: 'TASK' | 'RECTIFICATION';
   keyword?: string;
+  focus?: 'ISSUES' | 'OPEN_RECTIFICATIONS';
 }
 
 const managementPageSize = 20;
@@ -107,6 +108,11 @@ interface ScheduleInput extends Pick<
   firstRunAt: string;
   dueHours: number;
 }
+
+type ScheduleEdit = Omit<ScheduleInput, 'requestId' | 'firstRunAt'> & {
+  updatedAt: string;
+  firstRunAt?: string;
+};
 
 type ChecklistMode = 'CONFIRM' | 'PHOTO_REQUIRED';
 type ChecklistItem = { id: string; label: string; mode: ChecklistMode };
@@ -498,7 +504,24 @@ export class V2OperationalTasksService
     const assigned = assignedRows.slice(0, managementPageSize);
     const hasNextAssigned =
       filters.assignedPage < 10000 && assignedRows.length > managementPageSize;
-    const reminders = await this.upcoming(available, account.employeeId);
+    const groupTargets = available.filter(({ targetKey }) => targetKey.startsWith('group:'));
+    const [reminders, groupCompletions] = await Promise.all([
+      this.upcoming(available, account.employeeId),
+      groupTargets.length ? this.prisma.v2OperationalTask.findMany({
+        where: {
+          store: operating,
+          OR: groupTargets,
+          status: { in: ['SUBMITTED', 'DONE'] },
+          submittedAt: { gte: new Date(now.getTime() - 86_400_000) }
+        },
+        select: {
+          id: true, title: true, status: true, claimerName: true, submittedAt: true,
+          store: { select: { name: true } }
+        },
+        orderBy: [{ submittedAt: 'desc' }, { id: 'desc' }],
+        take: 10
+      }) : []
+    ]);
     if (!access) {
       return {
         canManage: false,
@@ -507,6 +530,7 @@ export class V2OperationalTasksService
         assigned,
         hasNextAssigned,
         reminders,
+        groupCompletions,
         managed: [],
         managementStores: [],
         hasNext: false
@@ -531,10 +555,17 @@ export class V2OperationalTasksService
                 : undefined
           };
     const keyword = filters.keyword?.trim();
+    const focus: Prisma.V2OperationalTaskWhereInput | undefined =
+      filters.focus === 'ISSUES'
+        ? { sourceTaskId: null, checklistIssues: { not: Prisma.AnyNull }, NOT: { checklistIssues: { equals: {} } } }
+        : filters.focus === 'OPEN_RECTIFICATIONS'
+          ? { sourceTaskId: { not: null }, status: { not: 'DONE' } }
+          : undefined;
     const [rows, managementStores] = await Promise.all([
       this.prisma.v2OperationalTask.findMany({
         where: {
           ...status,
+          AND: focus,
           store: { deletedAt: null },
           storeId:
             filters.storeId ??
@@ -595,6 +626,7 @@ export class V2OperationalTasksService
       assigned,
       hasNextAssigned,
       reminders,
+      groupCompletions,
       managed: rows.slice(0, managementPageSize),
       managementStores,
       hasNext: filters.page < 10000 && rows.length > managementPageSize
@@ -745,7 +777,7 @@ export class V2OperationalTasksService
     const now = new Date();
     return this.prisma.$transaction(
       async (tx) => {
-        const { where, storeWhere, canExport } = await this.reportScope(
+        const { where, storeWhere, canExport, start, end } = await this.reportScope(
           accountId,
           query,
           tx
@@ -755,6 +787,29 @@ export class V2OperationalTasksService
           select: { id: true, name: true, status: true },
           orderBy: [{ name: 'asc' }, { id: 'asc' }]
         });
+        const reportStores = query.storeId ? stores.filter((store) => store.id === query.storeId) : stores;
+        const repeated = query.kind === 'RECTIFICATION' || !reportStores.length ? [] :
+          await tx.$queryRaw<Array<{ storeId: string; label: string; count: bigint }>>`
+            SELECT t.store_id AS storeId, COALESCE(c.label, c.legacy_label) AS label, COUNT(*) AS count
+            FROM v2_operational_tasks t
+            JOIN JSON_TABLE(t.checklist, '$[*]' COLUMNS (
+              seq FOR ORDINALITY,
+              item_id VARCHAR(64) PATH '$.id',
+              label VARCHAR(120) PATH '$.label',
+              legacy_label VARCHAR(120) PATH '$' NULL ON ERROR
+            )) c
+            WHERE t.store_id IN (${Prisma.join(reportStores.map(({ id }) => id))})
+              AND t.due_at >= ${start} AND t.due_at < ${end}
+              AND t.source_task_id IS NULL
+              AND t.status IN ('SUBMITTED', 'DONE')
+              AND JSON_CONTAINS_PATH(t.checklist_issues, 'one',
+                CONCAT('$.', JSON_QUOTE(COALESCE(c.item_id, CAST(c.seq - 1 AS CHAR)))))
+            GROUP BY t.store_id, COALESCE(c.label, c.legacy_label)
+            HAVING COUNT(*) > 1 AND label IS NOT NULL
+            ORDER BY count DESC, storeId ASC, label ASC
+            LIMIT 20
+          `;
+        const reportStoreNames = new Map(reportStores.map(({ id, name }) => [id, name]));
         const counts = await tx.v2OperationalTask.groupBy({
           by: ['storeId', 'status'],
           where,
@@ -770,6 +825,12 @@ export class V2OperationalTasksService
           },
           _count: { _all: true }
         });
+        const openRectifications = await tx.v2OperationalTask.groupBy({
+          by: ['storeId'],
+          where: { AND: [where, { sourceTaskId: { not: null }, status: { not: 'DONE' } }] },
+          _count: { _all: true }
+        });
+        const openByStore = new Map(openRectifications.map((row) => [row.storeId, row._count._all]));
         const byStore = new Map(
           stores.map((store) => [store.id, emptyTaskCounts()])
         );
@@ -803,10 +864,14 @@ export class V2OperationalTasksService
           canExport,
           stores,
           total,
+          repeatedIssues: repeated.map(({ storeId, label, count }) => ({
+            storeId, storeName: reportStoreNames.get(storeId), label, count: Number(count)
+          })),
+          openRectifications: openRectifications.reduce((count, row) => count + row._count._all, 0),
           rows: stores.flatMap((store) => {
             const row = byStore.get(store.id);
             return row?.total
-              ? [{ storeId: store.id, storeName: store.name, ...row }]
+              ? [{ storeId: store.id, storeName: store.name, ...row, openRectifications: openByStore.get(store.id) ?? 0 }]
               : [];
           })
         };
@@ -948,7 +1013,7 @@ export class V2OperationalTasksService
             ? { not: null }
             : undefined
     };
-    return { where, storeWhere, canExport };
+    return { where, storeWhere, canExport, start, end };
   }
 
   async reminders(accountId: string) {
@@ -1012,6 +1077,13 @@ export class V2OperationalTasksService
       select: {
         id: true,
         category: true,
+        storeId: true,
+        targetKey: true,
+        description: true,
+        checklist: true,
+        reviewMode: true,
+        ccRecipients: true,
+        updatedAt: true,
         title: true,
         targetName: true,
         cadence: true,
@@ -1102,6 +1174,62 @@ export class V2OperationalTasksService
         }))
       });
       return { count: targets.length };
+    });
+  }
+
+  async updateSchedule(accountId: string, id: string, input: ScheduleEdit) {
+    const requested = input.targets[0];
+    const title = input.title.trim();
+    const description = input.description.trim();
+    const checklist = normalizeChecklist(input.checklist);
+    if (!title || !description || input.targets.length !== 1)
+      throw new BadRequestException('请填写任务名称、说明并选择一个执行目标');
+    return this.write(async (tx) => {
+      await this.account(accountId, tx);
+      const access = await resolveScopedPermission(accountId, 'operational-task:manage', tx);
+      const schedule = await tx.v2OperationalTaskSchedule.findFirst({
+        where: {
+          id, archivedAt: null, store: { deletedAt: null },
+          OR: access?.storeIds === null ? undefined : [
+            { createdBy: accountId },
+            ...(access?.storeIds ? [{ storeId: { in: access.storeIds } }] : [])
+          ]
+        }
+      });
+      if (!schedule) throw new ForbiddenException('无权编辑该循环模板');
+      if (new Date(input.updatedAt).getTime() !== schedule.updatedAt.getTime())
+        throw new ConflictException('循环模板已更新或刚刚派发，请刷新后再编辑');
+      if (requested.storeId !== schedule.storeId &&
+          !(access && (access.storeIds === null || access.storeIds.includes(requested.storeId))))
+        throw new ForbiddenException('无权将该模板移到目标门店');
+      const target = (await this.targets(undefined, tx, requested.storeId))
+        .find((option) => option.targetKey === requested.targetKey);
+      if (!target) throw new BadRequestException('循环派发目标已失效，请刷新');
+      if ((target.storeId !== schedule.storeId || target.targetKey !== schedule.targetKey) &&
+          await tx.v2OperationalTaskSchedule.findFirst({
+            where: {
+              createdBy: schedule.createdBy, batchId: schedule.batchId,
+              storeId: target.storeId, targetKey: target.targetKey, id: { not: id }
+            },
+            select: { id: true }
+          })) throw new ConflictException('同批模板已有该门店及执行组，请编辑对应模板');
+      if (!input.firstRunAt && input.cadence !== schedule.cadence)
+        throw new BadRequestException('调整循环周期时请指定下次派发时间');
+      const firstRunAt = input.firstRunAt ? new Date(input.firstRunAt) : schedule.firstRunAt;
+      if (input.firstRunAt && !(firstRunAt.getTime() > Date.now()))
+        throw new BadRequestException('下次派发时间必须晚于当前时间');
+      const ccRecipients = await this.resolveCc(tx, ccNames(input.ccUsernames), [target.storeId]);
+      const result = await tx.v2OperationalTaskSchedule.updateMany({
+        where: { id, archivedAt: null, updatedAt: schedule.updatedAt },
+        data: {
+          title, description, checklist, ccRecipients, category: input.category?.trim() || null,
+          reviewMode: input.reviewMode ?? schedule.reviewMode, cadence: input.cadence, dueHours: input.dueHours,
+          storeId: target.storeId, targetKey: target.targetKey, targetName: target.targetName,
+          ...(input.firstRunAt ? { firstRunAt, nextRunAt: firstRunAt } : {})
+        }
+      });
+      if (!result.count) throw new ConflictException('循环模板已更新，请刷新后再编辑');
+      return { nextRunAt: input.firstRunAt ? firstRunAt : schedule.nextRunAt };
     });
   }
 
@@ -1668,7 +1796,7 @@ export class V2OperationalTasksService
         return { count: previous.length, ...(references.length ? { reused: true } : {}) };
       }
       let sourceIssue:
-        | { index: number; label: string; reason: string; submittedAt: string }
+        | { index: number; label: string; reason: string; submittedAt: string; evidenceIds: string[] }
         | undefined;
       if (sourceTaskId) {
         const source = await tx.v2OperationalTask.findFirst({
@@ -1682,7 +1810,8 @@ export class V2OperationalTasksService
             storeId: true,
             checklist: true,
             checklistIssues: true,
-            submittedAt: true
+            submittedAt: true,
+            evidence: currentEvidence
           }
         });
         if (
@@ -1711,7 +1840,8 @@ export class V2OperationalTasksService
             index: sourceItemIndex,
             label,
             reason,
-            submittedAt: sourceSubmittedAt
+            submittedAt: sourceSubmittedAt,
+            evidenceIds: source.evidence.filter((photo) => photo.checklistItemId === sourceItem?.id).map(({ id }) => id)
           };
         }
       }
@@ -1905,7 +2035,7 @@ export class V2OperationalTasksService
     testStoreId?: string
   ) {
     if (!photo) throw new BadRequestException('请选择照片');
-    const encoded = await encodeTaskEvidence(photo);
+    const encoded = await encodeTaskEvidence(photo, new Date());
     await this.employeeTask(this.prisma, accountId, taskId, testStoreId);
     const stored = await this.objectStorage.put(encoded.image);
     try {
@@ -2106,7 +2236,8 @@ export class V2OperationalTasksService
       new Set(checklist.map((item) => item.id))
     );
     const images: Array<Awaited<ReturnType<typeof encodeTaskEvidence>>> = [];
-    for (const photo of photos) images.push(await encodeTaskEvidence(photo));
+    const receivedAt = new Date();
+    for (const photo of photos) images.push(await encodeTaskEvidence(photo, receivedAt));
     if (
       images.reduce((sum, image) => sum + image.byteSize, 0) +
         drafts.reduce((sum, draft) => sum + draft.byteSize, 0) >
