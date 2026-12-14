@@ -244,6 +244,7 @@
                   size="small"
                   type="primary"
                   :disabled="!item.enabled"
+                  v-if="item.reportType !== 'MANAGEMENT'"
                   :loading="pushingWecomId === item.id"
                   @click="pushWecom(item.id)"
                   >立即推送</n-button
@@ -378,7 +379,11 @@
                   : 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...'
               " /></n-form-item
           ><n-form-item label="报表范围"
-            ><n-radio-group v-model:value="form.reportType"
+            ><n-radio-group
+              v-model:value="form.reportType"
+              :disabled="!!editingWecomId && form.reportType === 'MANAGEMENT'"
+              @update:value="handleWecomType"
+              ><n-radio-button value="MANAGEMENT">门店管理群</n-radio-button
               ><n-radio-button value="SINGLE">单店</n-radio-button
               ><n-radio-button value="MULTI">多店对比</n-radio-button
               ><n-radio-button value="ALL"
@@ -390,6 +395,8 @@
               v-model:value="form.storeIds"
               :options="storeOptions"
               multiple
+              :disabled="!!editingWecomId && form.reportType === 'MANAGEMENT'"
+              :max="form.reportType === 'MANAGEMENT' ? 1 : undefined"
               filterable
               :max-tag-count="3" /></n-form-item
           ><n-checkbox v-model:checked="form.enabled">启用此推送配置</n-checkbox
@@ -398,7 +405,7 @@
             >启用定时推送</n-checkbox
           >
           <n-grid
-            v-if="form.scheduleEnabled"
+            v-if="form.scheduleEnabled && form.reportType !== 'MANAGEMENT'"
             :cols="2"
             :x-gap="12"
             responsive="screen"
@@ -433,8 +440,14 @@
                 class="full"
             /></n-form-item-gi>
           </n-grid>
+          <template v-if="form.reportType === 'MANAGEMENT'">
+            <n-form-item label="日报推送时间">
+              <n-time-picker v-model:formatted-value="form.scheduleTime" value-format="HH:mm" format="HH:mm" />
+            </n-form-item>
+            <n-alert type="info" :bordered="false">周报每周日 12:00，月报每月 1 日 12:00，均按北京时间。</n-alert>
+          </template>
           <n-alert
-            v-if="form.scheduleEnabled"
+            v-if="form.scheduleEnabled && form.reportType !== 'MANAGEMENT'"
             type="info"
             :bordered="false"
             class="schedule-tip"
@@ -730,10 +743,16 @@ function openWecom(item?: V2WecomWebhookConfig) {
   });
   modalOpen.value = true;
 }
+function handleWecomType(value: string) {
+  if (value === 'MANAGEMENT') {
+    form.scheduleTime = '10:00';
+    form.storeIds = form.storeIds.slice(0, 1);
+  }
+}
 function reportTypeText(value: string) {
   return (
     (
-      { SINGLE: '单店报表', MULTI: '多店对比', ALL: '全部门店' } as Record<
+      { SINGLE: '单店报表', MULTI: '多店对比', ALL: '全部门店', MANAGEMENT: '门店管理群' } as Record<
         string,
         string
       >
@@ -757,6 +776,7 @@ const weekdayOptions = [
 function scheduleText(item: V2WecomWebhookConfig) {
   if (!item.scheduleEnabled) return '未启用';
   const time = item.scheduleTime ?? '--:--';
+  if (item.reportType === 'MANAGEMENT') return `每日 ${time} · 周日 12:00 · 每月 1 日 12:00`;
   if (item.scheduleFrequency === 'WEEKLY')
     return `每周${weekdayOptions[(item.scheduleWeekday ?? 1) - 1]?.label ?? ''} ${time}`;
   if (item.scheduleFrequency === 'MONTHLY')

@@ -157,8 +157,8 @@ export class SaveV2WecomWebhookDto {
   @IsOptional()
   @IsUrl({ require_protocol: true, protocols: ['https'] })
   webhookUrl?: string;
-  @ApiProperty() @IsIn(['SINGLE', 'MULTI', 'ALL']) reportType!:
-    'SINGLE' | 'MULTI' | 'ALL';
+  @ApiProperty() @IsIn(['SINGLE', 'MULTI', 'ALL', 'MANAGEMENT']) reportType!:
+    'SINGLE' | 'MULTI' | 'ALL' | 'MANAGEMENT';
   @ApiPropertyOptional()
   @ValidateIf((dto: SaveV2WecomWebhookDto) => dto.reportType !== 'ALL')
   @IsArray()

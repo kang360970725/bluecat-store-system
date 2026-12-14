@@ -1,6 +1,6 @@
 # Operations Dashboard Scope
 
-Last updated: 2026-11-07
+Last updated: 2026-12-07
 
 ## Delivery boundary
 
@@ -9,6 +9,13 @@ Last updated: 2026-11-07
 - Preserve existing revenue, OTA, cost, payroll, permission, and reconciliation behavior.
 - Expand X Manager access only through reviewed read-only endpoints and existing session validation.
 - Never persist X Manager credentials, cookies, tokens, passwords, or verification codes.
+
+## Store management reports
+
+- The new daily report groups the seven requested revenue metrics by completed day and night shifts. Initial handover selection is 10:00 to 10:00 Shanghai time, pending sample verification. Calendar-day arrival counts use start times and distinct identified visitors through the existing usage-analytics contract. Shift revenue preserves auditable source references and a calculation rule version. When time windows overlap, shared product and redemption events are withheld from the affected totals until checked. Null amounts remain unavailable.
+- The daily report needs aggregate first-visit/activation counts and the subset with an online group-purchase first recharge. A separate no-computer-usage arrival count requires an independent visitation source. These fields require aggregate evidence from DATAN, without member identifiers.
+- New weekly snapshots use Sunday–Saturday periods. Weekly and monthly snapshots rank existing valid redemptions by platform/product and package-time classification. Offline recharge rankings need an explicit offline transaction classification and grouped actual-principal counts. New-member product rankings need activation counts joined to the first recharge product inside the collector's approved data boundary.
+- One encrypted management-group webhook per store handles daily, weekly and monthly delivery. Store and period claims in push logs prevent repeated automatic sends. All three schedules use the Shanghai timezone.
 
 ## Reference report structure
 

@@ -29,6 +29,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
 
 export class CreateV2OrganizationDto {
@@ -472,6 +473,34 @@ export class CreateV2StoreCostDto {
   formula?: string;
   @ApiPropertyOptional() @IsOptional() @IsDateString() effectiveFrom?: string;
   @ApiPropertyOptional() @IsOptional() @IsDateString() effectiveTo?: string;
+}
+
+export class V2CostMatrixItemDto {
+  @IsString() @MinLength(1) @MaxLength(40) code!: string;
+  @IsString() @MinLength(1) @MaxLength(80) name!: string;
+  @IsString() @MinLength(1) @MaxLength(40) category!: string;
+  @IsEnum(V2CostCalculationMethod) method!: V2CostCalculationMethod;
+  @IsEnum(V2CostFrequency) frequency!: V2CostFrequency;
+}
+
+export class V2CostMatrixCellDto {
+  @IsString() @MinLength(1) storeId!: string;
+  @IsString() @MinLength(1) @MaxLength(40) code!: string;
+  @IsNumber({ maxDecimalPlaces: 6 }) @Min(0) @Max(999999999999) value!: number;
+}
+
+export class SaveV2CostMatrixDto {
+  @Matches(/^[a-f0-9]{64}$/) revision!: string;
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/) month!: string;
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional() @IsArray() @ArrayMaxSize(300) @IsString({ each: true }) @MaxLength(40, { each: true })
+  categories?: string[];
+  @IsArray() @ArrayMaxSize(300) @ValidateNested({ each: true }) @Type(() => V2CostMatrixItemDto)
+  items!: V2CostMatrixItemDto[];
+  @IsArray() @ArrayMaxSize(3000) @ValidateNested({ each: true }) @Type(() => V2CostMatrixCellDto)
+  cells!: V2CostMatrixCellDto[];
+  @IsArray() @ArrayMaxSize(300) @IsString({ each: true })
+  remove!: string[];
 }
 
 export class CorrectV2StoreCostDto extends CreateV2StoreCostDto {

@@ -2292,7 +2292,6 @@ onUnmounted(() => {
 }
 
 .message-dialog {
-  width: min(680px, 92vw);
   max-height: 82vh;
 }
 

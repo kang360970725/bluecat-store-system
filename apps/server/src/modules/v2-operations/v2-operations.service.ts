@@ -17,8 +17,10 @@ import {
   randomBytes,
   randomUUID
 } from 'node:crypto';
+import { dailyReportSvg, managementReportSvg, type DailyReport, type ManagementReport } from './management-report-image';
 import sharp from 'sharp';
 import { PrismaService } from '../../database/prisma.service';
+import { activeStoreCostWindow } from '../../common/store-cost-month';
 import {
   normalizeLiveRevenue,
   normalizeSettledRevenue,
@@ -63,7 +65,8 @@ const CAPTURE_MODULES = new Set([
   'members',
   'shifts',
   'branches',
-  'machines'
+  'machines',
+  'machine_layout'
 ]);
 
 @Injectable()
@@ -213,7 +216,10 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
     if (dto.webhookUrl) this.assertWecomWebhook(dto.webhookUrl);
     const storeIds =
       dto.reportType === 'ALL' ? [] : [...new Set(dto.storeIds ?? [])];
-    if (dto.reportType === 'SINGLE' && storeIds.length !== 1)
+    const management = dto.reportType === 'MANAGEMENT';
+    if (existing && (existing.reportType === 'MANAGEMENT') !== management)
+      throw new BadRequestException('门店管理群配置与经营排名配置不能互相转换');
+    if ((dto.reportType === 'SINGLE' || management) && storeIds.length !== 1)
       throw new BadRequestException('单店报表必须选择一家门店');
     if (dto.reportType === 'MULTI' && storeIds.length < 2)
       throw new BadRequestException('多店对比至少选择两家门店');
@@ -224,16 +230,24 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
       if (count !== storeIds.length)
         throw new BadRequestException('包含不存在的门店');
     }
-    if (dto.scheduleEnabled && (!dto.scheduleFrequency || !dto.scheduleTime))
+    if (management) {
+      const configured = await this.prisma.v2WecomWebhookConfig.findUnique({
+        where: { id: `management-${storeIds[0]}` }, select: { id: true, deletedAt: true }
+      });
+      if ((existing && existing.id !== `management-${storeIds[0]}`) ||
+          (configured && !configured.deletedAt && configured.id !== existing?.id))
+        throw new BadRequestException('该门店已配置管理群，或当前配置不能更换门店');
+    }
+    if (!management && dto.scheduleEnabled && (!dto.scheduleFrequency || !dto.scheduleTime))
       throw new BadRequestException('启用定时推送时必须选择周期和推送时间');
     if (
-      dto.scheduleEnabled &&
+      !management && dto.scheduleEnabled &&
       dto.scheduleFrequency === 'WEEKLY' &&
       !dto.scheduleWeekday
     )
       throw new BadRequestException('按周推送必须选择星期');
     if (
-      dto.scheduleEnabled &&
+      !management && dto.scheduleEnabled &&
       dto.scheduleFrequency === 'MONTHLY' &&
       !dto.scheduleMonthDay
     )
@@ -244,14 +258,14 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
       storeIds,
       enabled: dto.enabled ?? true,
       scheduleEnabled: dto.scheduleEnabled ?? false,
-      scheduleFrequency: dto.scheduleEnabled ? dto.scheduleFrequency : null,
-      scheduleTime: dto.scheduleEnabled ? dto.scheduleTime : null,
+      scheduleFrequency: management ? null : dto.scheduleEnabled ? dto.scheduleFrequency : null,
+      scheduleTime: management ? dto.scheduleTime ?? '10:00' : dto.scheduleEnabled ? dto.scheduleTime : null,
       scheduleWeekday:
-        dto.scheduleEnabled && dto.scheduleFrequency === 'WEEKLY'
+        !management && dto.scheduleEnabled && dto.scheduleFrequency === 'WEEKLY'
           ? dto.scheduleWeekday
           : null,
       scheduleMonthDay:
-        dto.scheduleEnabled && dto.scheduleFrequency === 'MONTHLY'
+        !management && dto.scheduleEnabled && dto.scheduleFrequency === 'MONTHLY'
           ? dto.scheduleMonthDay
           : null,
       ...(dto.webhookUrl
@@ -262,6 +276,14 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
         : {}),
       updatedBy: user.id
     };
+    if (management && !existing) {
+      const managementId = `management-${storeIds[0]}`;
+      const restored = await this.prisma.v2WecomWebhookConfig.updateMany({
+        where: { id: managementId, deletedAt: { not: null } },
+        data: { ...data, deletedAt: null }
+      });
+      if (restored.count) return { id: managementId };
+    }
     return existing
       ? this.prisma.v2WecomWebhookConfig.update({
           where: { id: existing.id },
@@ -283,6 +305,7 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
       : this.prisma.v2WecomWebhookConfig.create({
           data: {
             ...data,
+            ...(management && { id: `management-${storeIds[0]}` }),
             webhookEncrypted: data.webhookEncrypted!,
             webhookMasked: data.webhookMasked!,
             createdBy: user.id
@@ -352,6 +375,8 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
     });
     if (!config) throw new NotFoundException('企微推送配置不存在');
     if (!config.enabled) throw new BadRequestException('该企微推送配置已停用');
+    if (config.reportType === 'MANAGEMENT')
+      throw new BadRequestException('门店管理群使用运营报表定时推送');
     const configuredStoreIds = Array.isArray(config.storeIds)
       ? config.storeIds.map(String)
       : [];
@@ -469,26 +494,7 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
       )
         .png({ compressionLevel: 9, palette: true })
         .toBuffer();
-      if (png.length > 2 * 1024 * 1024)
-        throw new Error('生成的报表图片超过企微 2MB 限制');
-      const md5 = createHash('md5').update(png).digest('hex');
-      const webhook = this.decryptSecret(config.webhookEncrypted);
-      this.assertWecomWebhook(webhook);
-      const response = await fetch(webhook, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          msgtype: 'image',
-          image: { base64: png.toString('base64'), md5 }
-        }),
-        signal: AbortSignal.timeout(15000)
-      });
-      const result = (await response.json()) as {
-        errcode?: number;
-        errmsg?: string;
-      };
-      if (!response.ok || result.errcode !== 0)
-        throw new Error(result.errmsg || `HTTP ${response.status}`);
+      const md5 = await this.sendWecomImage(config.webhookEncrypted, png);
       await this.prisma.v2WecomPushLog.update({
         where: { id: log.id },
         data: {
@@ -512,6 +518,69 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
       });
       throw new BadRequestException(`企微报表推送失败：${detail}`);
     }
+  }
+
+  sendManagementReport(storeId: string, type: 'WEEK' | 'MONTH', periodKey: string, snapshot: ManagementReport) {
+    return this.sendManagementSnapshot(storeId, type, periodKey, snapshot, () => managementReportSvg(type, snapshot));
+  }
+
+  sendDailyManagementReport(storeId: string, snapshot: DailyReport) {
+    return this.sendManagementSnapshot(storeId, 'DAY', snapshot.date, snapshot, () => dailyReportSvg(snapshot));
+  }
+
+  private async sendManagementSnapshot(
+    storeId: string, type: 'DAY' | 'WEEK' | 'MONTH', periodKey: string,
+    snapshot: DailyReport | ManagementReport, render: () => string
+  ) {
+    const configId = `management-${storeId}`;
+    const config = await this.prisma.v2WecomWebhookConfig.findFirst({
+      where: { id: configId, reportType: 'MANAGEMENT', deletedAt: null, enabled: true, scheduleEnabled: true },
+      select: { webhookEncrypted: true }
+    });
+    if (!config) return;
+    const id = createHash('sha256').update(JSON.stringify([configId, type, periodKey])).digest('hex');
+    const claimed = await this.prisma.v2WecomPushLog.createMany({
+      data: [{
+        id, configId, reportType: type, reportMonth: periodKey, storeIds: [storeId],
+        snapshot: JSON.parse(JSON.stringify(snapshot)), status: 'PROCESSING'
+      }],
+      skipDuplicates: true
+    });
+    if (!claimed.count) return;
+    try {
+      const png = await sharp(Buffer.from(render()))
+        .png({ compressionLevel: 9, palette: true })
+        .toBuffer();
+      const imageMd5 = await this.sendWecomImage(config.webhookEncrypted, png);
+      await this.prisma.v2WecomPushLog.update({
+        where: { id }, data: { status: 'SUCCESS', imageBytes: png.length, imageMd5, sentAt: new Date() }
+      });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : '未知错误';
+      await this.prisma.v2WecomPushLog.update({
+        where: { id }, data: { status: 'FAILED', errorMessage: detail }
+      });
+      throw error;
+    }
+  }
+
+  private async sendWecomImage(webhookEncrypted: string, png: Buffer) {
+    if (png.length > 2 * 1024 * 1024)
+      throw new Error('生成的报表图片超过企微 2MB 限制');
+    const md5 = createHash('md5').update(png).digest('hex');
+    const webhook = this.decryptSecret(webhookEncrypted);
+    this.assertWecomWebhook(webhook);
+    const response = await fetch(webhook, {
+      method: 'POST',
+      redirect: 'error',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ msgtype: 'image', image: { base64: png.toString('base64'), md5 } }),
+      signal: AbortSignal.timeout(15_000)
+    });
+    const result = await response.json() as { errcode?: number };
+    if (!response.ok || result.errcode !== 0)
+      throw new Error(`企微返回错误（HTTP ${response.status}，代码 ${result.errcode ?? '未知'}）`);
+    return md5;
   }
 
   private async runDueWecomSchedulesSafely() {
@@ -561,7 +630,8 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
         enabled: true,
         scheduleEnabled: true,
         deletedAt: null,
-        scheduleTime: time
+        scheduleTime: time,
+        reportType: { not: 'MANAGEMENT' }
       }
     });
     for (const config of configs) {
@@ -1487,10 +1557,7 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
       this.prisma.v2StoreCostConfig.findMany({
         where: {
           ...scope,
-          enabled: true,
-          deletedAt: null,
-          effectiveFrom: { lt: monthEnd },
-          OR: [{ effectiveTo: null }, { effectiveTo: { gte: monthStart } }]
+          ...activeStoreCostWindow(monthStart, monthEnd)
         },
         select: {
           storeId: true,
@@ -1651,10 +1718,7 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
         this.prisma.v2StoreCostConfig.findMany({
           where: {
             storeId,
-            enabled: true,
-            deletedAt: null,
-            effectiveFrom: { lt: monthEnd },
-            OR: [{ effectiveTo: null }, { effectiveTo: { gte: monthStart } }]
+            ...activeStoreCostWindow(monthStart, monthEnd)
           },
           orderBy: [{ category: 'asc' }, { name: 'asc' }]
         }),
@@ -1977,10 +2041,7 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
       this.prisma.v2StoreCostConfig.findMany({
         where: {
           storeId,
-          enabled: true,
-          deletedAt: null,
-          effectiveFrom: { lt: monthEnd },
-          OR: [{ effectiveTo: null }, { effectiveTo: { gte: monthStart } }]
+          ...activeStoreCostWindow(monthStart, monthEnd)
         }
       }),
       this.prisma.v2StoreCostCorrection.findMany({
@@ -3796,6 +3857,13 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
       pending,
       mapped: mappedIds.size
     };
+  }
+
+  readStoreMachineLayout(externalStoreId: string) {
+    const query = new URLSearchParams({ externalStoreId });
+    return this.fetchCollector(`/bridge/bluecat/v1/stores/machine-layout?${query}`, {
+      signal: AbortSignal.timeout(12_000)
+    });
   }
 
   async syncAllStoreMachineCounts(user: CurrentUser) {

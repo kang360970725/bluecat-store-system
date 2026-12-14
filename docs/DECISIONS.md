@@ -63,6 +63,13 @@ This is the current business-rule register. New decisions are appended with a da
 - Existing historical cost records are not deleted through ordinary business operations.
 - Authorized users may add missing month-end cost items and make auditable historical corrections because start-date changes or delayed statistics can affect past months.
 - Recalculation and development testing must remain repeatable without producing duplicate cost facts.
+- 2026-12-04: The store cost tab opens on the current Asia/Shanghai month. Recurring configurations carry forward while effective, including months without their own configuration rows. Explicitly ended costs stay ended.
+- Current-month cost changes take effect from the start of that month and carry forward into subsequent months. Earlier months retain their versions. An authorized historical correction, including a historical-only addition, applies only to the selected month and does not become a recurring configuration.
+
+## Hardware library
+
+- 2026-12-10: The hardware library has its own MySQL database and procurement records. Store and workstation assignment are deferred. Batch intake accepts multiple hardware categories and models, recording each physical unit independently.
+- 2026-12-10: Store Center can assign an existing physical hardware unit to one machine in a store. The Store database owns the assignment and the hardware database continues to own procurement records. The association uses the store and configured machine number. Changing the area alone does not change which machine holds the hardware.
 
 ## Data and crawler integrity
 
@@ -159,3 +166,42 @@ This is the current business-rule register. New decisions are appended with a da
 - Ordinary and overtime assignments are distinct. A person already working a regular shift that day cannot also be selected for overtime. Rest, work and overtime remain auditable and attendance only exposes published or locked non-rest assignments.
 
 - Inspection schedule edits apply only to future dispatches. Existing task content, evidence, due dates, and completion history are retained. Evidence uploaded after the inspection follow-up is stamped with the server receipt time in Asia/Shanghai. The mini-program uploads camera captures from temporary files.
+## Store management reports and shared cost maintenance (2026-12-07)
+
+- The daily report shows the previous day's day and night shifts. Include each completed shift as a whole using the handover timestamp as the initial attribution basis. Verify the Shanghai midnight boundary against actual handover data before settling the precise daily selection window. Daily delivery defaults to 10:00 Shanghai time and is configurable per store.
+- The daily report separates X net-fee, group-purchase, drink, meal, rental, snack, and errand revenue by shift. Arrival count and distinct visitors use observed computer-usage records. If the collector provides reliable visits without computer usage, show those separately.
+- A daily new visiting member is a member activated on their first in-store computer-use visit. Online new members are a subset whose first recharge came from an online group-purchase product. The existing weekly/monthly membership metric retains its own definition.
+- Weekly reports run on Sunday at 12:00 Shanghai time, covering the previous Sunday 00:00 up to the delivery day's Sunday 00:00. Monthly reports run on the first day at 12:00, covering the preceding calendar month using midnight boundaries. Each goes to the configured management group for that store.
+- Weekly and monthly rankings use valid redemption quantities for Meituan and Douyin separately (top five per platform), counts of offline recharge transactions grouped by actual principal amount (top five amounts), newly activated members attributed to each group-purchase product (top three), and valid package-time redemptions by product (top three).
+- Shared cost maintenance owns item definitions, categories, and deletion. Its matrix applies cell changes to selected stores in one submission. Block removal when any store still has a non-zero effective value, including stores outside the selection, and identify the affected stores. Store-center recurring maintenance edits values only.
+- Recurring cost edits take effect in the current Shanghai month and carry forward until changed. Monthly review remains with the designated operator. Historical corrections retain the existing month-specific process.
+- 2026-12-10: Cost categories may be created and saved before adding any cost item or store value. A category name that matches an existing name after trimming uses the same group. New categories, definitions and selected store values share the cost matrix submit action.
+
+
+## X Manager report source confirmation (2026-12-09)
+
+- Use X Manager `财务 → 充值数据表 → 充值额度排行表` as the source for the offline recharge ranking. Confirm the response exposes offline actual-principal groups and transaction counts for the selected store and date range.
+- Use X Manager `会员 → 会员列表 → 上网会员` and its card-opening timestamp to establish when a card was opened. The timestamp is evidence of opening; first in-store computer-use activation and first recharge product attribution still require matching evidence for the previously confirmed metrics.
+- Use X Manager `团购管理 → 核销记录` for redemption facts. Daily group-purchase revenue and the new weekly/monthly redemption rankings also exclude products flagged as brush purchases through the existing Store management flag.
+
+
+## Daily report boundaries and recharge aggregation (2026-12-09)
+
+- Present separate natural-day and handover-day daily views. The natural day uses Shanghai 00:00 to the next 00:00 and shows one daily total. The handover day preserves whole shifts, ending at the next actual morning handover and starting after the preceding actual morning handover. Use the store's configured business-day start for a missing boundary and disclose that fallback. Operators can compare both views when validating the business rule; scheduled delivery continues to use the handover view.
+- If the recharge amount ranking does not supply reliable period totals, preaggregate all verified offline principal amounts by store and Shanghai day during collection. Keep all amount groups and transaction counts so later weekly and monthly rankings can reuse the daily results. Generate and persist the period leaderboard with the report; viewing reports does not query X Manager for recharge transactions.
+
+## Device operations pilot
+
+- The terminal samples host counters every second and uses 10-second summaries for normal detail. It sends normal batches every 180 seconds by default and checks for commands every 30 seconds. Diagnostic and anomaly batches are sent approximately every 10 seconds. A manual diagnostic expires after five minutes. Actual display-frame events for configured games are aggregated in 10-second frame-time windows during manual diagnostics. The report displays coverage.
+- Super administrators can upload private wallpaper assets and assign them to active paired seats in an operating store. The same control surface can restore the preceding assignment or the original user wallpaper. Closed stores are excluded. A device acknowledges whether the active local desktop applied the assignment.
+
+- Device desktop ads use admin-only store operations. Each operating store has one playlist of at most four scheduled text, image-only, or image-with-text ads, aimed at the whole store or selected paired seats. A draft is independent of store targeting and retained in its browser tab. Terminals receive only currently valid ads and expire the display within 90 seconds without renewal. Images use private storage and are downloadable only when assigned to the requesting device. The card stays behind foreground applications.
+
+- Device operations defaults to stores with a currently paired terminal. Monitored totals include enabled, bound terminals even when offline. Online totals use the existing heartbeat threshold. All operating stores remain available for initial pairing. Uptime is an elapsed duration with each displayed month representing 30 days.
+
+## 首次上机与首充归因（2026-12-09）
+
+- 新到店会员以本店首次实际开台上机为准。开卡时间确定待核验会员范围，首次上机需要会员活动和独立上机记录在同门店、终端、开始时间一致。到店未上机目前无独立来源。
+- 线上新会员是新到店会员中首笔正数本金来自线上团购核销的子集。首充必须在首次上机前或同一时刻。赠送、无法确认、并列首充和晚于首次上机的充值均不用于来源归因。日表显示已核实人数和待核实提示。
+- 周月报按团购实际激活的去重会员人数取前三。核销需要同店、同会员 ID、同平台且唯一有效订单。Store 的刷单标记照常生效。缺日期时暂不展示排行，日期齐全但部分来源未明时仅展示已核实商品，并提示覆盖范围。
+- 本次 Bridge 以北京时间自然日提供本店数据，交班日报的会员栏沿用自然日口径并明示。上线启用日期以前开卡的会员与跨店历史不在本版本核验范围。

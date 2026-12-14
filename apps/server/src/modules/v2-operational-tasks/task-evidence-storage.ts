@@ -21,11 +21,17 @@ export class TaskEvidenceObjectStorage {
 
   constructor(private readonly config: ConfigService) {}
 
-  async put(image: Uint8Array): Promise<StoredTaskEvidence> {
+  async put(
+    image: Uint8Array,
+    namespace:
+      | 'task-evidence'
+      | 'device-wallpaper'
+      | 'device-announcement' = 'task-evidence'
+  ): Promise<StoredTaskEvidence> {
     const { client, bucket } = this.connection();
     const now = new Date();
     const objectKey = [
-      'task-evidence',
+      namespace,
       String(now.getUTCFullYear()),
       String(now.getUTCMonth() + 1).padStart(2, '0'),
       `${randomUUID()}.jpg`
