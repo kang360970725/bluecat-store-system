@@ -57,8 +57,12 @@ async function checkPublishing(reference: Buffer) {
     v2OperationalTaskSchedule: {
       findMany: async () => [],
       findFirst: async () => templateWrites[0],
-      createMany: async ({ data }: { data: unknown[] }) => templateWrites.push(...data),
-      updateMany: async () => ({ count: 1 })
+      createMany: async ({ data }: { data: unknown[] }) =>
+        templateWrites.push(...data.map((entry) => ({ ...(entry as object), updatedAt: new Date('2026-12-14T04:00:00Z') }))),
+      updateMany: async ({ data }: { data: object }) => {
+        Object.assign(templateWrites[0] as object, data);
+        return { count: 1 };
+      }
     }
   };
   const config = new ConfigService();
@@ -96,6 +100,22 @@ async function checkPublishing(reference: Buffer) {
   })));
   assert.deepEqual(taskWrites.map((task) => (task as { category: string }).category),
     ['门店自查', '门店自查']);
+
+  const savedTask = structuredClone(taskWrites[1]);
+  const edit = { ...input, title: '新版巡店要求', updatedAt: '2026-12-14T04:00:00Z', cadence: 'DAILY' as const, dueHours: 3 };
+  await assert.rejects(service.updateSchedule('ordinary-account', 'recurring:0', {
+    ...edit, updatedAt: '2026-12-13T04:00:00Z'
+  }), /已更新/);
+  await assert.rejects(service.updateSchedule('ordinary-account', 'recurring:0', {
+    ...edit, cadence: 'WEEKLY'
+  }), /下次派发时间/);
+  const edited = await service.updateSchedule('ordinary-account', 'recurring:0', {
+    ...edit, firstRunAt: future
+  });
+  assert.equal(edited.nextRunAt.toISOString(), future);
+  assert.equal((templateWrites[0] as { title: string }).title, edit.title);
+  assert.deepEqual(taskWrites[1], savedTask);
+  assert.equal(taskWrites.length, 2);
 
   const [, dto] = Reflect.getMetadata(
     'design:paramtypes', V2OperationalTasksController.prototype, 'dispatchWithReferences'
@@ -275,6 +295,11 @@ async function main() {
   const encoded = await encodeTaskEvidence(source);
   assert.ok(encoded.byteSize <= maxEncodedEvidenceFileSize);
   assert.ok(encoded.width <= 1440 && encoded.height <= 1440);
+  const stamped = await encodeTaskEvidence(source, new Date('2026-12-14T06:23:45Z'));
+  assert.notDeepEqual(stamped.image, encoded.image);
+  assert.equal(stamped.width, encoded.width);
+  assert.equal(stamped.height, encoded.height);
+  assert.ok(stamped.byteSize <= maxEncodedEvidenceFileSize);
   assert.equal(maxEvidenceFiles, 12);
   assert.equal(maxEncodedEvidenceTotalSize, 9 * 1024 * 1024);
 

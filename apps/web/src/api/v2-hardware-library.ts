@@ -1,0 +1,23 @@
+import type {
+  HardwareLibraryResult, HardwarePurchaseInput, HardwareType, HardwareUnitUpdate, HardwareUnitView
+} from '@bluecat/shared';
+import { request } from './http';
+
+const path = '/v2/hardware-library';
+
+export function getHardwareLibrary(filters: { page: number; type?: HardwareType; search?: string }) {
+  const query = new URLSearchParams({ page: String(filters.page) });
+  if (filters.type) query.set('type', filters.type);
+  if (filters.search) query.set('search', filters.search);
+  return request<HardwareLibraryResult>(`${path}?${query}`);
+}
+
+export const createHardwarePurchase = (body: HardwarePurchaseInput) =>
+  request<{ id: string; batchNumber: string; unitCount: number; replayed: boolean; assetCodes?: string[] }>(path + '/purchases', {
+    method: 'POST', body: JSON.stringify(body)
+  });
+
+export const updateHardwareUnit = (id: string, body: HardwareUnitUpdate) =>
+  request<HardwareUnitView>(path + '/units/' + encodeURIComponent(id), {
+    method: 'PATCH', body: JSON.stringify(body)
+  });

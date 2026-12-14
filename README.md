@@ -58,3 +58,7 @@ pnpm prisma:migrate
 - 后端：`http://127.0.0.1:3001/api`
 - Swagger：`http://127.0.0.1:3001/api/docs`
 - 本地测试账号通过种子数据或安全渠道获取，不在仓库中记录明文密码。
+
+### 硬件基础配置库
+
+硬件台账使用独立的 MySQL 数据库。创建独立数据库和账号后设置 `HARDWARE_DATABASE_URL`，再运行 `pnpm hardware:deploy`。通常的 `pnpm prisma:generate` 会生成门店与硬件客户端。硬件迁移使用 `prisma/hardware`，门店迁移步骤仍使用 `prisma/migrations`。

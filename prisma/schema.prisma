@@ -724,6 +724,8 @@ model V2OrganizationEmployment {
 }
 
 model V2Store {
+  deviceTerminals V2DeviceTerminal[]
+  deviceDesktopAnnouncement V2DeviceDesktopAnnouncement?
   operationalTaskSchedules V2OperationalTaskSchedule[]
   operationalTasks V2OperationalTask[]
   operationalTaskExecutorGroups V2OperationalTaskExecutorGroup[]
@@ -750,6 +752,7 @@ model V2Store {
   costCorrections           V2StoreCostCorrection[]
   investments               V2StoreInvestment[]
   assets                    V2StoreAsset[]
+  machineHardware           V2StoreMachineHardware[]
   areas                     V2StoreArea[]
   accountScopes             V2AccountStoreScope[]
   shifts                    V2StoreShift[]
@@ -1459,6 +1462,14 @@ model V2StoreOperatingProfile {
   updatedBy       String?   @map("updated_by")
 
   @@map("v2_store_operating_profiles")
+}
+
+model V2CostCategory {
+  name      String   @id @db.VarChar(40)
+  createdAt DateTime @default(now()) @map("created_at")
+  createdBy String?  @map("created_by")
+
+  @@map("v2_cost_categories")
 }
 
 model V2CostItemTemplate {
@@ -2690,3 +2701,137 @@ model V2EmployeeTestAccess {
   @@map("v2_employee_test_access")
 }
 
+model V2DeviceTerminal {
+  id                  String                   @id @default(cuid())
+  storeId             String                   @map("store_id")
+  store               V2Store                  @relation(fields: [storeId], references: [id])
+  seat                String                   @db.VarChar(64)
+  credentialHash      String?                  @unique @map("credential_hash") @db.Char(64)
+  deviceId            String?                  @map("device_id") @db.Char(32)
+  version             String?                  @db.VarChar(40)
+  lastSeenAt          DateTime?                @map("last_seen_at")
+  activeDiagnosticId  String?                  @map("active_diagnostic_id")
+  wallpaperId         String?                  @map("wallpaper_id")
+  previousWallpaperId String?                  @map("previous_wallpaper_id")
+  wallpaperRevision   String?                  @map("wallpaper_revision") @db.Char(36)
+  wallpaperStatus     String?                  @map("wallpaper_status") @db.VarChar(16)
+  wallpaperUpdatedAt  DateTime?                @map("wallpaper_updated_at")
+  wallpaperUpdatedBy  String?                  @map("wallpaper_updated_by")
+  points              V2DeviceTelemetry[]
+  diagnostics         V2DeviceDiagnostic[]
+
+  @@unique([storeId, seat])
+  @@map("v2_device_terminals")
+}
+
+model V2DeviceTelemetry {
+  terminalId   String           @map("terminal_id")
+  terminal     V2DeviceTerminal @relation(fields: [terminalId], references: [id])
+  at           DateTime
+  kind         String           @db.VarChar(16)
+  captureId    String           @map("capture_id") @db.VarChar(64)
+  trigger      String?          @db.VarChar(40)
+  payload      Json
+
+  @@id([terminalId, at, kind, captureId])
+  @@index([at])
+  @@index([kind, at])
+  @@map("v2_device_telemetry")
+}
+
+model V2DeviceDiagnostic {
+  id          String           @id @default(cuid())
+  terminalId  String           @map("terminal_id")
+  terminal    V2DeviceTerminal @relation(fields: [terminalId], references: [id])
+  startedAt   DateTime         @default(now()) @map("started_at")
+  startedBy   String           @map("started_by")
+  expiresAt   DateTime         @map("expires_at")
+  stoppedAt   DateTime?        @map("stopped_at")
+  stoppedBy   String?          @map("stopped_by")
+
+  frameWindows V2DeviceFrameWindow[]
+
+  @@index([terminalId, startedAt])
+  @@index([expiresAt])
+  @@map("v2_device_diagnostics")
+}
+
+model V2DeviceTelemetryBucket {
+  terminalId String   @map("terminal_id")
+  deviceId   String   @map("device_id") @db.Char(32)
+  seconds    Int
+  at         DateTime
+  samples    Int
+  stats      Json
+
+  @@id([terminalId, seconds, at, deviceId])
+  @@index([seconds, at])
+  @@map("v2_device_telemetry_buckets")
+}
+
+model V2DeviceCaptureSummary {
+  terminalId String   @map("terminal_id")
+  captureId  String   @map("capture_id") @db.VarChar(64)
+  kind       String   @db.VarChar(16)
+  trigger    String?  @db.VarChar(40)
+  firstAt    DateTime @map("first_at")
+  lastAt     DateTime @map("last_at")
+
+  @@id([terminalId, captureId])
+  @@index([terminalId, lastAt])
+  @@index([lastAt])
+  @@map("v2_device_capture_summaries")
+}
+
+
+model V2DeviceWallpaperAsset {
+  id        String   @id @default(cuid())
+  name      String   @db.VarChar(100)
+  objectKey String   @unique @map("object_key") @db.VarChar(160)
+  sha256    String   @db.Char(64)
+  width     Int
+  height    Int
+  bytes     Int
+  createdAt DateTime @default(now()) @map("created_at")
+  createdBy String   @map("created_by")
+
+  @@index([createdAt])
+  @@map("v2_device_wallpaper_assets")
+}
+
+model V2DeviceFrameWindow {
+  diagnosticId String             @map("diagnostic_id")
+  diagnostic   V2DeviceDiagnostic @relation(fields: [diagnosticId], references: [id], onDelete: Cascade)
+  slot         Int
+  payload      Json
+
+  @@id([diagnosticId, slot])
+  @@map("v2_device_frame_windows")
+}
+
+model V2DeviceDesktopAnnouncement {
+  storeId     String   @id @map("store_id")
+  store       V2Store  @relation(fields: [storeId], references: [id], onDelete: Cascade, map: "device_desktop_announcements_store_fkey")
+  entries     Json
+  terminalIds Json     @map("terminal_ids")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+  updatedBy   String   @map("updated_by")
+
+  @@map("v2_device_desktop_announcements")
+}
+
+model V2StoreMachineHardware {
+  id             String   @id @default(cuid())
+  storeId        String   @map("store_id")
+  store          V2Store  @relation(fields: [storeId], references: [id])
+  machineNumber  String   @map("machine_number") @db.VarChar(80)
+  hardwareUnitId String   @unique @map("hardware_unit_id")
+  hardwareType   String   @map("hardware_type") @db.VarChar(32)
+  hardwareLabel  String   @map("hardware_label") @db.VarChar(220)
+  hardwareNumber String   @map("hardware_number") @db.VarChar(80)
+  assignedAt     DateTime @default(now()) @map("assigned_at")
+  assignedBy     String   @map("assigned_by")
+
+  @@index([storeId, machineNumber])
+  @@map("v2_store_machine_hardware")
+}

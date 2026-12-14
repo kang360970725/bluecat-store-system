@@ -54,6 +54,10 @@ Bridge consumers must upsert by stable business identity and must never accumula
 
 The Bridge `v1` path is the current integration contract version, not the removed legacy Store business implementation. OTA product catalog and recharge bill-flow capability still return explicit warnings until their source collectors exist; values are never fabricated.
 
+### Offline recharge amount bins
+
+DATAN feature commit `1246560` defines authenticated, read-only `GET /bridge/bluecat/v1/recharge/amount-bins?externalStoreId=…&start=YYYY-MM-DD&end=YYYY-MM-DD`. Responses contain complete daily confirmed-counter amount bins, integer `principalFen`, transaction counts, source/rule version references and explicit date coverage. Check `missingDays` and `unknownChannelDays`; a captured day with zero bins is a valid zero. Sum all daily bins by principal amount before taking a period top five. Store report reads use persisted results and never trigger collection. The producer was released first on December 9, 2026, then the Store weekly and monthly consumer. Incomplete coverage withholds the ranked rows. The existing persisted-report read path does not invoke the Bridge.
+
 ## Mapping migration and rollback
 
 Migration `20261011110000_consolidate_external_store_mappings` first records all legacy external IDs as V2 candidates, copies only resolvable confirmed mappings into `V2DataSourceConnection` without overwriting existing V2 bindings, then renames the old table to `legacy_store_external_mappings_archive`. Unmatched, closed-store, duplicate, or otherwise conflicting rows remain reviewable and are not auto-bound. Rollback is code rollback plus renaming the archive table back; production execution requires a separate approval and verified backup.
@@ -73,3 +77,11 @@ Never copy collector `.env` files, credentials, cookies, signed parameters, stor
 ## Local development
 
 Developers clone the repositories as siblings and start them independently. The business system points its Bridge base URL to the local collector, normally `http://127.0.0.1:8001`.
+
+### Verified new-member attribution
+
+The authenticated read endpoint is `GET /bridge/bluecat/v1/operations/member-attribution?externalStoreId=…&start=YYYY-MM-DD&end=YYYY-MM-DD`. It returns only per-store natural-day aggregates for at most 63 inclusive Shanghai dates. Coverage describes days with a saved snapshot. Each row includes the opening cohort start, verified first visits, confirmed first online recharges, unknown and failed verification counts, counts for confirmed online recharges without a verified product, product counts and a rule version/source hash. No member identity or raw record is transferred. Store daily reports use the matching date; period rankings aggregate by platform and external product ID, apply existing brush-product configuration and require coverage for every date. The preceding historical snapshot path remains separate.
+
+### Store area layout and rates
+
+The staged authenticated `GET /bridge/bluecat/v1/stores/machine-layout?externalStoreId=…` returns the requested store's configured areas, machine numbers and the projected base hourly and discount package rate calendars. Machine numbers are opaque strings with their leading zeroes retained. Area pricing records store their original capture timestamp separately and missing coverage is explicit. A detailed refresh uses the existing task-control contract with module `machine_layout`. Store hardware assignments are local operational data and never enter the Bridge or the separate hardware procurement database.

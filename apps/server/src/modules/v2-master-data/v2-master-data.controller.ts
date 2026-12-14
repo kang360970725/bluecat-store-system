@@ -37,7 +37,7 @@ import {
   UpdateV2AccountScopeDto,
   UpdateV2AccountRolesDto,
   CreateV2RoleDto,
-  CreateV2StoreCostDto,
+  SaveV2CostMatrixDto,
   CorrectV2StoreCostDto,
   CreateV2StoreDto,
   CreateV2StoreInvestmentDto,
@@ -501,15 +501,21 @@ export class V2MasterDataController {
     return this.service.upsertOperatingProfile(storeId, dto, user);
   }
 
-  @Post('stores/:storeId/costs')
+  @Get('store-cost-matrix')
   @RequirePermissions('performance:update')
-  createStoreCost(
-    @Param('storeId') storeId: string,
-    @Body() dto: CreateV2StoreCostDto,
+  storeCostMatrix(@CurrentUserInfo() user: CurrentUser) {
+    return this.service.storeCostMatrix(user);
+  }
+
+  @Post('store-cost-matrix')
+  @RequirePermissions('performance:update')
+  saveStoreCostMatrix(
+    @Body() dto: SaveV2CostMatrixDto,
     @CurrentUserInfo() user: CurrentUser
   ) {
-    return this.service.createStoreCost(storeId, dto, user);
+    return this.service.saveStoreCostMatrix(dto, user);
   }
+
   @Post('stores/:storeId/cost-corrections')
   @RequirePermissions('performance:update')
   correctStoreCost(
@@ -528,12 +534,6 @@ export class V2MasterDataController {
   ) {
     return this.service.updateStoreCost(id, dto, user);
   }
-  @Delete('costs/:id')
-  @RequirePermissions('performance:update')
-  deleteCost(@Param('id') id: string, @CurrentUserInfo() user: CurrentUser) {
-    return this.service.deleteStoreCost(id, user);
-  }
-
   @Post('stores/:storeId/investments')
   @RequirePermissions('performance:update')
   createInvestment(

@@ -1,13 +1,14 @@
 <template>
   <div class="page-stack">
     <div class="section-head">
-      <div><h1>运营报表</h1><p>查看已生成的单门店完整周报、月报，并支持导出总览图片。</p></div>
+      <div><h1>运营报表</h1><p>查看单门店日报、周报和月报。</p></div>
       <n-space>
         <n-radio-group v-model:value="periodType" size="small">
-          <n-radio-button value="MONTH">月报</n-radio-button><n-radio-button value="WEEK">周报</n-radio-button>
+          <n-radio-button value="DAY">日报</n-radio-button><n-radio-button value="MONTH">月报</n-radio-button><n-radio-button value="WEEK">周报</n-radio-button>
         </n-radio-group>
         <n-select v-model:value="storeId" :options="storeOptions" class="store-select" placeholder="选择门店" />
         <n-date-picker v-if="periodType === 'MONTH'" v-model:formatted-value="month" type="month" value-format="yyyy-MM" :clearable="false" />
+        <n-date-picker v-else-if="periodType === 'DAY'" v-model:formatted-value="dayDate" type="date" value-format="yyyy-MM-dd" :clearable="false" :is-date-disabled="disableDay" />
         <n-select
           v-else
           v-model:value="weekDate"
@@ -16,9 +17,13 @@
           filterable
           placeholder="选择完整自然周"
         />
+        <n-radio-group v-if="periodType === 'DAY'" v-model:value="dailyBasis" size="small" aria-label="日报统计口径">
+          <n-radio-button value="HANDOVER">交班日</n-radio-button>
+          <n-radio-button value="CALENDAR">自然日 00:00–00:00</n-radio-button>
+        </n-radio-group>
         <n-button :loading="loading" @click="loadReport">刷新</n-button>
-        <n-button v-if="report?.generated" :loading="exporting" @click="exportImage">导出图片</n-button>
-        <n-button v-if="isSuperAdmin" type="primary" :loading="generating" @click="showGenerate = true">
+        <n-button v-if="periodType === 'DAY' ? dailyReport : report?.generated" :loading="exporting" @click="exportImage">导出图片</n-button>
+        <n-button v-if="isSuperAdmin && periodType !== 'DAY' && !isLegacyWeek" type="primary" :loading="generating" @click="showGenerate = true">
           {{ report?.generated ? '重新生成' : '生成报表' }}
         </n-button>
       </n-space>
@@ -26,6 +31,27 @@
     <n-alert v-if="error" type="error" :bordered="false">{{ error }}</n-alert>
     <n-spin :show="loading || storesLoading">
       <n-empty v-if="!storeId" description="请选择门店" />
+      <div v-else-if="periodType === 'DAY' && dailyReport" ref="reportElement" class="report-sheet">
+        <header class="report-title">
+          <div><h2>{{ storeDisplayName(dailyReport.store) }} · 运营日报（{{ dailyBasis === 'CALENDAR' ? '自然日' : '交班日' }}）</h2><p>{{ dailyReport.date }}</p></div>
+        </header>
+        <section class="report-panel">
+          <div class="table-wrap"><table class="daily-income">
+            <thead>
+              <tr><th rowspan="2">{{ dailyBasis === 'CALENDAR' ? '统计范围' : '班次' }}</th><th colspan="4">主营业务收入</th><th colspan="3">其他收入</th></tr>
+              <tr><th v-for="label in dailyIncomeLabels" :key="label">{{ label }}</th></tr>
+            </thead>
+            <tbody><tr v-for="shift in dailyReport.shifts" :key="shift.label">
+              <td>{{ shift.label }}</td>
+              <td v-for="(value, index) in shift.amounts" :key="index">{{ currencyText(value) }}</td>
+            </tr></tbody>
+          </table></div>
+        </section>
+        <dl class="daily-visits">
+          <div v-for="item in dailyReport.visits" :key="item.label"><dt>{{ item.label }}</dt><dd>{{ metricText(item.value, 'COUNT') }}</dd></div>
+        </dl>
+        <p v-for="note in dailyReport.notes" :key="note" class="rank-note">{{ note }}</p>
+      </div>
       <n-empty v-else-if="report && !report.generated" :description="report.error || '该周期尚未生成报表'" />
       <div v-else-if="report?.generated" ref="reportElement" class="report-sheet">
         <header class="report-title">
@@ -62,10 +88,23 @@
               </tr></tbody>
             </table></div>
           </section>
+          <section v-for="ranking in report.rankings" :key="ranking.code" class="report-panel">
+            <h3>{{ ranking.label }}</h3>
+            <p v-if="ranking.note" class="rank-note">{{ ranking.note }}</p>
+            <div v-if="ranking.rows.length" class="table-wrap">
+              <table>
+                <thead><tr><th>排名</th><th>{{ ranking.code === 'OFFLINE_RECHARGE' ? '实付本金档位' : '商品' }}</th><th>数量（{{ ranking.unit }}）</th></tr></thead>
+                <tbody><tr v-for="(row, index) in ranking.rows" :key="index">
+                  <td>{{ index + 1 }}</td><td>{{ row.label }}</td><td>{{ metricText(row.count, 'COUNT') }}</td>
+                </tr></tbody>
+              </table>
+            </div>
+            <p v-else-if="!ranking.note" class="rank-note">本期无记录</p>
+          </section>
         </div>
       </div>
     </n-spin>
-    <n-modal v-model:show="showGenerate" preset="card" title="生成报表" class="generate-modal">
+    <n-modal v-model:show="showGenerate" preset="card" title="生成报表">
       <p>请选择本次生成方式。重新同步会按当前周期重新获取 X 系统数据，耗时更长。</p>
       <n-space justify="end"><n-button @click="showGenerate = false">取消</n-button><n-button :loading="generating" @click="generate(false)">使用现有数据生成</n-button><n-button type="primary" :loading="generating" @click="generate(true)">重新同步后生成</n-button></n-space>
     </n-modal>
@@ -78,19 +117,25 @@ import { toPng } from 'html-to-image';
 import { NDatePicker, useMessage } from 'naive-ui';
 import { NSelect } from '@/components/Select';
 import { getV2MasterDataOverview } from '@/api/v2-master-data';
-import { generateV2OperationsReport, getV2OperationsMonthlyReport, getV2OperationsWeeklyReport, type V2OperationsMonthlyReport } from '@/api/v2-operations';
+import { generateV2OperationsReport, getV2OperationsDailyReport, getV2OperationsMonthlyReport, getV2OperationsWeeklyReport, type V2DailyReportBasis, type V2OperationsDailyReport, type V2OperationsMonthlyReport } from '@/api/v2-operations';
 import { useAuthStore } from '@/stores/auth';
 import { storeDisplayName } from '@/utils/store-display';
 
 const chinaDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date());
 const shiftMonth = (value: string, offset: number) => { const [year, month] = value.split('-').map(Number); return new Date(Date.UTC(year, month - 1 + offset, 1)).toISOString().slice(0, 7); };
-const previousWeek = () => { const anchor = new Date(`${chinaDate}T00:00:00Z`); const weekday = (anchor.getUTCDay() + 6) % 7; return new Date(anchor.getTime() - (weekday + 7) * 86_400_000).toISOString().slice(0, 10); };
+const previousWeek = () => { const anchor = new Date(`${chinaDate}T00:00:00Z`); const weekday = anchor.getUTCDay(); return new Date(anchor.getTime() - (weekday + 7) * 86_400_000).toISOString().slice(0, 10); };
 const formatWeekDay = (value: Date) => `${value.getUTCFullYear()}年${value.getUTCMonth() + 1}月${value.getUTCDate()}日`;
 const auth = useAuthStore();
 const message = useMessage();
-const periodType = ref<'MONTH' | 'WEEK'>('MONTH');
+const periodType = ref<'MONTH' | 'WEEK' | 'DAY'>('MONTH');
+const dayDate = ref(new Date(new Date(`${chinaDate}T00:00:00Z`).getTime() - 86_400_000).toISOString().slice(0, 10));
+const disableDay = (timestamp: number) => new Intl.DateTimeFormat('en-CA').format(new Date(timestamp)) >= chinaDate;
+const dailyBasis = ref<V2DailyReportBasis>('HANDOVER');
+const dailyReport = ref<V2OperationsDailyReport | null>(null);
+const dailyIncomeLabels = ['X 网费', '团购', '饮品', '餐食', '租赁', '零食', '跑腿'];
 const month = ref(shiftMonth(chinaDate.slice(0, 7), -1));
 const weekDate = ref(previousWeek());
+const isLegacyWeek = computed(() => periodType.value === 'WEEK' && new Date(`${weekDate.value}T00:00:00Z`).getUTCDay() === 1);
 const storeId = ref<string | null>(null);
 const stores = ref<Array<{ id: string; name: string; shortName?: string | null; status: string }>>([]);
 const storesLoading = ref(false), loading = ref(false), generating = ref(false), exporting = ref(false), showGenerate = ref(false);
@@ -100,27 +145,49 @@ const reportElement = ref<HTMLElement | null>(null);
 const isSuperAdmin = computed(() => auth.user?.roles.includes('super_admin') === true);
 const storeOptions = computed(() => stores.value.map((item) => ({ label: storeDisplayName(item), value: item.id })));
 const weekOptions = computed(() => {
-  const latestMonday = new Date(`${previousWeek()}T00:00:00Z`);
-  return Array.from({ length: 160 }, (_, index) => {
-    const monday = new Date(latestMonday.getTime() - index * 7 * 86_400_000);
-    const sunday = new Date(monday.getTime() + 6 * 86_400_000);
-    return {
-      value: monday.toISOString().slice(0, 10),
-      label: `${formatWeekDay(monday)}—${formatWeekDay(sunday)}（周一至周日）`
-    };
+  const latestSunday = new Date(`${previousWeek()}T00:00:00Z`);
+  const options = (offset: number, label: string) => Array.from({ length: 160 }, (_, index) => {
+    const start = new Date(latestSunday.getTime() - (index * 7 + offset) * 86_400_000);
+    const end = new Date(start.getTime() + 6 * 86_400_000);
+    return { value: start.toISOString().slice(0, 10), label: `${formatWeekDay(start)}—${formatWeekDay(end)}（${label}）` };
   });
+  return [
+    { type: 'group' as const, label: '周报', key: 'current', children: options(0, '周日至周六') },
+    { type: 'group' as const, label: '历史周报', key: 'legacy', children: options(6, '周一至周日') }
+  ];
 });
 const generatedAtText = computed(() => report.value?.generatedAt ? new Date(report.value.generatedAt).toLocaleString('zh-CN') : '—');
 
 async function loadStores() { storesLoading.value = true; try { stores.value = (await getV2MasterDataOverview()).stores; storeId.value ||= storeOptions.value[0]?.value ?? null; } finally { storesLoading.value = false; } }
+let reportRequest = 0;
 async function loadReport() {
-  if (!storeId.value) return;
-  loading.value = true; error.value = '';
-  try { report.value = periodType.value === 'MONTH' ? await getV2OperationsMonthlyReport(storeId.value, month.value) : await getV2OperationsWeeklyReport(storeId.value, weekDate.value); }
-  catch { report.value = null; error.value = '运营报表暂不可用，请稍后重试。'; } finally { loading.value = false; }
+  const request = ++reportRequest;
+  const id = storeId.value;
+  const type = periodType.value;
+  dailyReport.value = null;
+  report.value = null;
+  if (!id) {
+    loading.value = false;
+    return;
+  }
+  loading.value = true;
+  error.value = '';
+  try {
+    if (type === 'DAY') {
+      const result = await getV2OperationsDailyReport(id, dayDate.value, dailyBasis.value);
+      if (request === reportRequest) dailyReport.value = result;
+    } else {
+      const result = type === 'MONTH' ? await getV2OperationsMonthlyReport(id, month.value) : await getV2OperationsWeeklyReport(id, weekDate.value);
+      if (request === reportRequest) report.value = result;
+    }
+  } catch (caught) {
+    if (request === reportRequest) error.value = caught instanceof Error ? caught.message : '运营报表暂不可用，请稍后重试。';
+  } finally {
+    if (request === reportRequest) loading.value = false;
+  }
 }
 async function generate(resync: boolean) {
-  if (!storeId.value) return;
+  if (!storeId.value || periodType.value === 'DAY' || isLegacyWeek.value) return;
   generating.value = true; error.value = '';
   try {
     report.value = await generateV2OperationsReport(storeId.value, { periodType: periodType.value, period: periodType.value === 'MONTH' ? month.value : weekDate.value, resync });
@@ -128,13 +195,20 @@ async function generate(resync: boolean) {
   } catch (caught) { error.value = caught instanceof Error ? caught.message : '报表生成失败，请稍后重试。'; } finally { generating.value = false; }
 }
 async function exportImage() {
-  if (!reportElement.value || !report.value) return;
+  if (!reportElement.value || (!report.value && !dailyReport.value)) return;
   exporting.value = true;
   try {
     await nextTick();
-    const dataUrl = await toPng(reportElement.value, { pixelRatio: 2, backgroundColor: '#f8fafc', cacheBust: true });
+    const reportNode = reportElement.value;
+    const width = dailyReport.value ? Math.max(reportNode.offsetWidth, 820) : reportNode.offsetWidth;
+    const dataUrl = await toPng(reportNode, { width, pixelRatio: 2, backgroundColor: '#f8fafc', cacheBust: true });
     const link = document.createElement('a');
-    link.download = `${report.value.store.shortName || report.value.store.name}-${report.value.periodKey}-${periodType.value === 'MONTH' ? '月报' : '周报'}.png`; link.href = dataUrl; link.click();
+    const daily = periodType.value === 'DAY' ? dailyReport.value : null;
+    const snapshot = report.value;
+    const store = daily?.store ?? snapshot?.store;
+    const date = daily?.date ?? snapshot?.periodKey;
+    if (!store || !date) return;
+    link.download = `${store.shortName || store.name}-${date}-${daily ? '日报' : periodType.value === 'MONTH' ? '月报' : '周报'}.png`; link.href = dataUrl; link.click();
   } catch { message.error('图片导出失败，请稍后重试'); } finally { exporting.value = false; }
 }
 function money(value: number) { return new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value); }
@@ -143,12 +217,17 @@ function metricText(value: number | null, unit: string) { if (value == null) ret
 function percentText(value: number | null) { return value == null ? '—' : `${money(value * 100)}%`; }
 function changeText(value: number | null) { return value == null ? '—' : `${value > 0 ? '+' : ''}${money(value * 100)}%`; }
 function changeClass(value: number | null) { return value == null ? '' : value > 0 ? 'positive' : value < 0 ? 'negative' : ''; }
-watch([storeId, month, weekDate, periodType], loadReport);
+watch([storeId, month, weekDate, dayDate, dailyBasis, periodType], loadReport);
 onMounted(async () => { await loadStores(); await loadReport(); });
 </script>
 
 <style scoped>
-.page-stack { display: grid; gap: 16px; }.section-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }.section-head h1, .report-title h2 { margin: 0; }.section-head p, .report-title p { margin: 6px 0 0; color: #64748b; }.store-select { width: 240px; }.week-select { width: 360px; }
+.daily-income { min-width: 760px; }
+.daily-visits { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 12px; margin: 14px 0; }
+.daily-visits div { border: 1px solid #dbe4ef; border-radius: 8px; padding: 10px 14px; }
+.daily-visits dd { margin: 4px 0 0; font-size: 22px; font-weight: 650; }
+.rank-note { padding: 0 12px; color: #64748b; }
+.page-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }.section-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }.section-head h1, .report-title h2 { margin: 0; }.section-head p, .report-title p { margin: 6px 0 0; color: #64748b; }.store-select { width: 240px; }.week-select { width: min(360px, calc(100vw - 44px)); }
 .report-sheet { padding: 22px; border-radius: 14px; background: #f8fafc; color: #0f172a; }.report-title { display: flex; justify-content: space-between; gap: 16px; padding: 0 4px 18px; }.report-meta { display: grid; gap: 6px; text-align: right; color: #64748b; }.report-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }.report-panel { background: white; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; }.report-panel h3 { margin: 0; padding: 13px 16px; color: #dc2626; border-bottom: 1px solid #e2e8f0; }.table-wrap { overflow-x: auto; }table { width: 100%; border-collapse: collapse; }th, td { padding: 9px 12px; border-bottom: 1px solid #e5e7eb; text-align: right; white-space: nowrap; }th:first-child, td:first-child { text-align: left; }thead { background: #e0f2fe; }.positive { color: #16a34a; }.negative { color: #dc2626; }.generate-modal { width: min(560px, 90vw); }
-@media (max-width: 900px) { .section-head, .report-title { flex-direction: column; }.report-grid { grid-template-columns: 1fr; }.report-meta { text-align: left; }.store-select { width: 100%; } }
+@media (max-width: 900px) { .section-head, .report-title { flex-direction: column; }.report-grid { grid-template-columns: minmax(0, 1fr); }.report-meta { text-align: left; }.store-select { width: 100%; } }
 </style>

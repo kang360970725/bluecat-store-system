@@ -346,6 +346,17 @@ export class V2OperationsController {
   ) {
     return this.usageAnalyticsService.ranking(start, end, user);
   }
+  @Get('stores/:storeId/daily-report')
+  @RequirePermissions('performance:view')
+  dailyReport(
+    @Param('storeId') storeId: string,
+    @Query('date') date: string | undefined,
+    @Query('basis') basis: string | undefined,
+    @CurrentUserInfo() user: CurrentUser
+  ) {
+    return this.reportService.daily(storeId, date, user, basis);
+  }
+
   @Get('stores/:storeId/monthly-report')
   @RequirePermissions('performance:view')
   monthlyReport(

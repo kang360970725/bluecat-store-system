@@ -72,6 +72,7 @@ interface Task {
     label: string;
     reason: string;
     submittedAt: string;
+    evidenceIds?: string[];
   } | null;
   evidence: Array<{
     id: string;
@@ -103,13 +104,15 @@ interface ManagementFilters {
   status: string | null;
   kind: string | null;
   keyword: string;
+  focus: 'ISSUES' | 'OPEN_RECTIFICATIONS' | null;
 }
 
 const emptyFilters = (): ManagementFilters => ({
   storeId: null,
   status: null,
   kind: null,
-  keyword: ''
+  keyword: '',
+  focus: null
 });
 const managementFilters = ref(emptyFilters());
 const appliedFilters = ref(emptyFilters());
@@ -139,6 +142,13 @@ const kindOptions = [
 type Cadence = 'DAILY' | 'WEEKLY' | 'MONTHLY';
 interface Schedule {
   id: string;
+  storeId: string;
+  targetKey: string;
+  description: string;
+  checklist: Task['checklist'];
+  reviewMode: Task['reviewMode'];
+  ccRecipients: Array<{ username: string }> | null;
+  updatedAt: string;
   title: string;
   category?: string | null;
   targetName: string;
@@ -290,6 +300,7 @@ const reminders = ref<Reminder[]>([]);
 const recurring = computed(() => cadence.value !== 'ONCE' && !sourceTask.value);
 const dispatchAttempt = ref<{ id: string; signature: string }>();
 const selectedTask = ref<Task>();
+const editingSchedule = ref<Schedule>();
 const sourceTask = ref<Task>();
 const sourceItemIndex = ref<number>();
 const issueNotes = ref<Record<string, string>>({});
@@ -318,7 +329,7 @@ const time = new Intl.DateTimeFormat('zh-CN', {
   dateStyle: 'medium',
   timeStyle: 'short'
 });
-const targetValue = (target: Target) => `${target.storeId}/${target.targetKey}`;
+const targetValue = (target: Pick<Target, 'storeId' | 'targetKey'>) => `${target.storeId}/${target.targetKey}`;
 const normalizedChecklist = (task?: Task): ChecklistItem[] =>
   (task?.checklist ?? []).map((item, index) =>
     typeof item === 'string'
@@ -401,7 +412,8 @@ async function loadCcOptions(storeIds: string) {
 }
 
 watch(selectedStoreKey, (storeIds) => void loadCcOptions(storeIds));
-const isExpired = (task: Task) => new Date(task.dueAt).getTime() <= Date.now();
+const taskClock = ref(Date.now());
+const isExpired = (task: Task) => new Date(task.dueAt).getTime() <= taskClock.value;
 const statusText = (task: Task) => {
   if (
     (task.status === 'PENDING' || task.status === 'CLAIMED') &&
@@ -431,6 +443,7 @@ async function load(
   if (filters.storeId) query.set('storeId', filters.storeId);
   if (filters.status) query.set('status', filters.status);
   if (filters.kind) query.set('kind', filters.kind);
+  if (filters.focus) query.set('focus', filters.focus);
   if (filters.keyword.trim()) query.set('keyword', filters.keyword.trim());
 
   const data = await request<{
@@ -556,6 +569,13 @@ function applyManagementFilters() {
   void run(() => load(1, filters));
 }
 
+function focusManagement(focus: ManagementFilters['focus']) {
+  managementFilters.value.focus = managementFilters.value.focus === focus ? null : focus;
+  managementFilters.value.status = null;
+  managementFilters.value.kind = null;
+  applyManagementFilters();
+}
+
 function clearManagementFilters() {
   if (busy.value) return;
   managementFilters.value = emptyFilters();
@@ -594,7 +614,7 @@ function dispatch() {
   if (
     !title.value.trim() ||
     !description.value.trim() ||
-    !due.value ||
+    (!due.value && !editingSchedule.value) ||
     !selected.value.length || referenceError.value
   )
     return;
@@ -623,7 +643,7 @@ function dispatch() {
         '最多 20 个检查项、其中拍照项最多 12 个，名称不能重复且不超过 120 字'
       );
     }
-    const time = new Date(due.value + '+08:00').toISOString();
+    const time = due.value ? new Date(due.value + '+08:00').toISOString() : undefined;
     const cadenceValue = cadence.value;
     const isRecurring = cadenceValue !== 'ONCE' && !sourceTask.value;
     if (isRecurring && (!formTargets.length || !dueHours.value)) {
@@ -666,24 +686,22 @@ function dispatch() {
       dispatchAttempt.value = { signature, id: browserUuid() };
     }
     const id = dispatchAttempt.value.id;
-    if (isRecurring) {
+    if (editingSchedule.value) {
+      const schedule = editingSchedule.value;
+      await request(`${base}/schedules/${encodeURIComponent(schedule.id)}`, {
+        method: 'PATCH', body: JSON.stringify({ ...payload, updatedAt: schedule.updatedAt })
+      });
+      feedback.value = '已保存，修改只用于后续派发';
+      editingSchedule.value = undefined;
+      activeSection.value = 'automation';
+    } else if (isRecurring) {
       const result = await submitPublish('schedules', { ...payload, requestId: id });
       feedback.value = `已创建 ${result.count} 个循环任务模板`;
     } else {
       const result = await submitPublish('dispatch', { ...payload, batchId: id });
       feedback.value = `已发布 ${result.count} 项任务`;
     }
-    dispatchAttempt.value = undefined;
-    title.value = '';
-    clearReferences();
-    category.value = '';
-    description.value = '';
-    checklistDrafts.value = [];
-    reviewMode.value = 'AUTO_COMPLETE';
-    ccUsernames.value = [];
-    due.value = '';
-    selected.value = [];
-    sourceTask.value = undefined;
+    resetDispatchForm();
     await load(1, appliedFilters.value, isRecurring);
   });
 }
@@ -719,6 +737,48 @@ function submitPublish(endpoint: 'schedules' | 'dispatch', payload: object) {
   return request<{ count: number }>(`${base}/${endpoint}-with-references`, {
     method: 'POST', body: form
   });
+}
+
+function resetDispatchForm() {
+  dispatchAttempt.value = undefined;
+  title.value = '';
+  clearReferences();
+  category.value = '';
+  description.value = '';
+  checklistDrafts.value = [];
+  reviewMode.value = 'AUTO_COMPLETE';
+  ccUsernames.value = [];
+  due.value = '';
+  selected.value = [];
+  sourceTask.value = undefined;
+}
+
+function cancelScheduleEdit() {
+  resetDispatchForm();
+  editingSchedule.value = undefined;
+  cadence.value = 'ONCE';
+  activeSection.value = 'automation';
+}
+
+function loadScheduleForm(schedule: Schedule, copy = false) {
+  clearReferences();
+  sourceTask.value = undefined;
+  editingSchedule.value = copy ? undefined : schedule;
+  title.value = schedule.title;
+  description.value = schedule.description;
+  category.value = schedule.category ?? '';
+  checklistDrafts.value = (schedule.checklist ?? []).map((item) =>
+    typeof item === 'string' ? { id: browserUuid(), label: item, mode: 'CONFIRM' } : { ...item }
+  );
+  ccUsernames.value = schedule.ccRecipients?.map(({ username }) => username) ?? [];
+  reviewMode.value = schedule.reviewMode;
+  selected.value = [targetValue(schedule)];
+  cadence.value = schedule.cadence;
+  dueHours.value = schedule.dueHours;
+  due.value = '';
+  errorMessage.value = '';
+  dispatchAttempt.value = undefined;
+  activeSection.value = 'dispatch';
 }
 
 function toggleSchedule(schedule: Schedule) {
@@ -892,6 +952,7 @@ function act(task: Task, action: 'claim' | 'submit' | 'complete') {
 
 function startRectification(task: Task, index?: number) {
   clearReferences();
+  editingSchedule.value = undefined;
   sourceItemIndex.value = index;
   sourceTask.value = task;
   cadence.value = 'ONCE';
@@ -983,7 +1044,10 @@ async function refreshReminders() {
 
 onMounted(() => {
   void refresh();
-  reminderTimer = setInterval(() => void refreshReminders(), 60_000);
+  reminderTimer = setInterval(() => {
+    taskClock.value = Date.now();
+    void refreshReminders();
+  }, 60_000);
 });
 onUnmounted(() => {
   clearInterval(reminderTimer);
@@ -1202,7 +1266,7 @@ onUnmounted(() => {
     <n-card
       v-show="activeSection === 'dispatch'"
       id="task-dispatch"
-      :title="sourceTask ? '派发整改' : '发布任务'"
+      :title="editingSchedule ? '编辑循环模板' : sourceTask ? '派发整改' : '发布任务'"
     >
       <n-space v-if="sourceTask" class="mb-3" align="center">
         <span
@@ -1223,6 +1287,11 @@ onUnmounted(() => {
           "
           >取消整改派发</n-button
         >
+      </n-space>
+      <n-space v-if="editingSchedule" class="mb-3" align="center">
+        <span>只调整以后派发的任务，已派发的任务保留原要求和结果。</span>
+        <n-button v-if="canManage" size="small" :disabled="busy" @click="activeSection = 'settings'">维护门店执行组</n-button>
+        <n-button size="small" :disabled="busy" @click="cancelScheduleEdit">取消编辑</n-button>
       </n-space>
       <form class="space-y-3" @submit.prevent="dispatch">
         <label class="block">
@@ -1256,7 +1325,7 @@ onUnmounted(() => {
           placeholder="整单说明，例如巡店范围或统一要求"
           :disabled="busy"
         />
-        <label class="block">
+        <label v-if="!editingSchedule" class="block">
           参考图片（选填，最多 3 张，单张不超过 5 MB）
           <input ref="referenceInput" type="file" class="block mt-1" multiple
             accept="image/jpeg,image/png,image/webp" :disabled="busy" @change="chooseReferences" />
@@ -1335,11 +1404,11 @@ onUnmounted(() => {
           ccError
         }}</n-alert>
         <label>
-          {{ recurring ? '首次派发时间' : '截止时间' }}（北京时间）
+          {{ editingSchedule ? '调整下次派发时间（选填）' : recurring ? '首次派发时间' : '截止时间' }}（北京时间）
           <input
             v-model="due"
             type="datetime-local"
-            required
+            :required="!editingSchedule || cadence !== editingSchedule.cadence"
             :disabled="busy"
           />
         </label>
@@ -1353,7 +1422,12 @@ onUnmounted(() => {
             :disabled="busy"
           />
         </label>
-        <p v-if="recurring">
+        <p v-if="editingSchedule">
+          保存后预计下次派发 {{ time.format(new Date(due ? due + '+08:00' : editingSchedule.nextRunAt)) }}，
+          {{ selected.length === 1 ? options.find((option) => option.value === selected[0])?.label : '请选择一个执行目标' }}，
+          {{ dueHours }} 小时内完成。{{ editingSchedule.enabled ? '' : '模板当前暂停。' }}
+        </p>
+        <p v-else-if="recurring">
           每个所选目标生成一个循环模板。每月日期不足时，安排在当月最后一天。
         </p>
         <p v-else-if="selected.length > 50">每批最多派发 50 项任务</p>
@@ -1375,14 +1449,15 @@ onUnmounted(() => {
             ccLoading || Boolean(referenceError) ||
             !title.trim() ||
             !description.trim() ||
-            !due ||
+            (!due && (!editingSchedule || cadence !== editingSchedule.cadence)) ||
+            (editingSchedule && selected.length !== 1) ||
             !selected.length ||
             selected.length > 50 ||
             (recurring && !dueHours)
           "
         >
           {{
-            recurring ? '创建循环任务' : sourceTask ? '发布整改' : '立即发布'
+            editingSchedule ? '保存模板' : recurring ? '创建循环任务' : sourceTask ? '发布整改' : '立即发布'
           }}
         </n-button>
       </form>
@@ -1420,6 +1495,8 @@ onUnmounted(() => {
         >
           {{ schedule.enabled ? '暂停' : '恢复' }}
         </n-button>
+        <n-button class="ml-2" size="small" :disabled="busy" @click="loadScheduleForm(schedule)">编辑</n-button>
+        <n-button class="ml-2" size="small" :disabled="busy" @click="loadScheduleForm(schedule, true)">复制内容</n-button>
         <n-popconfirm @positive-click="archiveSchedule(schedule)">
           <template #trigger>
             <n-button class="ml-2" size="small" :disabled="busy">移除</n-button>
@@ -1607,6 +1684,12 @@ onUnmounted(() => {
           <n-button attr-type="submit" type="primary" :disabled="busy"
             >查询</n-button
           >
+          <n-button :type="managementFilters.status === 'EXPIRED' ? 'error' : 'default'" :disabled="busy"
+            @click="managementFilters.status = managementFilters.status === 'EXPIRED' ? null : 'EXPIRED'; applyManagementFilters()">
+            只看逾期
+          </n-button>
+          <n-button :type="managementFilters.focus === 'ISSUES' ? 'warning' : 'default'" :disabled="busy" @click="focusManagement('ISSUES')">有异常</n-button>
+          <n-button :type="managementFilters.focus === 'OPEN_RECTIFICATIONS' ? 'warning' : 'default'" :disabled="busy" @click="focusManagement('OPEN_RECTIFICATIONS')">未关闭整改</n-button>
           <n-button :disabled="busy" @click="clearManagementFilters"
             >重置</n-button
           >
@@ -1617,7 +1700,9 @@ onUnmounted(() => {
         <p class="font-semibold">
           {{ task.title }} ·
           <template v-if="task.category">{{ task.category }} · </template
-          >{{ task.sourceTaskId ? '整改 · ' : '' }}{{ statusText(task) }}
+          >{{ task.sourceTaskId ? '整改 · ' : '' }}
+          <n-tag v-if="statusText(task) === '已逾期'" size="small" type="error">已逾期</n-tag>
+          <template v-else>{{ statusText(task) }}</template>
         </p>
         <p>
           {{ task.store.name }} · {{ task.targetName }} · 截止
@@ -1713,6 +1798,23 @@ onUnmounted(() => {
           {{ time.format(new Date(task.sourceIssue.submittedAt)) }}<br />
           原异常：{{ task.sourceIssue.reason }}
         </p>
+        <div v-if="task.sourceTaskId && task.sourceIssue?.evidenceIds?.length" class="grid gap-2 md:grid-cols-2">
+          <div>
+            <strong>整改前</strong>
+            <n-space>
+              <n-button v-for="(id, index) in task.sourceIssue.evidenceIds" :key="id" size="small"
+                @click="openPhoto(task.sourceTaskId, id)">原现场照片 {{ index + 1 }}</n-button>
+            </n-space>
+          </div>
+          <div>
+            <strong>整改后</strong>
+            <n-space v-if="task.evidence.length">
+              <n-button v-for="(photo, index) in task.evidence" :key="photo.id" size="small"
+                @click="openPhoto(task.id, photo.id)">整改照片 {{ index + 1 }}</n-button>
+            </n-space>
+            <p v-else>待上传整改照片</p>
+          </div>
+        </div>
         <p v-if="task.sourceTask">来源任务：{{ task.sourceTask.title }}</p>
         <p v-if="task._count?.rectifications">
           关联整改：{{ task._count.rectifications }} 项
@@ -2190,7 +2292,6 @@ onUnmounted(() => {
 }
 
 .message-dialog {
-  width: min(680px, 92vw);
   max-height: 82vh;
 }
 

@@ -113,6 +113,7 @@ const { width: viewportWidth } = useWindowSize();
 const routeMenuMap: Record<string, { key: string; parent?: string }> = {
   '/': { key: 'v2-store-center', parent: 'business-group' },
   '/v2-foundation': { key: 'v2-store-center', parent: 'business-group' },
+  '/v2/store-costs': { key: 'v2-store-costs', parent: 'business-group' },
   '/v2/stores': { key: 'v2-store-center', parent: 'business-group' },
   '/v2/settings/positions': {
     key: 'v2-position-settings',
@@ -131,6 +132,8 @@ const routeMenuMap: Record<string, { key: string; parent?: string }> = {
     key: 'v2-recharge-contest',
     parent: 'business-group'
   },
+  '/v2/device-monitor': { key: 'v2-device-monitor', parent: 'system-group' },
+  '/v2/hardware-library': { key: 'v2-hardware-library', parent: 'system-group' },
   '/v2/attendance-settings': {
     key: 'v2-attendance-settings',
     parent: 'system-group'
@@ -204,6 +207,12 @@ const menuOptions = computed(() =>
                       { default: () => '门店中心' }
                     ),
                   key: 'v2-store-center'
+                }
+              : null,
+            auth.user?.roles.includes('super_admin')
+              ? {
+                  label: () => h(RouterLink, { to: '/v2/store-costs' }, { default: () => '门店成本维护' }),
+                  key: 'v2-store-costs'
                 }
               : null,
             hasPermission('store:view')
@@ -339,6 +348,16 @@ const menuOptions = computed(() =>
                   { default: () => '角色与权限' }
                 ),
               key: 'v2-roles-permissions'
+            },
+            {
+              label: () =>
+                h(RouterLink, { to: '/v2/device-monitor' }, { default: () => '设备运维' }),
+              key: 'v2-device-monitor'
+            },
+            {
+              label: () =>
+                h(RouterLink, { to: '/v2/hardware-library' }, { default: () => '硬件基础配置库' }),
+              key: 'v2-hardware-library'
             },
             {
               label: () =>

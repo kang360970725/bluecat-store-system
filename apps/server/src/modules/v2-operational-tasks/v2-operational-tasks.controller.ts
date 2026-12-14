@@ -6,6 +6,7 @@ import {
   Get,
   Header,
   Param,
+  Patch,
   Post,
   Query,
   Res,
@@ -14,6 +15,7 @@ import {
   UseInterceptors,
   UseGuards
 } from '@nestjs/common';
+import { OmitType } from '@nestjs/swagger';
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import type { CurrentUser } from '@bluecat/shared';
@@ -59,6 +61,10 @@ class TaskListDto implements TaskListFilters {
   @IsOptional()
   @IsIn(['PENDING', 'CLAIMED', 'SUBMITTED', 'DONE', 'EXPIRED'])
   status?: TaskListFilters['status'];
+
+  @IsOptional()
+  @IsIn(['ISSUES', 'OPEN_RECTIFICATIONS'])
+  focus?: TaskListFilters['focus'];
 
   @IsOptional()
   @IsIn(['TASK', 'RECTIFICATION'])
@@ -259,6 +265,16 @@ class ScheduleDto {
   @Min(1)
   @Max(168)
   dueHours!: number;
+}
+
+class ScheduleEditDto extends OmitType(ScheduleDto, ['requestId', 'firstRunAt'] as const) {
+  @IsISO8601({ strict: true })
+  updatedAt!: string;
+
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  @Matches(/T.*(?:Z|[+-]\d{2}:\d{2})$/)
+  firstRunAt?: string;
 }
 
 class DispatchImagesDto {
@@ -503,6 +519,15 @@ export class V2OperationalTasksController {
     @Body() body: ScheduleDto
   ) {
     return this.tasks.createSchedule(user.id, body);
+  }
+
+  @Patch('schedules/:id')
+  updateSchedule(
+    @CurrentUserInfo() user: CurrentUser,
+    @Param('id') id: string,
+    @Body() body: ScheduleEditDto
+  ) {
+    return this.tasks.updateSchedule(user.id, id, body);
   }
 
   @Post('schedules/:id/enabled')
