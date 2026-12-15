@@ -98,3 +98,41 @@ export type DeviceHealthAssessment = {
 
 export * from './hardware'
 export * from './store-machine-layout';
+
+export type DiningInsights = {
+  diningLines: number;
+  memberCount: number;
+  bothMembers: number;
+  repeatMembers: number;
+  timeBuckets: number[];
+  topProducts: Array<{name: string; lines: number}>;
+  topAreas: Array<{name: string; lines: number}>;
+  categories: Array<{category: 'food' | 'drink'; lines: number; members: number}>;
+  outcomes: Record<string, number>;
+  salesDays: number;
+  sessionDays: number;
+  expectedDays: number;
+};
+
+export type GuestReplay = {
+  at: string;
+  mode: 'replay';
+  historyDays: number;
+  salesDays: number;
+  rows: Array<{
+    seat: string;
+    area: string;
+    elapsed: number | null;
+    profile: null | {
+      days: number;
+      sessions: number;
+      minutes: number;
+      lastDate: string | null;
+      seats: string[];
+      bands: number[];
+      food: number;
+      drink: number;
+      products: Array<{ name: string; lines: number }>;
+    };
+  }>;
+};

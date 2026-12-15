@@ -372,6 +372,10 @@
             </div>
           </n-tab-pane>
 
+          <n-tab-pane name="dining" tab="会员餐饮画像">
+            <DiningPanel v-if="viewTab === 'dining' && !loading && storeId === analytics.store.id"
+              :store-id="storeId" :start="analytics.start" :end="analytics.end" />
+          </n-tab-pane>
           <n-tab-pane name="detail" tab="区域与机器明细">
             <div class="tab-stack">
               <div class="panel-grid">
@@ -542,6 +546,7 @@
 </template>
 
 <script setup lang="ts">
+import DiningPanel from './DiningPanel.vue';
 import { NTabPane, NTabs, NDatePicker } from 'naive-ui';
 import { NSelect } from '@/components/Select';
 import { computed, onMounted, ref, watch } from 'vue';
@@ -685,8 +690,10 @@ async function loadStores() {
     storesLoading.value = false;
   }
 }
+let dashboardRequest = 0;
 async function loadDashboard(includeRanking = true) {
   if (!storeId.value || !dateRange.value?.[0] || !dateRange.value?.[1]) return;
+  const requestId = ++dashboardRequest;
   loading.value = true;
   error.value = '';
   if (includeRanking) rankingError.value = '';
@@ -698,6 +705,7 @@ async function loadDashboard(includeRanking = true) {
       getV2UsageAnalyticsRanking(dateRange.value[0], dateRange.value[1])
     );
   const results = await Promise.allSettled(tasks);
+  if (requestId !== dashboardRequest) return;
   try {
     const analyticsResult = results[0];
     if (analyticsResult.status === 'rejected') throw analyticsResult.reason;

@@ -5,7 +5,7 @@ import {
   NotFoundException
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { CurrentUser } from '@bluecat/shared';
+import type { CurrentUser, DiningInsights, GuestReplay } from '@bluecat/shared';
 import { PrismaService } from '../../database/prisma.service';
 import {
   buildUsageStrategies,
@@ -160,7 +160,10 @@ export class V2UsageAnalyticsService {
     string,
     { value: V2UsageAnalytics; expiresAt: number }
   >();
-  private readonly pendingAnalytics = new Map<string, Promise<V2UsageAnalytics>>();
+  private readonly pendingAnalytics = new Map<
+    string,
+    Promise<V2UsageAnalytics>
+  >();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -174,6 +177,17 @@ export class V2UsageAnalyticsService {
     user: CurrentUser
   ) {
     const range = this.range(start, end);
+    const store = await this.authorizedStore(storeId, user);
+    const externalStoreId = this.externalStoreId(store);
+    const analytics = await this.fetchAnalytics(
+      externalStoreId,
+      range.start,
+      range.end
+    );
+    return { store: this.storeView(store), ...analytics };
+  }
+
+  private async authorizedStore(storeId: string, user: CurrentUser) {
     if (
       !user.roles.includes('super_admin') &&
       !user.accessibleStoreIds.includes(storeId)
@@ -190,13 +204,216 @@ export class V2UsageAnalyticsService {
       }
     });
     if (!store) throw new NotFoundException('门店不存在或已闭店');
-    const externalStoreId = this.externalStoreId(store);
-    const analytics = await this.fetchAnalytics(
-      externalStoreId,
-      range.start,
-      range.end
+    return store;
+  }
+
+  async guestReplay(
+    storeId: string,
+    at: string,
+    user: CurrentUser
+  ): Promise<GuestReplay> {
+    if (
+      typeof at !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(at) ||
+      !Number.isFinite(Date.parse(at + 'Z')) ||
+      new Date(at + 'Z').toISOString().slice(0, 16) !== at ||
+      at.slice(0, 10) >=
+        new Date(Date.now() + 28800000).toISOString().slice(0, 10)
+    )
+      throw new BadRequestException('请选择北京时间昨天或更早的回放时间');
+    const store = await this.authorizedStore(storeId, user);
+    const externalStoreId = this.externalStoreId(store).toUpperCase();
+    const base = this.config
+      .get<string>('app.bluecatBridgeBaseUrl')
+      ?.replace(/\/bridge\/bluecat\/?$/, '');
+    const token = this.config.get<string>('app.bluecatBridgeReadToken');
+    if (!base || !token) throw new BadRequestException('未配置客情数据桥接');
+    const query = new URLSearchParams({ externalStoreId, at });
+    const response = await fetch(
+      `${base}/bridge/bluecat/v1/operations/guest-replay?${query}`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(25000)
+      }
+    ).catch(() => null);
+    if (!response?.ok)
+      throw new BadRequestException('历史客情读取失败，请稍后重试');
+    const data = await response.json().catch(() => null);
+    const invalid = () => new BadRequestException('客情数据格式或范围不匹配');
+    if (
+      data?.contractVersion !== '1.0' ||
+      data.mode !== 'replay' ||
+      data.ruleVersion !== 'guest-replay-v1' ||
+      data.externalStoreId !== externalStoreId ||
+      data.at !== at ||
+      !Array.isArray(data.rows)
+    )
+      throw invalid();
+    const count = (n: number, max = Number.MAX_SAFE_INTEGER) => {
+      if (!Number.isSafeInteger(n) || n < 0 || n > max) throw invalid();
+      return n;
+    };
+    const label = (s: string) => {
+      if (typeof s !== 'string' || !s.trim() || s.length > 256) throw invalid();
+      return s;
+    };
+    const seen = new Set<string>();
+    const rows = data.rows.map((r: GuestReplay['rows'][number]) => {
+      const seat = label(r?.seat);
+      if (seen.has(seat)) throw invalid();
+      seen.add(seat);
+      const baseRow = {
+        seat,
+        area: label(r.area),
+        elapsed: r.elapsed === null ? null : count(r.elapsed)
+      };
+      const p = r.profile;
+      if (p === null) return { ...baseRow, profile: null };
+      if (
+        !p ||
+        r.elapsed === null ||
+        !Array.isArray(p.seats) ||
+        p.seats.length > 3 ||
+        !Array.isArray(p.products) ||
+        p.products.length > 3 ||
+        !Array.isArray(p.bands) ||
+        p.bands.length !== 6 ||
+        p.bands.reduce((a, b) => a + count(b), 0) !== p.sessions ||
+        (p.lastDate !== null &&
+          (!/^\d{4}-\d{2}-\d{2}$/.test(label(p.lastDate)) ||
+            p.lastDate >= at.slice(0, 10)))
+      )
+        throw invalid();
+      return {
+        ...baseRow,
+        profile: {
+          days: count(p.days, 30),
+          sessions: count(p.sessions),
+          minutes: count(p.minutes),
+          lastDate: p.lastDate,
+          seats: p.seats.map(label),
+          bands: p.bands,
+          food: count(p.food),
+          drink: count(p.drink),
+          products: p.products.map((x) => ({
+            name: label(x?.name),
+            lines: count(x.lines)
+          }))
+        }
+      };
+    });
+    return {
+      at,
+      mode: 'replay',
+      historyDays: count(data.historyDays, 30),
+      salesDays: count(data.salesDays, 30),
+      rows
+    };
+  }
+
+  async dining(
+    storeId: string,
+    from: string | undefined,
+    to: string | undefined,
+    user: CurrentUser
+  ): Promise<DiningInsights> {
+    const { start, end } = this.range(from, to);
+    const expectedDays = (Date.parse(end) - Date.parse(start)) / 86400000 + 1;
+    if (expectedDays > 31)
+      throw new BadRequestException('餐饮画像每次最多查询 31 天');
+    const store = await this.authorizedStore(storeId, user);
+    const externalStoreId = this.externalStoreId(store).toUpperCase();
+    const base = this.config
+      .get<string>('app.bluecatBridgeBaseUrl')
+      ?.replace(/\/bridge\/bluecat\/?$/, '');
+    const token = this.config.get<string>('app.bluecatBridgeReadToken');
+    if (!base || !token) throw new BadRequestException('未配置餐饮数据桥接');
+    const query = new URLSearchParams({ externalStoreId, start, end });
+    const response = await fetch(
+      `${base}/bridge/bluecat/v1/operations/dining-attribution?${query}`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(20000)
+      }
+    ).catch(() => null);
+    if (!response?.ok)
+      throw new BadRequestException('餐饮画像暂不可用，请稍后重试');
+    const body = await response.json().catch(() => null);
+    const row = body?.rows?.[0];
+    const invalid = () => new BadRequestException('餐饮数据格式或范围不匹配');
+    if (
+      body?.contractVersion !== '1.0' ||
+      body.externalStoreId !== externalStoreId ||
+      body.start !== start ||
+      body.end !== end ||
+      row?.ruleVersion !== 'dining-session-v1' ||
+      row.expectedDays !== expectedDays ||
+      !Array.isArray(row.timeBuckets) ||
+      row.timeBuckets.length !== 6 ||
+      !Array.isArray(row.categories) ||
+      row.categories.length !== 2 ||
+      !row.outcomes ||
+      !Array.isArray(row.topAreas) ||
+      !Array.isArray(row.topProducts)
+    )
+      throw invalid();
+    const count = (n: number) => {
+      if (!Number.isSafeInteger(n) || n < 0) throw invalid();
+      return n;
+    };
+    const leaders = (items: DiningInsights['topAreas']) =>
+      items.slice(0, 5).map((item) => {
+        if (typeof item?.name !== 'string') throw invalid();
+        return { name: item.name, lines: count(item.lines) };
+      });
+    const outcomes = Object.fromEntries(
+      [
+        'matched',
+        'missingSeatOrCard',
+        'nonCustomer',
+        'noSession',
+        'ambiguous',
+        'identityMismatch',
+        'invalidTime'
+      ].map((key) => [key, count(row.outcomes[key] ?? 0)])
     );
-    return { store: this.storeView(store), ...analytics };
+    const categories = (['food', 'drink'] as const).map((category) => {
+      const entry = row.categories.find(
+        (item: DiningInsights['categories'][number]) =>
+          item?.category === category
+      );
+      return {
+        category,
+        lines: count(entry?.lines),
+        members: count(entry?.members)
+      };
+    });
+    const timeBuckets: number[] = row.timeBuckets.map(count);
+    if (
+      Object.values(outcomes).reduce((a, b) => a + b, 0) !== row.diningLines ||
+      timeBuckets.reduce((a, b) => a + b, 0) !== outcomes.matched ||
+      categories[0].lines + categories[1].lines !== outcomes.matched ||
+      categories[0].members + categories[1].members - row.bothMembers !==
+        row.memberCount ||
+      row.repeatMembers > row.memberCount ||
+      row.salesDays > expectedDays ||
+      row.sessionDays > expectedDays
+    )
+      throw invalid();
+    return {
+      expectedDays,
+      salesDays: count(row.salesDays),
+      sessionDays: count(row.sessionDays),
+      diningLines: count(row.diningLines),
+      memberCount: count(row.memberCount),
+      repeatMembers: count(row.repeatMembers),
+      bothMembers: count(row.bothMembers),
+      outcomes,
+      categories,
+      timeBuckets,
+      topAreas: leaders(row.topAreas),
+      topProducts: leaders(row.topProducts)
+    };
   }
 
   async dailyTraffic(externalStoreId: string, date: string) {
@@ -207,7 +424,11 @@ export class V2UsageAnalyticsService {
     if (!daily) return null;
     const { sessionStarts, uniqueVisitors } = daily;
     const { identifiedSessionStarts } = analytics.traffic;
-    return { sessionStarts, uniqueVisitors, hasUnidentifiedVisitors: identifiedSessionStarts < sessionStarts };
+    return {
+      sessionStarts,
+      uniqueVisitors,
+      hasUnidentifiedVisitors: identifiedSessionStarts < sessionStarts
+    };
   }
 
   async ranking(
@@ -421,7 +642,10 @@ export class V2UsageAnalyticsService {
     });
     const response = await fetch(
       `${base}/bridge/bluecat/v1/operations/usage-analytics?${query}`,
-      { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) }
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(20_000)
+      }
     );
     if (!response.ok)
       throw new BadRequestException(
