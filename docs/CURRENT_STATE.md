@@ -384,3 +384,7 @@ Web「客流运营分析」增加按需加载的会员餐饮画像页签。沿�
 门店运营新增实时客情页面，目前只开放历史回放。按门店、北京时间还原机位，可按机号搜索、筛选并查看匿名账号的前 30 天上机及餐饮习惯。沿用 performance:view、授权门店和闭店限制。未接实时源，无法判断当前在线状态或空闲机位。未引入数据库迁移，未发布。配套 DATAN 版本必须先提供 guest-replay。已使用模拟数据浏览器预览，真实历史抽样仅核查汇总。实时接入需核实同店账号标识、在机状态、机号、开始时刻与快照时间，完成联调后再启用自动刷新。
 
 小程序同步（独立 employee-mini-taro 项目）在工作台和单店明细增加实时客情入口，支持授权门店切换、按北京时间回放、机位筛选和底部画像。已完成本地类型检查、权限与并发回归、微信构建。依赖上述 Store 和 DATAN 接口发布，未上传微信或真机联调。
+
+## 2026-12-15 · 客情与会员餐饮画像已发布
+
+DATAN PR #4 (98d15bea) and Store PR #19 (4d07b706) merged under the owner's review waiver. Production DATAN retained its pre-existing Bridge code, including production-only report, machine and usage routes, with only the two route additions and two new Python modules installed. Its production Bridge still differs from Git main. Preserve those differences on future releases. All 18 original Bridge routes retained, both new authenticated requests returned 200, anonymous reads 401. Store retained 237 methods and added two guarded GET methods, both returned 401 anonymously. Verified public index checksum, menu and both page chunks, PM2 online with zero unstable restarts and 81 migrations current. No migration or backfill. Verified backups /opt/web-data-platform/.release-backups/guest-before.yTl1OK and /opt/bluecat-store-system/.release-backups/guest-before.2PKonE. Restore applications and reload services to roll back. Employee mini compiled only. Live upstream, authenticated UI and phone acceptance remain pending.
