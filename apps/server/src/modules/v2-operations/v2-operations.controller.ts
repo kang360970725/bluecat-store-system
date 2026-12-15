@@ -337,6 +337,16 @@ export class V2OperationsController {
   ) {
     return this.usageAnalyticsService.read(storeId, start, end, user);
   }
+  @Get('stores/:storeId/dining-insights')
+  @RequirePermissions('performance:view')
+  diningInsights(
+    @Param('storeId') storeId: string,
+    @Query('start') start: string | undefined,
+    @Query('end') end: string | undefined,
+    @CurrentUserInfo() user: CurrentUser
+  ) {
+    return this.usageAnalyticsService.dining(storeId, start, end, user);
+  }
   @Get('usage-analytics-ranking')
   @RequirePermissions('performance:view')
   usageAnalyticsRanking(

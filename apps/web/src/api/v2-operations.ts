@@ -958,3 +958,8 @@ export const markV2RedemptionProductBrush = (id: string) =>
     `/v2/operations/ota-redemptions/${id}/brush-product`,
     { method: 'POST' }
   );
+
+export const getDiningInsights = (storeId: string, start: string, end: string) =>
+  request<import('@bluecat/shared').DiningInsights>(
+    `/v2/operations/stores/${encodeURIComponent(storeId)}/dining-insights?${new URLSearchParams({ start, end })}`
+  );

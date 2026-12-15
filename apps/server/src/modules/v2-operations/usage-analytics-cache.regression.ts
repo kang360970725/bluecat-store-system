@@ -26,7 +26,10 @@ async function run() {
         ? 'http://bridge.test/bridge/bluecat'
         : 'fixture'
   } as ConfigService;
-  const user = { roles: [], accessibleStoreIds: ['store'] } as unknown as CurrentUser;
+  const user = {
+    roles: [],
+    accessibleStoreIds: ['store']
+  } as unknown as CurrentUser;
   const service = new V2UsageAnalyticsService(prisma, config);
   const realFetch = globalThis.fetch;
   const realNow = Date.now;
@@ -46,8 +49,14 @@ async function run() {
       return Response.json({
         contractVersion: '1.0',
         coverageDays: ['2026-11-12', '2026-11-13'],
-        traffic: { sessionStarts: 4, uniqueVisitors: 6, identifiedSessionStarts: 3 },
-        dailyTraffic: [{ date: '2026-11-12', sessionStarts: 4, uniqueVisitors: 2 }]
+        traffic: {
+          sessionStarts: 4,
+          uniqueVisitors: 6,
+          identifiedSessionStarts: 3
+        },
+        dailyTraffic: [
+          { date: '2026-11-12', sessionStarts: 4, uniqueVisitors: 2 }
+        ]
       });
     }
     return Response.json({ contractVersion: '1.0' });
@@ -58,7 +67,11 @@ async function run() {
     await Promise.all([read(), read()]);
     now += 30 * 60 * 1000 - 1;
     await read();
-    assert.equal(bridgeCalls, 1, 'concurrent and repeated reads reuse the result');
+    assert.equal(
+      bridgeCalls,
+      1,
+      'concurrent and repeated reads reuse the result'
+    );
 
     await assert.rejects(
       service.read('store', '2026-11-01', '2026-11-10', {
@@ -70,7 +83,11 @@ async function run() {
     activeStore = false;
     await assert.rejects(read(), /已闭店/);
     activeStore = true;
-    assert.equal(bridgeCalls, 1, 'cache hits still check store access and state');
+    assert.equal(
+      bridgeCalls,
+      1,
+      'cache hits still check store access and state'
+    );
 
     now++;
     await read();
@@ -78,10 +95,72 @@ async function run() {
     failNext = true;
     await assert.rejects(read('2026-11-11'), /HTTP 503/);
     await read('2026-11-11');
-    assert.equal(bridgeCalls, 4, 'date ranges are isolated and failures can retry');
-    assert.deepEqual(await service.dailyTraffic('test', '2026-11-12'), {
-      sessionStarts: 4, uniqueVisitors: 2, hasUnidentifiedVisitors: true
-    }, 'daily reports count visitors from the same set of starts');
+    assert.equal(
+      bridgeCalls,
+      4,
+      'date ranges are isolated and failures can retry'
+    );
+    assert.deepEqual(
+      await service.dailyTraffic('test', '2026-11-12'),
+      {
+        sessionStarts: 4,
+        uniqueVisitors: 2,
+        hasUnidentifiedVisitors: true
+      },
+      'daily reports count visitors from the same set of starts'
+    );
+    const dining = () =>
+      service.dining('store', '2026-11-01', '2026-11-02', user);
+    await assert.rejects(
+      service.dining('store', '2026-11-01', '2026-11-02', {
+        ...user,
+        accessibleStoreIds: []
+      }),
+      /无权/
+    );
+    await assert.rejects(
+      service.dining('store', '2026-11-01', '2026-12-02', user),
+      /31 天/
+    );
+    activeStore = false;
+    await assert.rejects(dining(), /已闭店/);
+    activeStore = true;
+    const snapshot = {
+      contractVersion: '1.0',
+      externalStoreId: 'TEST',
+      start: '2026-11-01',
+      end: '2026-11-02',
+      rows: [
+        {
+          ruleVersion: 'dining-session-v1',
+          expectedDays: 2,
+          salesDays: 2,
+          sessionDays: 2,
+          memberCount: 1,
+          repeatMembers: 0,
+          bothMembers: 0,
+          diningLines: 2,
+          outcomes: { matched: 1, noSession: 1 },
+          timeBuckets: [1, 0, 0, 0, 0, 0],
+          categories: [
+            { category: 'food', lines: 1, members: 1 },
+            { category: 'drink', lines: 0, members: 0 }
+          ],
+          topProducts: [{ name: '三明治', lines: 1, privateField: 'omit' }],
+          topAreas: [],
+          privateField: 'omit'
+        }
+      ]
+    };
+    globalThis.fetch = async () => Response.json(snapshot);
+    const result = await dining();
+    assert.equal(result.outcomes.matched, 1);
+    assert.equal(JSON.stringify(result).includes('privateField'), false);
+    snapshot.externalStoreId = 'OTHER';
+    await assert.rejects(dining(), /范围/);
+    snapshot.externalStoreId = 'TEST';
+    snapshot.rows[0].diningLines = 99;
+    await assert.rejects(dining(), /范围/);
   } finally {
     globalThis.fetch = realFetch;
     Date.now = realNow;

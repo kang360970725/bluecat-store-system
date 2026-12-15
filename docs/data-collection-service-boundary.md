@@ -85,3 +85,7 @@ The authenticated read endpoint is `GET /bridge/bluecat/v1/operations/member-att
 ### Store area layout and rates
 
 The staged authenticated `GET /bridge/bluecat/v1/stores/machine-layout?externalStoreId=…` returns the requested store's configured areas, machine numbers and the projected base hourly and discount package rate calendars. Machine numbers are opaque strings with their leading zeroes retained. Area pricing records store their original capture timestamp separately and missing coverage is explicit. A detailed refresh uses the existing task-control contract with module `machine_layout`. Store hardware assignments are local operational data and never enter the Bridge or the separate hardware procurement database.
+
+### Dining insights (local)
+
+GET /bridge/bluecat/v1/operations/dining-attribution uses externalStoreId, start and end (inclusive, up to 31 days). The authenticated Store API validates the store, dates, rule dining-session-v1 and count reconciliation, then projects only aggregate fields. The independent producer matches on store, terminal, unique active session and consistent masked card. No account keys are exchanged. Repeated purchases use distinct payment dates and may span one overnight visit. Sales and session coverage count dates with records. Missing dates do not establish zero activity.

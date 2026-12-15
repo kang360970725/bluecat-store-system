@@ -374,3 +374,7 @@ Before ending a material task, update this document when any of the following ch
 4. Validate September payroll results with finance before treating formulas as final production rules.
 5. Keep employee/position/level/permission flows aligned as one account and employment model.
 6. Record every confirmed financial rule change in `docs/DECISIONS.md` before implementation.
+
+## 2026-12-15 · 会员餐饮画像初版（本地）
+
+Web「客流运营分析」增加按需加载的会员餐饮画像页签。沿用 performance:view、可访问门店和闭店校验，单次最多 31 天。展示单店去重上机账号、跨付款日复购、餐饮交叉购买、商品与区域排行、付款时段和未匹配原因。数据来自独立 DATAN Bridge 的 dining-attribution 汇总。未关联实名档案，明细含免费商品，不计算净消费或修改财务。没有数据库变更。上线需要先发布 DATAN，再发布 Store。已验证本地构建、单店脱敏汇总预览及权限回归，生产尚未部署。

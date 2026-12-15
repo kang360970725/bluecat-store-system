@@ -98,3 +98,18 @@ export type DeviceHealthAssessment = {
 
 export * from './hardware'
 export * from './store-machine-layout';
+
+export type DiningInsights = {
+  diningLines: number;
+  memberCount: number;
+  bothMembers: number;
+  repeatMembers: number;
+  timeBuckets: number[];
+  topProducts: Array<{name: string; lines: number}>;
+  topAreas: Array<{name: string; lines: number}>;
+  categories: Array<{category: 'food' | 'drink'; lines: number; members: number}>;
+  outcomes: Record<string, number>;
+  salesDays: number;
+  sessionDays: number;
+  expectedDays: number;
+};
