@@ -67,6 +67,12 @@ export const router = createRouter({
           meta: { superAdminOnly: true }
         },
         {
+          path: 'v2/learning-bank',
+          name: 'v2-learning-bank',
+          component: () => import('@/views/v2/V2LearningBankView.vue'),
+          meta: { superAdminOnly: true }
+        },
+        {
           path: 'v2/attendance-settings',
           name: 'v2-attendance-settings',
           component: () => import('@/views/v2/V2AttendanceTerminalsView.vue'),

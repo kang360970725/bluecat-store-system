@@ -11,6 +11,7 @@ import { V2FinanceModule } from './modules/v2-finance/v2-finance.module';
 import { V2AttendanceModule } from './modules/v2-attendance/v2-attendance.module';
 import { V2OperationalTasksModule } from './modules/v2-operational-tasks/v2-operational-tasks.module';
 import { V2DeviceMonitorModule } from './modules/v2-device-monitor/v2-device-monitor.module';
+import { LearningBankModule } from './modules/v2-learning/learning-bank.module';
 import appConfig from './common/config/app.config';
 import databaseConfig from './common/config/database.config';
 import jwtConfig from './common/config/jwt.config';
@@ -41,7 +42,8 @@ import redisConfig from './common/config/redis.config';
     V2FinanceModule,
     V2AttendanceModule,
     V2OperationalTasksModule,
-    V2DeviceMonitorModule
+    V2DeviceMonitorModule,
+    LearningBankModule
   ]
 })
 export class AppModule {}
