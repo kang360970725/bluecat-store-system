@@ -133,6 +133,7 @@ const routeMenuMap: Record<string, { key: string; parent?: string }> = {
     parent: 'business-group'
   },
   '/v2/device-monitor': { key: 'v2-device-monitor', parent: 'system-group' },
+  '/v2/learning-bank': { key: 'v2-learning-bank', parent: 'system-group' },
   '/v2/hardware-library': { key: 'v2-hardware-library', parent: 'system-group' },
   '/v2/attendance-settings': {
     key: 'v2-attendance-settings',
@@ -358,6 +359,11 @@ const menuOptions = computed(() =>
               label: () =>
                 h(RouterLink, { to: '/v2/hardware-library' }, { default: () => '硬件基础配置库' }),
               key: 'v2-hardware-library'
+            },
+            {
+              label: () =>
+                h(RouterLink, { to: '/v2/learning-bank' }, { default: () => '业务学习题库' }),
+              key: 'v2-learning-bank'
             },
             {
               label: () =>
