@@ -33,6 +33,8 @@ This is the current business-rule register. New decisions are appended with a da
 
 ## Employees, accounts, and permissions
 
+- 2026-12-15: Employee business learning uses categorized reference material and single-choice questions tied to source sections. Daily quizzes draw from the question bank, with a configurable count and a default of five. A later release will retain answer and correctness data for weekly and monthly rankings. Low accuracy may trigger required learning later, once the threshold and workflow are confirmed. The first release scope is the foundation and initial draft content; mini-program features follow separately.
+
 - Employee accounts use a unique mainland mobile number as their login name. Saving employee details requires a valid mobile number and synchronizes the linked login without changing the account ID. Display nicknames default to the employee name. The standalone admin login remains available.
 
 - New V2 accounts use explicit account role assignments. A role groups functional permissions. The account's store scope limits where those permissions apply. Employment store assignments can supply the account's scope when that mode is selected. Position and grade continue to drive employment and compensation.

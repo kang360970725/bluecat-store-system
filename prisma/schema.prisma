@@ -2835,3 +2835,62 @@ model V2StoreMachineHardware {
   @@index([storeId, machineNumber])
   @@map("v2_store_machine_hardware")
 }
+
+enum V2LearningContentStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+model V2LearningCategory {
+  code      String               @id @db.VarChar(48)
+  name      String               @unique @db.VarChar(80)
+  sortOrder Int                  @default(0) @map("sort_order")
+  materials V2LearningMaterial[]
+
+  @@map("v2_learning_categories")
+}
+
+model V2LearningMaterial {
+  code          String                  @id @db.VarChar(64)
+  categoryCode  String                  @map("category_code") @db.VarChar(48)
+  category      V2LearningCategory      @relation(fields: [categoryCode], references: [code], onDelete: Restrict)
+  title         String                  @db.VarChar(160)
+  body          String                  @db.Text
+  sourceTitle   String                  @map("source_title") @db.VarChar(180)
+  sourceVersion String?                 @map("source_version") @db.VarChar(48)
+  status        V2LearningContentStatus @default(DRAFT)
+  createdAt     DateTime                @default(now()) @map("created_at")
+  updatedAt     DateTime                @updatedAt @map("updated_at")
+  questions     V2LearningQuestion[]
+
+  @@index([categoryCode, status])
+  @@map("v2_learning_materials")
+}
+
+model V2LearningQuestion {
+  code          String                  @id @db.VarChar(64)
+  materialCode  String                  @map("material_code") @db.VarChar(64)
+  material      V2LearningMaterial      @relation(fields: [materialCode], references: [code], onDelete: Restrict)
+  sourceSection String                  @map("source_section") @db.VarChar(180)
+  stem          String                  @db.VarChar(500)
+  stemHash      String                  @unique @map("stem_hash") @db.Char(64)
+  options       Json
+  correctIndex  Int                     @map("correct_index")
+  explanation   String                  @db.Text
+  status        V2LearningContentStatus @default(DRAFT)
+  createdAt     DateTime                @default(now()) @map("created_at")
+  updatedAt     DateTime                @updatedAt @map("updated_at")
+
+  @@index([materialCode, status])
+  @@index([status])
+  @@map("v2_learning_questions")
+}
+
+model V2LearningSettings {
+  key                String   @id @default("default") @db.VarChar(24)
+  dailyQuestionCount Int      @default(5) @map("daily_question_count")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  @@map("v2_learning_settings")
+}
