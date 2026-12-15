@@ -139,6 +139,12 @@ export const router = createRouter({
           meta: { permission: 'performance:view' }
         },
         {
+          path: 'v2/guest-replay',
+          name: 'v2-guest-replay',
+          component: () => import('@/views/v2/GuestReplay.vue'),
+          meta: { permission: 'performance:view' }
+        },
+        {
           path: 'v2/recharge-contest',
           name: 'v2-recharge-contest',
           component: V2RechargeContestView

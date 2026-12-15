@@ -161,6 +161,57 @@ async function run() {
     snapshot.externalStoreId = 'TEST';
     snapshot.rows[0].diningLines = 99;
     await assert.rejects(dining(), /范围/);
+    const at = '2026-10-27T20:00';
+    const replay = () => service.guestReplay('store', at, user);
+    await assert.rejects(
+      service.guestReplay('store', at, { ...user, accessibleStoreIds: [] }),
+      /无权/
+    );
+    await assert.rejects(
+      service.guestReplay('store', '2999-12-31T20:00', user),
+      /回放时间/
+    );
+    activeStore = false;
+    await assert.rejects(replay(), /闭店/);
+    activeStore = true;
+    const body = {
+      contractVersion: '1.0',
+      mode: 'replay',
+      ruleVersion: 'guest-replay-v1',
+      externalStoreId: 'TEST',
+      at,
+      historyDays: 30,
+      salesDays: 29,
+      rows: [
+        {
+          seat: '001',
+          area: '大厅',
+          elapsed: 12,
+          privateField: 'omit',
+          profile: {
+            days: 1,
+            sessions: 1,
+            minutes: 180,
+            lastDate: '2026-10-26',
+            seats: ['002'],
+            bands: [1, 0, 0, 0, 0, 0],
+            food: 1,
+            drink: 0,
+            products: [{ name: '测试', lines: 1 }],
+            privateField: 'omit'
+          }
+        }
+      ]
+    };
+    globalThis.fetch = async () => Response.json(body);
+    const guest = await replay();
+    assert.equal(guest.rows[0].profile?.minutes, 180);
+    assert.equal(JSON.stringify(guest).includes('privateField'), false);
+    body.mode = 'live';
+    await assert.rejects(replay(), /范围/);
+    body.mode = 'replay';
+    body.externalStoreId = 'OTHER';
+    await assert.rejects(replay(), /范围/);
   } finally {
     globalThis.fetch = realFetch;
     Date.now = realNow;

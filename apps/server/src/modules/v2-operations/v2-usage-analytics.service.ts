@@ -5,7 +5,7 @@ import {
   NotFoundException
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { CurrentUser, DiningInsights } from '@bluecat/shared';
+import type { CurrentUser, DiningInsights, GuestReplay } from '@bluecat/shared';
 import { PrismaService } from '../../database/prisma.service';
 import {
   buildUsageStrategies,
@@ -205,6 +205,110 @@ export class V2UsageAnalyticsService {
     });
     if (!store) throw new NotFoundException('门店不存在或已闭店');
     return store;
+  }
+
+  async guestReplay(
+    storeId: string,
+    at: string,
+    user: CurrentUser
+  ): Promise<GuestReplay> {
+    if (
+      typeof at !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(at) ||
+      !Number.isFinite(Date.parse(at + 'Z')) ||
+      new Date(at + 'Z').toISOString().slice(0, 16) !== at ||
+      at.slice(0, 10) >=
+        new Date(Date.now() + 28800000).toISOString().slice(0, 10)
+    )
+      throw new BadRequestException('请选择北京时间昨天或更早的回放时间');
+    const store = await this.authorizedStore(storeId, user);
+    const externalStoreId = this.externalStoreId(store).toUpperCase();
+    const base = this.config
+      .get<string>('app.bluecatBridgeBaseUrl')
+      ?.replace(/\/bridge\/bluecat\/?$/, '');
+    const token = this.config.get<string>('app.bluecatBridgeReadToken');
+    if (!base || !token) throw new BadRequestException('未配置客情数据桥接');
+    const query = new URLSearchParams({ externalStoreId, at });
+    const response = await fetch(
+      `${base}/bridge/bluecat/v1/operations/guest-replay?${query}`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(25000)
+      }
+    ).catch(() => null);
+    if (!response?.ok)
+      throw new BadRequestException('历史客情读取失败，请稍后重试');
+    const data = await response.json().catch(() => null);
+    const invalid = () => new BadRequestException('客情数据格式或范围不匹配');
+    if (
+      data?.contractVersion !== '1.0' ||
+      data.mode !== 'replay' ||
+      data.ruleVersion !== 'guest-replay-v1' ||
+      data.externalStoreId !== externalStoreId ||
+      data.at !== at ||
+      !Array.isArray(data.rows)
+    )
+      throw invalid();
+    const count = (n: number, max = Number.MAX_SAFE_INTEGER) => {
+      if (!Number.isSafeInteger(n) || n < 0 || n > max) throw invalid();
+      return n;
+    };
+    const label = (s: string) => {
+      if (typeof s !== 'string' || !s.trim() || s.length > 256) throw invalid();
+      return s;
+    };
+    const seen = new Set<string>();
+    const rows = data.rows.map((r: GuestReplay['rows'][number]) => {
+      const seat = label(r?.seat);
+      if (seen.has(seat)) throw invalid();
+      seen.add(seat);
+      const baseRow = {
+        seat,
+        area: label(r.area),
+        elapsed: r.elapsed === null ? null : count(r.elapsed)
+      };
+      const p = r.profile;
+      if (p === null) return { ...baseRow, profile: null };
+      if (
+        !p ||
+        r.elapsed === null ||
+        !Array.isArray(p.seats) ||
+        p.seats.length > 3 ||
+        !Array.isArray(p.products) ||
+        p.products.length > 3 ||
+        !Array.isArray(p.bands) ||
+        p.bands.length !== 6 ||
+        p.bands.reduce((a, b) => a + count(b), 0) !== p.sessions ||
+        (p.lastDate !== null &&
+          (!/^\d{4}-\d{2}-\d{2}$/.test(label(p.lastDate)) ||
+            p.lastDate >= at.slice(0, 10)))
+      )
+        throw invalid();
+      return {
+        ...baseRow,
+        profile: {
+          days: count(p.days, 30),
+          sessions: count(p.sessions),
+          minutes: count(p.minutes),
+          lastDate: p.lastDate,
+          seats: p.seats.map(label),
+          bands: p.bands,
+          food: count(p.food),
+          drink: count(p.drink),
+          products: p.products.map((x) => ({
+            name: label(x?.name),
+            lines: count(x.lines)
+          }))
+        }
+      };
+    });
+    return {
+      at,
+      mode: 'replay',
+      historyDays: count(data.historyDays, 30),
+      salesDays: count(data.salesDays, 30),
+      rows
+    };
   }
 
   async dining(

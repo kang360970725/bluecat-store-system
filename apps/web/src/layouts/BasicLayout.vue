@@ -128,6 +128,10 @@ const routeMenuMap: Record<string, { key: string; parent?: string }> = {
     key: 'v2-usage-analytics',
     parent: 'business-group'
   },
+  '/v2/guest-replay': {
+    key: 'v2-guest-replay',
+    parent: 'business-group'
+  },
   '/v2/recharge-contest': {
     key: 'v2-recharge-contest',
     parent: 'business-group'
@@ -197,6 +201,17 @@ const menuOptions = computed(() =>
                       { default: () => '上机分析' }
                     ),
                   key: 'v2-usage-analytics'
+                }
+              : null,
+            hasPermission('performance:view')
+              ? {
+                  label: () =>
+                    h(
+                      RouterLink,
+                      { to: '/v2/guest-replay' },
+                      { default: () => '实时客情' }
+                    ),
+                  key: 'v2-guest-replay'
                 }
               : null,
             hasPermission('store:view')

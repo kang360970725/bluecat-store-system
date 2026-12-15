@@ -963,3 +963,8 @@ export const getDiningInsights = (storeId: string, start: string, end: string) =
   request<import('@bluecat/shared').DiningInsights>(
     `/v2/operations/stores/${encodeURIComponent(storeId)}/dining-insights?${new URLSearchParams({ start, end })}`
   );
+
+export const getGuestReplay = (storeId: string, at: string) =>
+  request<import('@bluecat/shared').GuestReplay>(
+    `/v2/operations/stores/${encodeURIComponent(storeId)}/guest-replay?${new URLSearchParams({ at })}`
+  );

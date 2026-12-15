@@ -113,3 +113,26 @@ export type DiningInsights = {
   sessionDays: number;
   expectedDays: number;
 };
+
+export type GuestReplay = {
+  at: string;
+  mode: 'replay';
+  historyDays: number;
+  salesDays: number;
+  rows: Array<{
+    seat: string;
+    area: string;
+    elapsed: number | null;
+    profile: null | {
+      days: number;
+      sessions: number;
+      minutes: number;
+      lastDate: string | null;
+      seats: string[];
+      bands: number[];
+      food: number;
+      drink: number;
+      products: Array<{ name: string; lines: number }>;
+    };
+  }>;
+};
