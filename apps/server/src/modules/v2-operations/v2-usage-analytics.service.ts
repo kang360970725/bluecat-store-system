@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { CurrentUser, DiningInsights, GuestReplay } from '@bluecat/shared';
+import { seatReport } from './seat-insights';
 import { PrismaService } from '../../database/prisma.service';
 import {
   buildUsageStrategies,
@@ -311,6 +312,64 @@ export class V2UsageAnalyticsService {
     };
   }
 
+  private readonly seatCache = new Map<
+    string,
+    { expires: number; value: Promise<ReturnType<typeof seatReport>> }
+  >();
+
+  async seats(
+    storeId: string,
+    from: string | undefined,
+    to: string | undefined,
+    user: CurrentUser
+  ) {
+    const { start, end } = this.range(from, to);
+    const externalStoreId = this.externalStoreId(
+      await this.authorizedStore(storeId, user)
+    );
+    const key = JSON.stringify([externalStoreId, start, end]);
+    const hit = this.seatCache.get(key);
+    if (hit && hit.expires > Date.now()) return hit.value;
+    const value = this.loadSeats(externalStoreId, start, end);
+    if (this.seatCache.size >= analyticsCacheLimit)
+      this.seatCache.delete(this.seatCache.keys().next().value!);
+    this.seatCache.set(key, {
+      expires: Date.now() + analyticsCacheTtlMs,
+      value
+    });
+    try {
+      return await value;
+    } catch (error) {
+      if (this.seatCache.get(key)?.value === value) this.seatCache.delete(key);
+      throw error;
+    }
+  }
+
+  private async loadSeats(externalStoreId: string, start: string, end: string) {
+    const base = this.config
+      .get<string>('app.bluecatBridgeBaseUrl')
+      ?.replace(/\/bridge\/bluecat\/?$/, '');
+    const token = this.config.get<string>('app.bluecatBridgeReadToken');
+    if (!base || !token) throw new BadRequestException('未配置机位数据桥接');
+    const query = new URLSearchParams({ externalStoreId, start, end });
+    const [response, usage] = await Promise.all([
+      fetch(`${base}/bridge/bluecat/v1/operations/seat-insights?${query}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(25000)
+      }).catch(() => null),
+      this.fetchAnalytics(externalStoreId, start, end)
+    ]);
+    if (!response?.ok)
+      throw new BadRequestException('机位画像暂不可用，请稍后重试');
+    return seatReport(
+      await response.json().catch(() => null),
+      usage,
+      externalStoreId,
+      start,
+      end
+    );
+  }
+
   async dining(
     storeId: string,
     from: string | undefined,
@@ -521,13 +580,19 @@ export class V2UsageAnalyticsService {
       (item): item is Extract<(typeof fetched)[number], { available: true }> =>
         item.available
     );
+    const comparable = available.filter(
+      (item) =>
+        item.coverageDays === item.expectedDays &&
+        item.machineCount > 0 &&
+        item.sessionStarts > 0
+    );
     const benchmarks = {
-      seatRate: this.median(available.map((item) => item.seatRate)),
-      repeatRate: this.median(available.map((item) => item.repeatRate)),
+      seatRate: this.median(comparable.map((item) => item.seatRate)),
+      repeatRate: this.median(comparable.map((item) => item.repeatRate)),
       averageStayHours: this.median(
-        available.map((item) => item.averageStayHours)
+        comparable.map((item) => item.averageStayHours)
       ),
-      feePerVisitor: this.median(available.map((item) => item.feePerVisitor))
+      feePerVisitor: this.median(comparable.map((item) => item.feePerVisitor))
     };
     available.sort((left, right) => right.seatRate - left.seatRate);
     const bottomStart = Math.max(
@@ -537,12 +602,13 @@ export class V2UsageAnalyticsService {
     available.forEach((item, index) => {
       Object.assign(item, {
         rank: index + 1,
-        bottomStore: index >= bottomStart,
-        suggestions: buildUsageStrategies(
-          item,
-          benchmarks,
-          index >= bottomStart
-        )
+        bottomStore:
+          comparable.includes(item) &&
+          index >= bottomStart &&
+          item.seatRate < benchmarks.seatRate,
+        suggestions: !comparable.includes(item)
+          ? []
+          : buildUsageStrategies(item, benchmarks, index >= bottomStart)
       });
     });
     return {

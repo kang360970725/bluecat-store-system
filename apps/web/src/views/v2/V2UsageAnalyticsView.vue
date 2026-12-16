@@ -2,9 +2,9 @@
   <div class="page-stack">
     <div class="section-head">
       <div>
-        <h1>客流运营分析</h1>
+        <h1>客流与机位分析</h1>
         <p>
-          从到店、停留、复访和时段客流中识别运营机会；所有客户数据仅做匿名聚合。
+          查看到店与复访趋势，比较同区域机位表现，定位需要排查的机位。
         </p>
       </div>
       <n-space>
@@ -110,7 +110,7 @@
                 </div>
                 <n-empty
                   v-else
-                  description="当前门店指标接近整体中位水平，建议优先执行高峰加购和次日低谷回流"
+                  description="暂无可用的对比建议，请检查门店数据覆盖情况。"
                 />
               </n-card>
 
@@ -329,7 +329,8 @@
                         <td>{{ item.peakConcurrent }}</td>
                         <td>
                           <n-tag
-                            v-if="item.bottomStore"
+                            v-if="item.coverageDays !== item.expectedDays || !item.sessionStarts || !item.machineCount" size="small">待核实</n-tag>
+                          <n-tag v-else-if="item.bottomStore"
                             type="warning"
                             size="small"
                             >重点提升</n-tag
@@ -372,6 +373,10 @@
             </div>
           </n-tab-pane>
 
+          <n-tab-pane name="seats" tab="机位画像与建议">
+            <SeatPanel v-if="viewTab === 'seats' && !loading && storeId === analytics.store.id"
+              :store-id="storeId" :start="analytics.start" :end="analytics.end" :initial="focusSeat"/>
+          </n-tab-pane>
           <n-tab-pane name="dining" tab="会员餐饮画像">
             <DiningPanel v-if="viewTab === 'dining' && !loading && storeId === analytics.store.id"
               :store-id="storeId" :start="analytics.start" :end="analytics.end" />
@@ -438,9 +443,7 @@
                           :key="item.machineNumber"
                         >
                           <td>
-                            <strong
-                              >{{ index + 1 }}. {{ item.machineNumber }}</strong
-                            ><n-tag
+                            <n-button text type="primary" @click="focusSeat=item.machineNumber; viewTab='seats'">{{ index + 1 }}. {{ item.machineNumber }} ›</n-button><n-tag
                               v-if="!item.configured"
                               size="tiny"
                               type="warning"
@@ -546,6 +549,7 @@
 </template>
 
 <script setup lang="ts">
+import SeatPanel from './SeatPanel.vue';
 import DiningPanel from './DiningPanel.vue';
 import { NTabPane, NTabs, NDatePicker } from 'naive-ui';
 import { NSelect } from '@/components/Select';
@@ -588,6 +592,7 @@ const machineSearch = ref(''),
   machineLimit = ref(50);
 const selectedAreas = ref<string[]>([]);
 const viewTab = ref('traffic');
+const focusSeat = ref('');
 const heatMetric = ref<HeatMetric>('averageSessionStarts');
 const chartWidth = 920,
   chartHeight = 260,
@@ -693,6 +698,7 @@ async function loadStores() {
 let dashboardRequest = 0;
 async function loadDashboard(includeRanking = true) {
   if (!storeId.value || !dateRange.value?.[0] || !dateRange.value?.[1]) return;
+  focusSeat.value = '';
   const requestId = ++dashboardRequest;
   loading.value = true;
   error.value = '';
