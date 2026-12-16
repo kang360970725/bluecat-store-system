@@ -1,40 +1,113 @@
 <template>
   <div class="page-stack">
     <div class="section-head">
+      <h1>客流与机位分析</h1>
+      <n-select
+        v-model:value="storeId"
+        :options="storeOptions"
+        :loading="storesLoading"
+        class="store-select"
+        placeholder="选择门店"
+      />
+    </div>
+    <div class="period-summary">
       <div>
-        <h1>客流与机位分析</h1>
-        <p>
-          查看到店与复访趋势，比较同区域机位表现，定位需要排查的机位。
-        </p>
+        <span>分析周期</span
+        ><strong>{{ active.start }} 至 {{ active.end }}</strong
+        ><b>{{ dayCount(active.start, active.end) }} 天</b>
       </div>
-      <n-space>
-        <n-select
-          v-model:value="storeId"
-          :options="storeOptions"
-          :loading="storesLoading"
-          class="store-select"
-          placeholder="选择门店"
-        />
+      <div>
+        <strong>{{ periodLabel(active) }}</strong
+        ><span>北京时间</span> <button @click="editPeriod">调整周期</button>
+      </div>
+    </div>
+    <div class="period-editor" ref="editor">
+      <div class="period-row">
+        <b>日期范围</b>
+        <div class="chips">
+          <button
+            v-for="item in presets"
+            :key="item.label"
+            :aria-pressed="
+              dateRange[0] === item.range[0] && dateRange[1] === item.range[1]
+            "
+            @click="dateRange = [...item.range]"
+          >
+            {{ item.label }}
+          </button>
+        </div>
         <n-date-picker
           v-model:formatted-value="dateRange"
           type="daterange"
           value-format="yyyy-MM-dd"
           :clearable="false"
         />
-        <n-button type="primary" :loading="loading" @click="loadDashboard(true)"
-          >查询</n-button
+      </div>
+      <div class="period-row">
+        <b>每日时段</b>
+        <div class="chips">
+          <button
+            v-for="item in times"
+            :key="item.label"
+            :aria-pressed="timeChoice === item.label"
+            @click="chooseTime(item)"
+          >
+            {{ item.label }}
+          </button>
+        </div>
+        <template v-if="timeChoice !== '全天'">
+          <n-time-picker
+            :formatted-value="begin"
+            format="HH:mm"
+            value-format="HH:mm"
+            :clearable="false"
+            @update:formatted-value="setTime('begin', $event)"
+          />
+          <span>{{ finish < begin ? '至次日' : '至' }}</span>
+          <n-time-picker
+            :formatted-value="finish"
+            format="HH:mm"
+            value-format="HH:mm"
+            :clearable="false"
+            @update:formatted-value="setTime('finish', $event)"
+          />
+        </template>
+        <n-button
+          type="primary"
+          :disabled="!!problem"
+          :loading="loading"
+          @click="applyPeriod"
+          >{{ dirty ? '应用周期' : '查询' }}</n-button
         >
-      </n-space>
+      </div>
+      <small :class="{ problem: !!problem }">{{
+        problem ||
+        (dirty ? '尚未应用，当前结果仍按顶部周期展示。' : '') ||
+        (active.begin
+          ? '按每天的开始日期归属，选择全天可返回完整报表。'
+          : '支持自选日期，单次最多 63 天。选择每日时段可单独分析客流和机位占用。')
+      }}</small>
     </div>
-
+    <n-alert
+      v-if="
+        active.begin &&
+        (active.finish < active.begin ? offset(active.end, 1) : active.end) >=
+          chinaToday &&
+        active.finish !== '00:00'
+      "
+      type="warning"
+      :bordered="false"
+      >最后一个时段结束于
+      {{ active.finish < active.begin ? offset(active.end, 1) : active.end }}
+      {{ active.finish }}，当天记录可能尚未采集完整。</n-alert
+    >
+    <UsageWindowPanel v-if="windowData" :report="windowData" />
     <n-alert v-if="error" type="error" :bordered="false">{{ error }}</n-alert>
     <n-alert v-if="rankingError" type="warning" :bordered="false">{{
       rankingError
     }}</n-alert>
     <n-alert v-if="analytics" type="info" :bordered="false">
-      数据覆盖 {{ analytics.coverageDays.length }}/{{
-        analytics.expectedDays
-      }}
+      数据覆盖 {{ analytics.coverageDays.length }}/{{ analytics.expectedDays }}
       天；客户匿名标识覆盖
       {{
         percent(analytics.traffic.customerIdentificationRate)
@@ -47,14 +120,13 @@
       :bordered="false"
     >
       本周期发现
-      {{
-        analytics.quality.unmappedObservedMachineCount
-      }}
+      {{ analytics.quality.unmappedObservedMachineCount }}
       台机器未出现在最新机器快照中，系统已纳入上座率分母，但建议重新同步机器区域清单。
     </n-alert>
 
-    <n-spin :show="loading || storesLoading">
-      <n-empty v-if="!storeId" description="请选择门店" />
+    <n-spin v-if="!windowData" :show="loading || storesLoading">
+      <div v-if="loading" class="loading-period">正在加载所选周期…</div>
+      <n-empty v-else-if="!storeId" description="请选择门店" />
       <template v-else-if="analytics">
         <div class="summary-grid">
           <n-card size="small"
@@ -329,8 +401,16 @@
                         <td>{{ item.peakConcurrent }}</td>
                         <td>
                           <n-tag
-                            v-if="item.coverageDays !== item.expectedDays || !item.sessionStarts || !item.machineCount" size="small">待核实</n-tag>
-                          <n-tag v-else-if="item.bottomStore"
+                            v-if="
+                              item.coverageDays !== item.expectedDays ||
+                              !item.sessionStarts ||
+                              !item.machineCount
+                            "
+                            size="small"
+                            >待核实</n-tag
+                          >
+                          <n-tag
+                            v-else-if="item.bottomStore"
                             type="warning"
                             size="small"
                             >重点提升</n-tag
@@ -374,12 +454,29 @@
           </n-tab-pane>
 
           <n-tab-pane name="seats" tab="机位画像与建议">
-            <SeatPanel v-if="viewTab === 'seats' && !loading && storeId === analytics.store.id"
-              :store-id="storeId" :start="analytics.start" :end="analytics.end" :initial="focusSeat"/>
+            <SeatPanel
+              v-if="
+                viewTab === 'seats' &&
+                !loading &&
+                storeId === analytics.store.id
+              "
+              :store-id="storeId"
+              :start="analytics.start"
+              :end="analytics.end"
+              :initial="focusSeat"
+            />
           </n-tab-pane>
           <n-tab-pane name="dining" tab="会员餐饮画像">
-            <DiningPanel v-if="viewTab === 'dining' && !loading && storeId === analytics.store.id"
-              :store-id="storeId" :start="analytics.start" :end="analytics.end" />
+            <DiningPanel
+              v-if="
+                viewTab === 'dining' &&
+                !loading &&
+                storeId === analytics.store.id
+              "
+              :store-id="storeId"
+              :start="analytics.start"
+              :end="analytics.end"
+            />
           </n-tab-pane>
           <n-tab-pane name="detail" tab="区域与机器明细">
             <div class="tab-stack">
@@ -443,7 +540,16 @@
                           :key="item.machineNumber"
                         >
                           <td>
-                            <n-button text type="primary" @click="focusSeat=item.machineNumber; viewTab='seats'">{{ index + 1 }}. {{ item.machineNumber }} ›</n-button><n-tag
+                            <n-button
+                              text
+                              type="primary"
+                              @click="
+                                focusSeat = item.machineNumber;
+                                viewTab = 'seats';
+                              "
+                              >{{ index + 1 }}.
+                              {{ item.machineNumber }} ›</n-button
+                            ><n-tag
                               v-if="!item.configured"
                               size="tiny"
                               type="warning"
@@ -549,13 +655,15 @@
 </template>
 
 <script setup lang="ts">
+import UsageWindowPanel from './UsageWindowPanel.vue';
 import SeatPanel from './SeatPanel.vue';
 import DiningPanel from './DiningPanel.vue';
-import { NTabPane, NTabs, NDatePicker } from 'naive-ui';
+import { NTabPane, NTabs, NDatePicker, NTimePicker } from 'naive-ui';
 import { NSelect } from '@/components/Select';
 import { computed, onMounted, ref, watch } from 'vue';
 import { getV2MasterDataOverview } from '@/api/v2-master-data';
 import {
+  getUsageWindow,
   getV2UsageAnalytics,
   getV2UsageAnalyticsRanking,
   type V2UsageAnalytics,
@@ -568,9 +676,9 @@ type RankingAvailableItem = Extract<
   V2UsageAnalyticsRanking['items'][number],
   { available: true }
 >;
-const chinaToday = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Asia/Shanghai'
-}).format(new Date());
+const chinaToday = new Date(Date.now() + 8 * 3600000)
+  .toISOString()
+  .slice(0, 10);
 const yesterday = new Date(`${chinaToday}T00:00:00Z`);
 yesterday.setUTCDate(yesterday.getUTCDate() - 1);
 const defaultEnd = yesterday.toISOString().slice(0, 10);
@@ -579,6 +687,90 @@ const dateRange = ref<[string, string]>([
   `${defaultEnd.slice(0, 7)}-01`,
   defaultEnd
 ]);
+type Period = { start: string; end: string; begin: string; finish: string };
+const active = ref<Period>({
+  start: dateRange.value[0],
+  end: defaultEnd,
+  begin: '',
+  finish: ''
+});
+const editor = ref<HTMLElement>();
+const windowData = ref<import('@bluecat/shared').UsageWindow>();
+const offset = (d: string, n: number) =>
+  new Date(Date.parse(d) + n * 86400000).toISOString().slice(0, 10);
+const dayCount = (a: string, b: string) =>
+  1 + (Date.parse(b) - Date.parse(a)) / 86400000;
+const lastMonthEnd = offset(chinaToday.slice(0, 7) + '-01', -1);
+const presets: { label: string; range: [string, string] }[] = [
+  { label: '昨日', range: [defaultEnd, defaultEnd] },
+  { label: '近 7 天', range: [offset(defaultEnd, -6), defaultEnd] },
+  { label: '近 30 天', range: [offset(defaultEnd, -29), defaultEnd] },
+  ...(chinaToday.endsWith('-01')
+    ? []
+    : [
+        {
+          label: '本月至昨日',
+          range: [chinaToday.slice(0, 7) + '-01', defaultEnd] as [
+            string,
+            string
+          ]
+        }
+      ]),
+  { label: '上月', range: [lastMonthEnd.slice(0, 7) + '-01', lastMonthEnd] }
+];
+const times = [
+  { label: '全天', a: '', b: '' },
+  { label: '白班', a: '09:00', b: '21:00' },
+  { label: '晚高峰', a: '18:00', b: '23:00' },
+  { label: '夜班', a: '21:00', b: '09:00' },
+  { label: '自定义', a: '', b: '' }
+];
+const timeChoice = ref('全天'),
+  begin = ref('18:00'),
+  finish = ref('23:00');
+function chooseTime(item: (typeof times)[number]) {
+  timeChoice.value = item.label;
+  if (item.a) {
+    begin.value = item.a;
+    finish.value = item.b;
+  }
+}
+function setTime(side: string, value: string | null) {
+  if (!value) return;
+  if (side === 'begin') begin.value = value;
+  else finish.value = value;
+  timeChoice.value = '自定义';
+}
+const draft = computed<Period>(() => ({
+  start: dateRange.value[0],
+  end: dateRange.value[1],
+  begin: timeChoice.value === '全天' ? '' : begin.value,
+  finish: timeChoice.value === '全天' ? '' : finish.value
+}));
+const dirty = computed(
+  () => JSON.stringify(draft.value) !== JSON.stringify(active.value)
+);
+const problem = computed(() => {
+  const p = draft.value;
+  if (dayCount(p.start, p.end) > 63)
+    return '日期范围最长为 63 天，请缩短周期。';
+  if (p.begin && p.begin === p.finish)
+    return '起止时刻不能相同，统计整天可选择全天。';
+  return '';
+});
+const periodLabel = (p: Period) =>
+  p.begin
+    ? '每日 ' + p.begin + ' – ' + (p.finish < p.begin ? '次日 ' : '') + p.finish
+    : '全天 00:00 – 24:00';
+function editPeriod() {
+  editor.value?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+function applyPeriod() {
+  if (problem.value) return;
+  active.value = { ...draft.value };
+  void loadDashboard(true);
+}
+
 const stores = ref<
   Array<{ id: string; name: string; shortName?: string | null; status: string }>
 >([]);
@@ -697,19 +889,37 @@ async function loadStores() {
 }
 let dashboardRequest = 0;
 async function loadDashboard(includeRanking = true) {
-  if (!storeId.value || !dateRange.value?.[0] || !dateRange.value?.[1]) return;
-  focusSeat.value = '';
   const requestId = ++dashboardRequest;
-  loading.value = true;
+  const { start, end, begin: from, finish: to } = active.value;
+  const id = storeId.value;
+  focusSeat.value = '';
+  analytics.value = null;
+  windowData.value = undefined;
   error.value = '';
-  if (includeRanking) rankingError.value = '';
-  const tasks: Promise<unknown>[] = [
-    getV2UsageAnalytics(storeId.value, dateRange.value[0], dateRange.value[1])
-  ];
-  if (includeRanking || !ranking.value)
-    tasks.push(
-      getV2UsageAnalyticsRanking(dateRange.value[0], dateRange.value[1])
-    );
+  rankingError.value = '';
+  loading.value = !!id;
+  if (!id) return;
+  if (from) {
+    try {
+      const data = await getUsageWindow(id, start, end, from, to);
+      if (requestId === dashboardRequest) windowData.value = data;
+    } catch (e) {
+      if (requestId === dashboardRequest)
+        error.value = e instanceof Error ? e.message : '时段查询失败，请重试';
+    } finally {
+      if (requestId === dashboardRequest) loading.value = false;
+    }
+    return;
+  }
+  const tasks: Promise<unknown>[] = [getV2UsageAnalytics(id, start, end)];
+  if (
+    includeRanking ||
+    ranking.value?.start !== start ||
+    ranking.value?.end !== end
+  ) {
+    ranking.value = null;
+    tasks.push(getV2UsageAnalyticsRanking(start, end));
+  }
   const results = await Promise.allSettled(tasks);
   if (requestId !== dashboardRequest) return;
   try {
@@ -828,6 +1038,114 @@ onMounted(loadStores);
 </script>
 
 <style scoped>
+.page-stack {
+  grid-template-columns: minmax(0, 1fr);
+}
+.period-summary,
+.period-editor {
+  background: white;
+  border: 1px solid #d5e3f6;
+  border-radius: 14px;
+  padding: 16px 20px;
+}
+.period-summary {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  background: #edf5ff;
+  border-left: 4px solid #286de0;
+  box-shadow: 0 4px 14px #23498209;
+  justify-content: space-between;
+  color: #254871;
+}
+.period-summary,
+.period-summary > div,
+.period-row,
+.chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.period-summary strong {
+  font-size: 19px;
+  color: #173e76;
+  font-variant-numeric: tabular-nums;
+}
+.period-summary b {
+  border-radius: 16px;
+  padding: 3px 10px;
+  color: #235bb6;
+  background: #dbeaff;
+}
+.period-summary button,
+.chips button {
+  font: inherit;
+  cursor: pointer;
+  border: 1px solid #d6e1f1;
+  background: white;
+  color: #365477;
+  padding: 7px 13px;
+  border-radius: 8px;
+}
+.chips {
+  gap: 6px;
+}
+.chips button[aria-pressed='true'],
+.chips button:hover,
+.period-summary button:hover {
+  border-color: #80abed;
+  color: #1555be;
+  background: #eaf2ff;
+}
+.period-row + .period-row {
+  margin-top: 12px;
+}
+.period-row :deep(.n-time-picker) {
+  width: 118px;
+}
+.period-row :deep(.n-button) {
+  margin-left: auto;
+}
+.period-editor small {
+  display: block;
+  color: #5c738d;
+  margin-top: 10px;
+  font-size: 13px;
+}
+.period-editor .problem {
+  color: #c03e28;
+}
+.loading-period {
+  padding: 42px;
+  text-align: center;
+}
+@media (max-width: 700px) {
+  .period-summary,
+  .period-editor {
+    padding: 12px;
+  }
+  .period-summary strong {
+    font-size: 15px;
+  }
+  .period-summary,
+  .period-summary > div,
+  .period-row {
+    gap: 7px;
+  }
+  .chips button,
+  .period-summary button {
+    padding: 5px 8px;
+    font-size: 13px;
+  }
+  .period-row :deep(.n-date-picker) {
+    width: 100%;
+  }
+  .period-row :deep(.n-button) {
+    width: 100%;
+  }
+}
+
 .page-stack,
 .tab-stack {
   display: grid;

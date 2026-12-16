@@ -93,3 +93,9 @@ GET /bridge/bluecat/v1/operations/dining-attribution uses externalStoreId, start
 GET /bridge/bluecat/v1/operations/guest-replay uses externalStoreId and at (Shanghai local minute, YYYY-MM-DDTHH:mm, yesterday or earlier). Only mode=replay and ruleVersion=guest-replay-v1 are accepted. The Store API checks store scope and projects allowlisted seat, area, elapsed minutes and anonymous 30-day summaries. No raw session, masked card, encrypted key or contact fields are exposed. Missing or overlapping identities have no profile. Missing seats are not evidence of vacancy. Real-time integration remains pending.
 
 GET /bridge/bluecat/v1/operations/seat-insights accepts externalStoreId, start, end within 63 inclusive Shanghai calendar days. seat-v1 provides machine-level counts, food and drink lines, first-payment delay, top products, coverage and an audit hash. Store joins these aggregates to usage-analytics by normalized machine number after store and date checks. No member identifiers cross the boundary. Occupancy and effective fee remain sourced from usage-analytics. Session counts group by start date, exclude staff and include completed sessions only. Repeat, regular and preferred count unique member accounts with at least two dates, three dates and three dates plus at least half the account's store starts respectively. Recommendation thresholds are initial heuristics and do not change financial or attendance rules.
+
+### 单店每日时段分析
+
+管理服务在校验经营查看权限和门店范围后，通过只读 Bridge 调用 `GET /bridge/bluecat/v1/operations/usage-window`。参数为 externalStoreId、start、end、begin、finish。日期包含首尾，最多 63 天。时刻为北京时间零点后的分钟数，起止不同，左闭右开，结束早于开始代表次日。
+
+契约 1.0，规则 usage-window-v1。DATAN 返回范围、来源摘要、时段内开始上机的去重账号数、逐日及逐机位聚合，不传会员标识。相同机位重叠时间取并集。管理服务核对范围和总量，使用原 usage-analytics 的机位清单补齐空闲机位，按门店、日期和时刻缓存 30 分钟。缺失来源日期时隐藏周期上座率，不以全天数据替代时段数据。
