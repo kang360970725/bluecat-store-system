@@ -260,6 +260,63 @@ async function run() {
       }),
       /无权/
     );
+    const day = '2026-10-01';
+    let calls = 0;
+    globalThis.fetch = async (input) => {
+      const url = new URL(String(input));
+      const meta = {
+        contractVersion: '1.0',
+        externalStoreId: 'TEST',
+        start: day,
+        end: day
+      };
+      if (url.pathname.endsWith('/usage-window')) {
+        calls++;
+        return Response.json({
+          ...meta,
+          ruleVersion: 'usage-window-v1',
+          begin: 1260,
+          finish: 540,
+          visitors: 1,
+          daily: [
+            { day, covered: true, starts: 1, peak: 1, occupiedSeconds: 3600 }
+          ],
+          rows: [
+            {
+              machine: 'A',
+              starts: 1,
+              occupiedSeconds: 3600,
+              privateField: 'omit'
+            }
+          ]
+        });
+      }
+      return Response.json({
+        ...meta,
+        coverageDays: [day],
+        machines: ['A', 'B'].map((machineNumber) => ({
+          machineNumber,
+          areaName: '大厅'
+        }))
+      });
+    };
+    const night = (begin = '21:00', actor = user) =>
+      service.usageWindow('store', day, day, begin, '09:00', actor);
+    const [report] = await Promise.all([night(), night()]);
+    await night();
+    assert.equal(calls, 1);
+    assert.equal(report.machines[1].occupiedSeconds, 0);
+    assert.equal(JSON.stringify(report).includes('privateField'), false);
+    await assert.rejects(night('20:30'), /不匹配/);
+    await assert.rejects(night('09:00'), /相同/);
+    await assert.rejects(night('24:00'), /有效/);
+    await assert.rejects(
+      night('21:00', { ...user, accessibleStoreIds: [] }),
+      /无权/
+    );
+    activeStore = false;
+    await assert.rejects(night(), /闭店/);
+    assert.equal(calls, 2);
   } finally {
     globalThis.fetch = realFetch;
     Date.now = realNow;

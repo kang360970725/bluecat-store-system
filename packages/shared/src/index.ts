@@ -152,3 +152,9 @@ export type SeatInsights = {
   start:string; end:string; days:number; usageDays:number; salesDays:number;
   matchedLines:number; diningLines:number; rows: SeatProfile[]; notes:string[];
 };
+
+export type UsageWindow = {
+  start:string; end:string; begin:number; finish:number; visitors:number;
+  daily:Array<{day:string;occupiedSeconds:number;starts:number;peak:number;covered:boolean}>;
+  machines:Array<{machine:string;area:string;occupiedSeconds:number;starts:number}>;
+};

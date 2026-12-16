@@ -1,3 +1,4 @@
+import { minute, windowReport } from './usage-window';
 import {
   BadRequestException,
   ForbiddenException,
@@ -310,6 +311,85 @@ export class V2UsageAnalyticsService {
       salesDays: count(data.salesDays, 30),
       rows
     };
+  }
+
+  private readonly windowCache = new Map<
+    string,
+    { expires: number; value: Promise<ReturnType<typeof windowReport>> }
+  >();
+
+  async usageWindow(
+    storeId: string,
+    from: string | undefined,
+    to: string | undefined,
+    fromTime: string,
+    toTime: string,
+    user: CurrentUser
+  ) {
+    const { start, end } = this.range(from, to);
+    const begin = minute(fromTime),
+      finish = minute(toTime);
+    if (begin === finish)
+      throw new BadRequestException('起止时刻不能相同，请选择全天或其他时段');
+    const externalStoreId = this.externalStoreId(
+      await this.authorizedStore(storeId, user)
+    );
+    const key = JSON.stringify([externalStoreId, start, end, begin, finish]);
+    const hit = this.windowCache.get(key);
+    if (hit && hit.expires > Date.now()) return hit.value;
+    const value = this.loadWindow(externalStoreId, start, end, begin, finish);
+    if (this.windowCache.size >= analyticsCacheLimit)
+      this.windowCache.delete(this.windowCache.keys().next().value!);
+    this.windowCache.set(key, {
+      expires: Date.now() + analyticsCacheTtlMs,
+      value
+    });
+    try {
+      return await value;
+    } catch (error) {
+      if (this.windowCache.get(key)?.value === value)
+        this.windowCache.delete(key);
+      throw error;
+    }
+  }
+
+  private async loadWindow(
+    externalStoreId: string,
+    start: string,
+    end: string,
+    begin: number,
+    finish: number
+  ) {
+    const base = this.config
+      .get<string>('app.bluecatBridgeBaseUrl')
+      ?.replace(/\/bridge\/bluecat\/?$/, '');
+    const token = this.config.get<string>('app.bluecatBridgeReadToken');
+    if (!base || !token) throw new BadRequestException('未配置机位数据桥接');
+    const query = new URLSearchParams({
+      externalStoreId,
+      start,
+      end,
+      begin: String(begin),
+      finish: String(finish)
+    });
+    const [response, usage] = await Promise.all([
+      fetch(`${base}/bridge/bluecat/v1/operations/usage-window?${query}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(25000)
+      }).catch(() => null),
+      this.fetchAnalytics(externalStoreId, start, end)
+    ]);
+    if (!response?.ok)
+      throw new BadRequestException('时段分析暂不可用，请稍后重试');
+    return windowReport(
+      await response.json().catch(() => null),
+      usage,
+      externalStoreId,
+      start,
+      end,
+      begin,
+      finish
+    );
   }
 
   private readonly seatCache = new Map<

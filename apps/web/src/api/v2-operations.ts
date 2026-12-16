@@ -973,3 +973,8 @@ export const getSeatInsights = (storeId:string,start:string,end:string) =>
   request<import('@bluecat/shared').SeatInsights>(
     `/v2/operations/stores/${encodeURIComponent(storeId)}/seat-insights?${new URLSearchParams({ start, end })}`
   );
+
+export const getUsageWindow = (storeId:string,start:string,end:string,begin:string,finish:string) =>
+  request<import('@bluecat/shared').UsageWindow>(
+    `/v2/operations/stores/${encodeURIComponent(storeId)}/usage-window?${new URLSearchParams({start,end,begin,finish})}`
+  );

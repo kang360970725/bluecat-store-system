@@ -337,6 +337,25 @@ export class V2OperationsController {
   ) {
     return this.usageAnalyticsService.read(storeId, start, end, user);
   }
+  @Get('stores/:storeId/usage-window')
+  @RequirePermissions('performance:view')
+  usageWindow(
+    @Param('storeId') storeId: string,
+    @Query('start') start: string | undefined,
+    @Query('end') end: string | undefined,
+    @Query('begin') begin: string,
+    @Query('finish') finish: string,
+    @CurrentUserInfo() user: CurrentUser
+  ) {
+    return this.usageAnalyticsService.usageWindow(
+      storeId,
+      start,
+      end,
+      begin,
+      finish,
+      user
+    );
+  }
   @Get('stores/:storeId/dining-insights')
   @RequirePermissions('performance:view')
   diningInsights(
