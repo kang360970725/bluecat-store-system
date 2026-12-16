@@ -136,3 +136,19 @@ export type GuestReplay = {
     };
   }>;
 };
+
+export type SeatFacts = {
+  machine: string; starts: number[]; members: number; memberSessions: number;
+  repeat: number; regular: number; preferred: number; short: number; minutes: number;
+  diningSessions: number; food: number; drink: number; firstMinutes: number | null;
+  products: Array<{name:string;lines:number}>;
+};
+export type SeatProfile = SeatFacts & {
+  area: string; rate: number; fee: number; hours: number; configured: boolean;
+  sessions: number; peerRate: number | null; diningRate: number | null;
+  advice: Array<{title:string; evidence:string; action:string}>;
+};
+export type SeatInsights = {
+  start:string; end:string; days:number; usageDays:number; salesDays:number;
+  matchedLines:number; diningLines:number; rows: SeatProfile[]; notes:string[];
+};

@@ -1,3 +1,4 @@
+import './seat-insights.regression';
 import assert from 'node:assert/strict';
 import type { ConfigService } from '@nestjs/config';
 import type { CurrentUser } from '@bluecat/shared';
@@ -212,6 +213,53 @@ async function run() {
     body.mode = 'replay';
     body.externalStoreId = 'OTHER';
     await assert.rejects(replay(), /范围/);
+    await assert.rejects(
+      service.seats('store', '2026-11-01', '2026-11-07', {
+        ...user,
+        accessibleStoreIds: []
+      }),
+      /无权/
+    );
+    activeStore = false;
+    await assert.rejects(
+      service.seats('store', '2026-11-01', '2026-11-07', user),
+      /闭店/
+    );
+    activeStore = true;
+    let seatCalls = 0;
+    globalThis.fetch = async (input) => {
+      const meta = {
+        contractVersion: '1.0',
+        externalStoreId: 'TEST',
+        start: '2026-11-01',
+        end: '2026-11-07'
+      };
+      if (String(input).includes('seat-insights')) {
+        seatCalls++;
+        return Response.json({
+          ...meta,
+          ruleVersion: 'seat-v1',
+          rows: [],
+          sessionDays: 0,
+          salesDays: 0,
+          matchedLines: 0,
+          diningLines: 0
+        });
+      }
+      return Response.json({ ...meta, machines: [], coverageDays: [] });
+    };
+    const seats = () =>
+      service.seats('store', '2026-11-01', '2026-11-07', user);
+    await Promise.all([seats(), seats()]);
+    await seats();
+    assert.equal(seatCalls, 1);
+    await assert.rejects(
+      service.seats('store', '2026-11-01', '2026-11-07', {
+        ...user,
+        accessibleStoreIds: []
+      }),
+      /无权/
+    );
   } finally {
     globalThis.fetch = realFetch;
     Date.now = realNow;

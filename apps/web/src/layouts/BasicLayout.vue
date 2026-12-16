@@ -198,7 +198,7 @@ const menuOptions = computed(() =>
                     h(
                       RouterLink,
                       { to: '/v2/usage-analytics' },
-                      { default: () => '上机分析' }
+                      { default: () => '客流与机位分析' }
                     ),
                   key: 'v2-usage-analytics'
                 }

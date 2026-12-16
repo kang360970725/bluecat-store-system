@@ -26,7 +26,7 @@ export function buildUsageStrategies(
   bottomStore: boolean
 ): UsageStrategyAdvice[] {
   const advice: UsageStrategyAdvice[] = [];
-  if (bottomStore || item.seatRate < benchmark.seatRate * 0.85) {
+  if (item.seatRate < benchmark.seatRate * (bottomStore ? 1 : 0.85)) {
     advice.push({
       code: 'OFF_PEAK_ACQUISITION',
       title: '低谷时段定向引流',

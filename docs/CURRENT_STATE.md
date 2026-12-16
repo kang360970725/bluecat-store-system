@@ -388,3 +388,7 @@ Web「客流运营分析」增加按需加载的会员餐饮画像页签。沿�
 ## 2026-12-15 · 客情与会员餐饮画像已发布
 
 DATAN PR #4 (98d15bea) and Store PR #19 (4d07b706) merged under the owner's review waiver. Production DATAN retained its pre-existing Bridge code, including production-only report, machine and usage routes, with only the two route additions and two new Python modules installed. Its production Bridge still differs from Git main. Preserve those differences on future releases. All 18 original Bridge routes retained, both new authenticated requests returned 200, anonymous reads 401. Store retained 237 methods and added two guarded GET methods, both returned 401 anonymously. Verified public index checksum, menu and both page chunks, PM2 online with zero unstable restarts and 81 migrations current. No migration or backfill. Verified backups /opt/web-data-platform/.release-backups/guest-before.yTl1OK and /opt/bluecat-store-system/.release-backups/guest-before.2PKonE. Restore applications and reload services to roll back. Employee mini compiled only. Live upstream, authenticated UI and phone acceptance remain pending.
+
+## 2026-12-16 · 客流与机位分析（本地，未发布）
+
+Web 门店运营下的上机分析改名，保留原路由。机位画像与建议页按需加载，支持筛选、机位跳转、同区域比较、跨日常用会员和餐饮习惯。小程序独立项目在单店明细接入近 7 天和 30 天机位画像，修正上座率重复放大。实时接口暂缓，保留历史回放。沿用 performance:view 和门店范围，使用 30 分钟缓存。无迁移，需先增量发布 DATAN 的 seat-insights，保留生产独有的 Bridge 逻辑，再发布管理系统。规则暂定，建议需现场确认，不触发任务。已通过 33 项 DATAN 测试、Store lint、类型检查、构建、V2 回归、浏览器样本筛选、小程序构建及模拟权限测试。未进行生产部署或真机验收。

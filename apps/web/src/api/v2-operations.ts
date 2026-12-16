@@ -968,3 +968,8 @@ export const getGuestReplay = (storeId: string, at: string) =>
   request<import('@bluecat/shared').GuestReplay>(
     `/v2/operations/stores/${encodeURIComponent(storeId)}/guest-replay?${new URLSearchParams({ at })}`
   );
+
+export const getSeatInsights = (storeId:string,start:string,end:string) =>
+  request<import('@bluecat/shared').SeatInsights>(
+    `/v2/operations/stores/${encodeURIComponent(storeId)}/seat-insights?${new URLSearchParams({ start, end })}`
+  );

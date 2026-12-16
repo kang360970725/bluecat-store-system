@@ -347,6 +347,16 @@ export class V2OperationsController {
   ) {
     return this.usageAnalyticsService.dining(storeId, start, end, user);
   }
+  @Get('stores/:storeId/seat-insights')
+  @RequirePermissions('performance:view')
+  seatInsights(
+    @Param('storeId') storeId: string,
+    @Query('start') start: string | undefined,
+    @Query('end') end: string | undefined,
+    @CurrentUserInfo() user: CurrentUser
+  ) {
+    return this.usageAnalyticsService.seats(storeId, start, end, user);
+  }
   @Get('stores/:storeId/guest-replay')
   @RequirePermissions('performance:view')
   guestReplay(
