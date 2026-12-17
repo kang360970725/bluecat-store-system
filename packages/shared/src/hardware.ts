@@ -24,7 +24,7 @@ export const HARDWARE_REFERENCE_KINDS = { SOLD: '成交参考', ASKING: '挂牌�
 export type HardwareReferenceKind = keyof typeof HARDWARE_REFERENCE_KINDS;
 export const HARDWARE_BATCH_LIMIT = 1000;
 
-export type HardwarePurchaseLine = {
+export type HardwarePurchaseLine = HardwarePartnerLinks & {
   type: HardwareType;
   brand?: string;
   model: string;
@@ -52,7 +52,7 @@ export type HardwareReferenceInput = {
   observedOn: string;
 };
 
-export type HardwareUnitUpdate = {
+export type HardwareUnitUpdate = HardwarePartnerLinks & {
   serialNumber: string;
   notes: string;
   usefulLifeMonths: number;
@@ -60,7 +60,9 @@ export type HardwareUnitUpdate = {
   marketReference?: HardwareReferenceInput | null;
 };
 
-export type HardwareUnitView = {
+export type HardwareUnitView = HardwarePartnerLinks & {
+  manufacturerName?: string | null;
+  supplierName?: string | null;
   id: string;
   assetNumber: string;
   batchNumber: string;
@@ -87,3 +89,16 @@ export type HardwareLibraryResult = {
   asOf: string;
   categories: { type: HardwareType; count: number }[];
 };
+
+export const HARDWARE_PARTNER_ROLES = { MANUFACTURER: '厂商', SUPPLIER: '供应商', BOTH: '厂商兼供应商' } as const;
+export type HardwarePartnerInput = {
+  name: string;
+  role: keyof typeof HARDWARE_PARTNER_ROLES;
+  contact?: string | null;
+  phone?: string | null;
+  website?: string | null;
+  notes?: string | null;
+  active: boolean;
+};
+export type HardwarePartner = HardwarePartnerInput & { id: string };
+export type HardwarePartnerLinks = { manufacturerId?: string | null; supplierId?: string | null };

@@ -5,13 +5,13 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, PrismaClient } from '@bluecat/hardware-prisma';
-import type { CurrentUser, HardwareLibraryResult, HardwareUnitView, StoreHardwareModelOptions } from '@bluecat/shared';
-import { hardwareBatchLimit, type CreateHardwarePurchaseDto, type HardwareListDto, type UpdateHardwareUnitDto } from './hardware-library.dto';
+import type { CurrentUser, HardwareLibraryResult, HardwarePartnerLinks, HardwareUnitView, StoreHardwareModelOptions } from '@bluecat/shared';
+import { hardwareBatchLimit, type CreateHardwarePurchaseDto, type HardwareListDto, type HardwarePartnerDto, type UpdateHardwareUnitDto } from './hardware-library.dto';
 
 const pageSize = 25;
 const dayMilliseconds = 86_400_000;
 const marketFreshnessDays = 90;
-const includeBatch = { batch: { select: { batchNumber: true, purchasedOn: true, inventoryLocation: true, inventorySection: true } } } as const;
+const includeBatch = { batch: { select: { batchNumber: true, purchasedOn: true, inventoryLocation: true, inventorySection: true } }, manufacturer: { select: { name: true } }, supplier: { select: { name: true } } } as const;
 const nonAssignableSections = ['吧台', '待核对机位'];
 const assignableStock = { OR: [{ batch: { inventorySection: null } }, { batch: { inventorySection: { notIn: nonAssignableSections } } }] } satisfies Prisma.V2HardwareUnitWhereInput;
 type Unit = Prisma.V2HardwareUnitGetPayload<{ include: typeof includeBatch }>;
@@ -53,6 +53,54 @@ export class HardwareLibraryService implements OnModuleDestroy {
     await this.client?.$disconnect();
   }
 
+  listPartners(user: CurrentUser) {
+    return this.database(user).v2HardwarePartner.findMany({ orderBy: [{ active: 'desc' }, { name: 'asc' }] });
+  }
+
+  async savePartner(dto: HardwarePartnerDto, user: CurrentUser, id?: string) {
+    const db = this.database(user);
+    const name = dto.name.trim();
+    if (!name) throw new BadRequestException('请填写名称');
+    const data = {
+      name, role: dto.role, active: dto.active, contact: dto.contact?.trim() || null,
+      phone: dto.phone?.trim() || null, website: dto.website?.trim() || null, notes: dto.notes?.trim() || null
+    };
+    try {
+      if (!id) return await db.v2HardwarePartner.create({ data: { ...data, id: 'VND-' + randomUUID().toUpperCase() } });
+      return await db.$transaction(async (tx) => {
+        const partner = await tx.v2HardwarePartner.update({ where: { id }, data });
+        if (dto.role !== 'BOTH') {
+          const incompatible = dto.role === 'SUPPLIER' ? { manufacturerId: id } : { supplierId: id };
+          if (await tx.v2HardwareUnit.count({ where: incompatible }))
+            throw new ConflictException('已有设备使用该角色，请先调整关联');
+        }
+        return partner;
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')
+        throw new ConflictException('该名称已登记，可编辑现有记录');
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025')
+        throw new NotFoundException('厂商或供应商不存在');
+      throw error;
+    }
+  }
+
+  private async validatePartners(tx: Prisma.TransactionClient, links: HardwarePartnerLinks[]) {
+    const ids = [...new Set(links.flatMap(({ manufacturerId, supplierId }) => [manufacturerId, supplierId]).filter((id): id is string => typeof id === 'string'))];
+    if (!ids.length) return;
+    const partners = await tx.$queryRaw<{ id: string; role: string; active: boolean }[]>`
+      SELECT id, role, active FROM v2_hardware_partners WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`;
+    const byId = new Map(partners.map((partner) => [partner.id, partner]));
+    for (const link of links) {
+      for (const [id, role, label] of [[link.manufacturerId, 'MANUFACTURER', '厂商'], [link.supplierId, 'SUPPLIER', '供应商']] as const) {
+        if (id == null) continue;
+        const partner = byId.get(id);
+        if (!partner?.active || (partner.role !== role && partner.role !== 'BOTH'))
+          throw new BadRequestException(`请选择启用的${label}`);
+      }
+    }
+  }
+
   async list(query: HardwareListDto, user: CurrentUser): Promise<HardwareLibraryResult> {
     const db = this.database(user);
     const asOf = shanghaiDate.format(new Date());
@@ -61,6 +109,7 @@ export class HardwareLibraryService implements OnModuleDestroy {
       OR: [
         { brand: { contains: search } }, { model: { contains: search } },
         { specification: { contains: search } }, { assetCode: { contains: search } }, { serialNumber: { contains: search } },
+        { manufacturer: { name: { contains: search } } }, { supplier: { name: { contains: search } } },
         { batch: { batchNumber: { contains: search } } }, { batch: { inventoryLocation: { contains: search } } }
       ]
     } : {};
@@ -102,7 +151,9 @@ export class HardwareLibraryService implements OnModuleDestroy {
         type: line.type, model, serialNumber, quantity: line.quantity,
         brand: line.brand?.trim() || null, specification: line.specification?.trim() || null,
         notes: line.notes?.trim() || null, unitPrice: line.unitPrice,
-        usefulLifeMonths: line.usefulLifeMonths, residualPercent: line.residualPercent
+        usefulLifeMonths: line.usefulLifeMonths, residualPercent: line.residualPercent,
+        ...(line.manufacturerId != null ? { manufacturerId: line.manufacturerId } : {}),
+        ...(line.supplierId != null ? { supplierId: line.supplierId } : {})
       };
     });
     const fingerprint = createHash('sha256').update(JSON.stringify([dto.purchasedOn, lines])).digest('hex');
@@ -114,14 +165,23 @@ export class HardwareLibraryService implements OnModuleDestroy {
       })
     );
     try {
-      const batch = await db.v2HardwarePurchaseBatch.create({
-        data: {
-          batchNumber, purchasedOn, fingerprint, unitCount, createdBy: user.id,
-          units: { createMany: { data: units } }
-        },
-        select: { id: true, batchNumber: true, unitCount: true }
+      const batch = await db.$transaction(async (tx) => {
+        const existing = await tx.v2HardwarePurchaseBatch.findUnique({ where: { batchNumber }, select: { id: true, fingerprint: true } });
+        if (existing) {
+          if (existing.fingerprint !== fingerprint) throw new ConflictException('采购批次编号已存在，请核对原批次');
+          return { id: existing.id, batchNumber, unitCount, replayed: true };
+        }
+        await this.validatePartners(tx, lines);
+        const saved = await tx.v2HardwarePurchaseBatch.create({
+          data: {
+            batchNumber, purchasedOn, fingerprint, unitCount, createdBy: user.id,
+            units: { createMany: { data: units } }
+          },
+          select: { id: true, batchNumber: true, unitCount: true }
+        });
+        return { ...saved, replayed: false };
       });
-      return { ...batch, replayed: false, assetCodes: units.map((unit) => unit.assetCode) };
+      return { ...batch, assetCodes: units.map((unit) => unit.assetCode) };
     } catch (error) {
       if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
       const batch = await db.v2HardwarePurchaseBatch.findUnique({
@@ -141,18 +201,22 @@ export class HardwareLibraryService implements OnModuleDestroy {
     if (reference && !reference.source.trim()) throw new BadRequestException('请填写市场参考来源');
     const observedOn = reference ? checkedDate(reference.observedOn, asOf, '参考日期') : null;
     try {
-      const unit = await db.v2HardwareUnit.update({
-        where: { id },
-        data: {
-          serialNumber: dto.serialNumber.trim() || null, notes: dto.notes.trim() || null,
-          usefulLifeMonths: dto.usefulLifeMonths, residualPercent: dto.residualPercent, updatedBy: user.id,
-          ...(reference !== undefined ? {
-            referenceAmount: reference?.amount ?? null, referenceKind: reference?.kind ?? null,
-            referenceSource: reference?.source.trim() || null, referenceObservedOn: observedOn,
-            referenceUrl: reference?.sourceUrl?.trim() || null
-          } : {})
-        },
-        include: includeBatch
+      const unit = await db.$transaction(async (tx) => {
+        await this.validatePartners(tx, [dto]);
+        return tx.v2HardwareUnit.update({
+          where: { id },
+          data: {
+            manufacturerId: dto.manufacturerId, supplierId: dto.supplierId,
+            serialNumber: dto.serialNumber.trim() || null, notes: dto.notes.trim() || null,
+            usefulLifeMonths: dto.usefulLifeMonths, residualPercent: dto.residualPercent, updatedBy: user.id,
+            ...(reference !== undefined ? {
+              referenceAmount: reference?.amount ?? null, referenceKind: reference?.kind ?? null,
+              referenceSource: reference?.source.trim() || null, referenceObservedOn: observedOn,
+              referenceUrl: reference?.sourceUrl?.trim() || null
+            } : {})
+          },
+          include: includeBatch
+        });
       });
       return this.view(unit, asOf);
     } catch (error) {
@@ -249,6 +313,8 @@ export class HardwareLibraryService implements OnModuleDestroy {
       id: unit.id, batchNumber, purchasedOn: purchasedOn?.toISOString().slice(0, 10) ?? null, inventoryLocation,
       assetNumber: unit.assetCode ?? this.assetNumber(batchNumber, unit.position),
       type: unit.type, brand: unit.brand, model: unit.model, specification: unit.specification,
+      manufacturerId: unit.manufacturerId, supplierId: unit.supplierId,
+      manufacturerName: unit.manufacturer?.name ?? null, supplierName: unit.supplier?.name ?? null,
       unitPrice: unit.unitPrice?.toNumber() ?? null, serialNumber: unit.serialNumber, notes: unit.notes,
       usefulLifeMonths: unit.usefulLifeMonths, residualPercent: unit.residualPercent.toNumber(),
       residualEstimate: unit.unitPrice !== null && purchasedOn ? estimateHardwareResidual(unit.unitPrice, purchasedOn, date, unit.usefulLifeMonths, unit.residualPercent) : null,

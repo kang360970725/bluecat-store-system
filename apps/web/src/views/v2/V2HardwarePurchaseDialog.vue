@@ -23,6 +23,8 @@
           <label>采购单价（元）<n-input-number v-model:value="line.unitPrice" :input-props="{ 'aria-label': '采购单价（元）' }" :min="0" :max="999999999999" :precision="2" :show-button="false" /></label>
           <label v-if="batch">数量<n-input-number v-model:value="line.quantity" :input-props="{ 'aria-label': '数量' }" :min="1" :max="HARDWARE_BATCH_LIMIT" :precision="0" :show-button="false" /></label>
         </div>
+        <v2-hardware-partner-fields class="line-partners" :partners="partners" v-model:manufacturer-id="line.manufacturerId"
+          v-model:supplier-id="line.supplierId" />
         <details>
           <summary>品牌、规格与残值参数</summary>
           <div class="purchase-grid details-grid">
@@ -55,13 +57,14 @@
 import { computed, ref } from 'vue';
 import { NInputNumber } from 'naive-ui';
 import {
-  HARDWARE_BATCH_LIMIT, HARDWARE_TYPES, HARDWARE_TYPE_KEYS, type HardwarePurchaseLine, type HardwareType
+  HARDWARE_BATCH_LIMIT, HARDWARE_TYPES, HARDWARE_TYPE_KEYS, type HardwarePartner, type HardwarePurchaseLine, type HardwareType
 } from '@bluecat/shared';
 import { NSelect } from '@/components/Select';
 import { createHardwarePurchase } from '@/api/v2-hardware-library';
+import V2HardwarePartnerFields from './V2HardwarePartnerFields.vue';
 import { browserUuid } from '@/utils/uuid';
 
-const props = defineProps<{ batch: boolean; today: string; initialType?: HardwareType }>();
+const props = defineProps<{ batch: boolean; today: string; initialType?: HardwareType; partners: HardwarePartner[] }>();
 const emit = defineEmits<{ close: []; saved: [result: { batchNumber: string; unitCount: number; replayed: boolean; assetCodes?: string[] }] }>();
 const batchNumber = ref('');
 const submissionId = browserUuid();
@@ -73,13 +76,13 @@ const currency = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: '
 const money = (value: number) => currency.format(value);
 
 type Draft = Omit<HardwarePurchaseLine, 'type' | 'unitPrice' | 'quantity' | 'usefulLifeMonths' | 'residualPercent'> & {
-  key: number; type: HardwareType | null; unitPrice: number | null; quantity: number | null;
+  manufacturerId: string | null; supplierId: string | null; key: number; type: HardwareType | null; unitPrice: number | null; quantity: number | null;
   usefulLifeMonths: number | null; residualPercent: number | null;
 };
 let nextKey = 0;
 function blank(): Draft {
   return {
-    key: ++nextKey, type: props.initialType ?? null, model: '', brand: '', specification: '',
+    key: ++nextKey, type: props.initialType ?? null, model: '', brand: '', specification: '', manufacturerId: null, supplierId: null,
     unitPrice: null, quantity: 1, usefulLifeMonths: 36, residualPercent: 10, serialNumber: '', notes: ''
   };
 }
@@ -110,6 +113,7 @@ async function save() {
       type: line.type, brand: line.brand, model: line.model, specification: line.specification,
       unitPrice: line.unitPrice, quantity: line.quantity, usefulLifeMonths: line.usefulLifeMonths,
       residualPercent: line.residualPercent, notes: line.notes,
+      manufacturerId: line.manufacturerId, supplierId: line.supplierId,
       ...(line.quantity === 1 && line.serialNumber ? { serialNumber: line.serialNumber } : {})
     });
   }
@@ -134,7 +138,7 @@ label { min-width: 0; display: grid; gap: 5px; color: #334d65; font-size: 13px; 
 .native-date { border: 1px solid #dce4ed; border-radius: 5px; min-height: 34px; padding: 0 9px; width: 100%; background: #fff; color: #213a52; }
 .purchase-line { margin-top: 14px; padding: 13px; border: 1px solid #dce6ef; border-radius: 8px; }
 .purchase-line-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; color: #213a52; }
-details { margin-top: 10px; }
+details, .line-partners { margin-top: 10px; }
 summary { width: fit-content; color: #456785; font-size: 13px; cursor: pointer; }
 .details-grid { margin-top: 10px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .add-line, .purchase-error { margin-top: 12px; }

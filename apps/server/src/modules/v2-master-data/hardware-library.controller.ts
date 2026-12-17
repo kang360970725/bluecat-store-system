@@ -3,7 +3,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { CurrentUser } from '@bluecat/shared';
 import { CurrentUserInfo } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
-import { CreateHardwarePurchaseDto, HardwareListDto, UpdateHardwareUnitDto } from './hardware-library.dto';
+import { CreateHardwarePurchaseDto, HardwareListDto, HardwarePartnerDto, UpdateHardwareUnitDto } from './hardware-library.dto';
 import { HardwareLibraryService } from './hardware-library.service';
 
 @ApiTags('v2-hardware-library')
@@ -16,6 +16,21 @@ export class HardwareLibraryController {
   @Get()
   list(@Query() query: HardwareListDto, @CurrentUserInfo() user: CurrentUser) {
     return this.service.list(query, user);
+  }
+
+  @Get('partners')
+  listPartners(@CurrentUserInfo() user: CurrentUser) {
+    return this.service.listPartners(user);
+  }
+
+  @Post('partners')
+  createPartner(@Body() dto: HardwarePartnerDto, @CurrentUserInfo() user: CurrentUser) {
+    return this.service.savePartner(dto, user);
+  }
+
+  @Patch('partners/:id')
+  updatePartner(@Param('id') id: string, @Body() dto: HardwarePartnerDto, @CurrentUserInfo() user: CurrentUser) {
+    return this.service.savePartner(dto, user, id);
   }
 
   @Post('purchases')

@@ -3,6 +3,7 @@
     <header class="hardware-header">
       <h1>硬件基础配置库</h1>
       <div class="header-actions">
+        <n-button secondary @click="openPartners">厂商与供应商</n-button>
         <n-button secondary @click="entryMode = 'single'">单条录入</n-button>
         <n-button type="primary" @click="entryMode = 'batch'">批次录入</n-button>
       </div>
@@ -22,7 +23,7 @@
           <div class="inventory-heading"><h2>{{ selectedType ? HARDWARE_TYPES[selectedType] : '全部硬件' }}</h2><span v-if="result">{{ result.total }} 件</span></div>
           <form class="inventory-search" @submit.prevent="search">
             <n-input v-model:value="searchInput" clearable placeholder="型号、资产编码、采购批次或序列号" :maxlength="120"
-              :input-props="{ 'aria-label': '搜索硬件' }" @clear="clearSearch" />
+              :input-props="{ 'aria-label': '搜索硬件或厂商、供应商' }" @clear="clearSearch" />
             <n-button attr-type="submit" secondary>搜索</n-button>
           </form>
         </div>
@@ -41,6 +42,8 @@
                   <th scope="row">
                     <strong>{{ [item.brand, item.model].filter(Boolean).join(' ') }}</strong>
                     <small>{{ HARDWARE_TYPES[item.type] }}<template v-if="item.specification"> · {{ item.specification }}</template></small>
+                    <small v-if="item.manufacturerName">厂商 {{ item.manufacturerName }}</small>
+                    <small v-if="item.supplierName">供应商 {{ item.supplierName }}</small>
                     <small v-if="item.serialNumber">序列号 {{ item.serialNumber }}</small>
                   </th>
                   <td data-label="资产编码与采购">
@@ -80,9 +83,11 @@
       </section>
     </div>
 
-    <v2-hardware-purchase-dialog v-if="entryMode" :batch="entryMode === 'batch'" :initial-type="selectedType" :today="today"
+    <v2-hardware-partners-dialog v-if="partnersOpen" :partners="partners" :loading="partnersLoading"
+      @close="partnersOpen = false" @saved="partnerSaved" />
+    <v2-hardware-purchase-dialog v-if="entryMode" :batch="entryMode === 'batch'" :initial-type="selectedType" :partners="partners" :today="today"
       @close="entryMode = null" @saved="purchaseSaved" />
-    <v2-hardware-unit-dialog v-if="activeUnit" :unit="activeUnit" :today="today" @close="activeUnit = null" @saved="unitSaved" />
+    <v2-hardware-unit-dialog v-if="activeUnit" :unit="activeUnit" :partners="partners" :today="today" @close="activeUnit = null" @saved="unitSaved" />
   </div>
 </template>
 
@@ -90,9 +95,10 @@
 import { computed, onMounted, ref } from 'vue';
 import { useMessage } from 'naive-ui';
 import {
-  HARDWARE_REFERENCE_KINDS, HARDWARE_TYPES, HARDWARE_TYPE_KEYS, type HardwareLibraryResult, type HardwareType, type HardwareUnitView
+  HARDWARE_REFERENCE_KINDS, HARDWARE_TYPES, HARDWARE_TYPE_KEYS, type HardwareLibraryResult, type HardwarePartner, type HardwareType, type HardwareUnitView
 } from '@bluecat/shared';
-import { getHardwareLibrary } from '@/api/v2-hardware-library';
+import V2HardwarePartnersDialog from './V2HardwarePartnersDialog.vue';
+import { getHardwareLibrary, getHardwarePartners } from '@/api/v2-hardware-library';
 import V2HardwarePurchaseDialog from './V2HardwarePurchaseDialog.vue';
 import V2HardwareUnitDialog from './V2HardwareUnitDialog.vue';
 
@@ -180,7 +186,37 @@ function unitSaved(updated: HardwareUnitView) {
   if (searchValue.value) void load();
 }
 
-onMounted(load);
+const partners = ref<HardwarePartner[]>([]);
+const partnersOpen = ref(false);
+const partnersLoading = ref(false);
+
+async function loadPartners() {
+  if (partnersLoading.value) return;
+  partnersLoading.value = true;
+  try {
+    partners.value = await getHardwarePartners();
+  } catch (caught) {
+    messages.error(caught instanceof Error ? caught.message : '加载厂商与供应商失败');
+  } finally {
+    partnersLoading.value = false;
+  }
+}
+
+function openPartners() {
+  partnersOpen.value = true;
+  void loadPartners();
+}
+
+function partnerSaved(saved: HardwarePartner) {
+  partners.value = [...partners.value.filter((partner) => partner.id !== saved.id), saved]
+    .sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name, 'zh-CN'));
+  void load();
+}
+
+onMounted(() => {
+  void load();
+  void loadPartners();
+});
 </script>
 
 <style scoped>

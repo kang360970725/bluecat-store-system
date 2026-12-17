@@ -38,6 +38,8 @@ On 2026-12-08, the public application bundle had no Device Operations menu or ro
 - Operational depreciation is configurable per unit and uses the Shanghai calendar date, with the calculation isolated from financial ledgers. Manually documented sale comparisons, listing prices and supplier quotes are shown separately. No automatic market feed is configured. Production uses the separately provisioned `bluecat_hardware` schema and an account restricted to its operational reads and writes. The hardware migration ledger contains one migration. The Store ledger remained at 79 and the release preserved 219 existing API methods while adding three authenticated operations. Public HTTPS assets, API health and real database connectivity were verified. No test units were written to production.
 - The checksum-verified rollback archive is `/opt/bluecat-store-system/.release-backups/hardware-library-before.OUCqI2`. Restore `server-main.js`, `web-index.html` and `env.before` to the original runtime paths, then reload `bluecat-store-server`. The separate hardware database can remain in place.
 
+- The pending hardware partner release adds manufacturer and supplier records and editable links on purchase lines and existing hardware. Apply the hardware database migration before deploying the updated application.
+
 ## Store Center machine layout (deployed 2026-12-10)
 
 - The previous Store synchronization consumed only `/stores/machines` counts. DATAN had stored machine lists for 16 stores. The new versioned snapshot exposes configured areas, machine numbers and sourced area rate calendars. Read-only runs on two stores verified 131 and 72 machines, and fee coverage in 23 and 15 areas respectively.

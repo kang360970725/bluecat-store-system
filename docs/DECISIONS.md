@@ -73,6 +73,8 @@ This is the current business-rule register. New decisions are appended with a da
 - 2026-12-10: The hardware library has its own MySQL database and procurement records. Store and workstation assignment are deferred. Batch intake accepts multiple hardware categories and models, recording each physical unit independently.
 - 2026-12-10: Store Center can assign an existing physical hardware unit to one machine in a store. The Store database owns the assignment and the hardware database continues to own procurement records. The association uses the store and configured machine number. Changing the area alone does not change which machine holds the hardware.
 
+- 2026-12-17: Hardware uses a shared partner directory. A record can represent a manufacturer, a supplier, or both. Each unit can optionally link to its manufacturer and its purchase supplier independently. Disabled records retain historical associations and are excluded from new associations. Brand remains descriptive hardware data.
+
 ## Data and crawler integrity
 
 - X Manager raw responses are retained append-only or versioned before normalization and calculation.

@@ -1,5 +1,5 @@
 import type {
-  HardwareLibraryResult, HardwarePurchaseInput, HardwareType, HardwareUnitUpdate, HardwareUnitView
+  HardwareLibraryResult, HardwarePartner, HardwarePartnerInput, HardwarePurchaseInput, HardwareType, HardwareUnitUpdate, HardwareUnitView
 } from '@bluecat/shared';
 import { request } from './http';
 
@@ -20,4 +20,11 @@ export const createHardwarePurchase = (body: HardwarePurchaseInput) =>
 export const updateHardwareUnit = (id: string, body: HardwareUnitUpdate) =>
   request<HardwareUnitView>(path + '/units/' + encodeURIComponent(id), {
     method: 'PATCH', body: JSON.stringify(body)
+  });
+
+export const getHardwarePartners = () => request<HardwarePartner[]>(path + '/partners');
+
+export const saveHardwarePartner = (input: HardwarePartnerInput, id?: string) =>
+  request<HardwarePartner>(path + '/partners' + (id ? '/' + encodeURIComponent(id) : ''), {
+    method: id ? 'PATCH' : 'POST', body: JSON.stringify(input)
   });
