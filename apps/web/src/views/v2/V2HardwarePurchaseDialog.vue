@@ -15,13 +15,16 @@
       <section v-for="(line, index) in lines" :key="line.key" class="purchase-line" :aria-label="'采购明细 ' + (index + 1)">
         <div v-if="batch" class="purchase-line-heading">
           <strong>采购明细 {{ index + 1 }}</strong>
-          <n-button v-if="lines.length > 1" text @click="lines.splice(index, 1)">移除明细</n-button>
+          <div class="footer-actions">
+            <n-button text type="primary" :disabled="lines.length >= 100 || saving" @click="addLine(line)">复制明细</n-button>
+            <n-button v-if="lines.length > 1" text :disabled="saving" @click="lines.splice(index, 1)">移除</n-button>
+          </div>
         </div>
         <div class="purchase-grid">
           <label>硬件类型<n-select v-model:value="line.type" :input-props="{ 'aria-label': '硬件类型' }" :options="types" placeholder="选择类型" /></label>
           <label>型号<n-input v-model:value="line.model" :maxlength="120" placeholder="完整型号" :input-props="{ 'aria-label': '型号' }" /></label>
-          <label>采购单价（元）<n-input-number v-model:value="line.unitPrice" :input-props="{ 'aria-label': '采购单价（元）' }" :min="0" :max="999999999999" :precision="2" :show-button="false" /></label>
-          <label v-if="batch">数量<n-input-number v-model:value="line.quantity" :input-props="{ 'aria-label': '数量' }" :min="1" :max="HARDWARE_BATCH_LIMIT" :precision="0" :show-button="false" /></label>
+          <label>采购单价（元）<n-input-number v-model:value="line.unitPrice" placeholder="输入单价" :input-props="{ 'aria-label': '采购单价（元）' }" :min="0" :max="999999999999" :precision="2" :show-button="false" /></label>
+          <label v-if="batch">数量<n-input-number v-model:value="line.quantity" placeholder="件数" :input-props="{ 'aria-label': '数量' }" :min="1" :max="HARDWARE_BATCH_LIMIT" :precision="0" :show-button="false" /></label>
         </div>
         <v2-hardware-partner-fields class="line-partners" :partners="partners" v-model:manufacturer-id="line.manufacturerId"
           v-model:supplier-id="line.supplierId" />
@@ -37,7 +40,7 @@
           </div>
         </details>
       </section>
-      <n-button v-if="batch" secondary class="add-line" :disabled="lines.length >= 100" @click="addLine">＋ 增加采购明细</n-button>
+      <n-button v-if="batch" secondary class="add-line" :disabled="lines.length >= 100" @click="addLine()">＋ 增加采购明细</n-button>
       <n-alert v-if="error" type="error" :bordered="false" class="purchase-error">{{ error }}</n-alert>
     </form>
 
@@ -54,7 +57,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import { NInputNumber } from 'naive-ui';
 import {
   HARDWARE_BATCH_LIMIT, HARDWARE_TYPES, HARDWARE_TYPE_KEYS, type HardwarePartner, type HardwarePurchaseLine, type HardwareType
@@ -89,7 +92,17 @@ function blank(): Draft {
 const lines = ref([blank()]);
 const count = computed(() => lines.value.reduce((sum, line) => sum + (line.quantity ?? 0), 0));
 const total = computed(() => lines.value.reduce((sum, line) => sum + (line.quantity ?? 0) * (line.unitPrice ?? 0), 0));
-const addLine = () => lines.value.push(blank());
+async function addLine(source?: Draft) {
+  const line = blank();
+  if (source) {
+    Object.assign(line, source, { key: line.key, serialNumber: '', notes: '', quantity: 1 });
+  }
+  lines.value.push(line);
+  await nextTick();
+  const last = document.querySelector<HTMLElement>('#hardware-purchase-form .purchase-line:last-of-type');
+  last?.scrollIntoView({ block: 'nearest' });
+  last?.querySelector<HTMLInputElement>('input[aria-label="型号"]')?.select();
+}
 
 async function save() {
   if (saving.value) return;
@@ -136,8 +149,8 @@ async function save() {
 .purchase-grid { grid-template-columns: minmax(115px, 1fr) minmax(160px, 1.55fr) minmax(105px, .85fr) minmax(75px, .58fr); }
 label { min-width: 0; display: grid; gap: 5px; color: #334d65; font-size: 13px; }
 .native-date { border: 1px solid #dce4ed; border-radius: 5px; min-height: 34px; padding: 0 9px; width: 100%; background: #fff; color: #213a52; }
-.purchase-line { margin-top: 14px; padding: 13px; border: 1px solid #dce6ef; border-radius: 8px; }
-.purchase-line-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; color: #213a52; }
+.purchase-line { margin-top: 14px; padding: 16px; border: 1px solid #dce6ef; border-radius: 10px; }
+.purchase-line-heading { display: flex; align-items: center; justify-content: space-between; margin: -16px -16px 14px; padding: 10px 16px; background: #f2f6fc; border-radius: 10px 10px 0 0; color: #213a52; }
 details, .line-partners { margin-top: 10px; }
 summary { width: fit-content; color: #456785; font-size: 13px; cursor: pointer; }
 .details-grid { margin-top: 10px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
