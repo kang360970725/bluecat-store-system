@@ -73,6 +73,8 @@ This is the current business-rule register. New decisions are appended with a da
 - 2026-12-10: The hardware library has its own MySQL database and procurement records. Store and workstation assignment are deferred. Batch intake accepts multiple hardware categories and models, recording each physical unit independently.
 - 2026-12-10: Store Center can assign an existing physical hardware unit to one machine in a store. The Store database owns the assignment and the hardware database continues to own procurement records. The association uses the store and configured machine number. Changing the area alone does not change which machine holds the hardware.
 
+- 2026-12-17: Hardware uses a shared partner directory. A record can represent a manufacturer, a supplier, or both. Each unit can optionally link to its manufacturer and its purchase supplier independently. Disabled records retain historical associations and are excluded from new associations. Brand remains descriptive hardware data.
+
 ## Data and crawler integrity
 
 - X Manager raw responses are retained append-only or versioned before normalization and calculation.
@@ -219,3 +221,9 @@ This is the current business-rule register. New decisions are appended with a da
 多店派发按同一批次展示。循环派发按模板批次、实际派发时点和任务内容区分，不将不同周期合并。完成门店数按门店去重，店内所有执行目标都完成才计入。状态筛选定位符合条件的派发，进度保留同批次、同一授权门店范围内所有目标。复核逐项提交，连续复核只切换下一条，不自动批准。
 
 员工待办按截止时间升序排列。现场拍照仍仅使用相机。带照片或异常时提交前核对，普通确认任务可直接提交。整改必须有现场照片，设置清单时至少需要一个拍照项。所有执行、管理和审批权限沿用原规则。
+
+## Weekly hardware market references
+
+- 2026-12-17: Collect used hardware prices weekly through DATAN. Keep current market indications and tested-unit buyback quotes separate from purchase amounts, operational depreciation and manually documented observations. Never reconstruct purchase dates/prices from market quotes or depreciate market prices again.
+
+- 2026-12-17: A user can adopt the same model's fresh retail indication as an estimated original value on an individual asset without a recorded purchase price. It remains distinct from an invoice price, a secondhand price or a buyback offer. Never infer a purchase date. Preserve the imported asset name when refining the matching model.
