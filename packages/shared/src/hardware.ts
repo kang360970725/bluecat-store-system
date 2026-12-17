@@ -20,23 +20,34 @@ export const HARDWARE_TYPES = {
 
 export type HardwareType = keyof typeof HARDWARE_TYPES;
 export const HARDWARE_TYPE_KEYS = Object.keys(HARDWARE_TYPES) as HardwareType[];
-export const HARDWARE_REFERENCE_KINDS = { SOLD: '成交参考', ASKING: '挂牌参考', QUOTE: '供应商报价' } as const;
-export type HardwareReferenceKind = keyof typeof HARDWARE_REFERENCE_KINDS;
 export const HARDWARE_BATCH_LIMIT = 1000;
-
-export type HardwarePurchaseLine = HardwarePartnerLinks & {
+export type HardwareCategory = { id: string; name: string; type: HardwareType };
+export type CatalogInput = {
+  category: string;
   type: HardwareType;
-  brand?: string;
+  brand: string;
   model: string;
-  specification?: string;
-  unitPrice: number;
+  specification: string;
+  estimatedPrice: number | null;
+  valuation: number | null;
+};
+export type CatalogItem = CatalogInput & { id: string; count: number };
+export type HardwareGroup = {
+  id: string;
+  catalogId: string | null;
+  type: HardwareType;
+  brand: string | null;
+  model: string;
+  specification: string | null;
+  count: number;
+};
+export type HardwarePurchaseLine = {
+  catalogId: string;
   quantity: number;
-  usefulLifeMonths: number;
-  residualPercent: number;
+  unitPrice: number;
   serialNumber?: string;
   notes?: string;
 };
-
 export type HardwarePurchaseInput = {
   batchNumber?: string;
   submissionId?: string;
@@ -44,28 +55,9 @@ export type HardwarePurchaseInput = {
   lines: HardwarePurchaseLine[];
 };
 
-export type HardwareReferenceInput = {
-  amount: number;
-  kind: HardwareReferenceKind;
-  source: string;
-  sourceUrl?: string;
-  observedOn: string;
-};
-
-export type HardwareUnitUpdate = HardwarePartnerLinks & {
-  serialNumber: string;
-  notes: string;
-  usefulLifeMonths: number;
-  residualPercent: number;
-  marketReference?: HardwareReferenceInput | null;
-};
-
-export type HardwareUnitView = HardwarePartnerLinks & {
-  weeklyMarket?: Pick<HardwareMarketRow, "reference" | "buyback" | "needsSpec" | "retail" | "missing" | "model" | "points">;
-  pricingModel?: string | null;
-  estimatedOriginal?: number | null;
-  manufacturerName?: string | null;
-  supplierName?: string | null;
+export type HardwareUnitUpdate = { catalogId?: string; serialNumber: string; notes: string };
+export type HardwareUnitView = {
+  catalogId: string | null;
   id: string;
   assetNumber: string;
   batchNumber: string;
@@ -76,12 +68,8 @@ export type HardwareUnitView = HardwarePartnerLinks & {
   model: string;
   specification: string | null;
   unitPrice: number | null;
-  usefulLifeMonths: number;
-  residualPercent: number;
-  residualEstimate: number | null;
   serialNumber: string | null;
   notes: string | null;
-  marketReference: (HardwareReferenceInput & { stale: boolean }) | null;
 };
 
 export type HardwareLibraryResult = {
@@ -91,39 +79,4 @@ export type HardwareLibraryResult = {
   pageSize: number;
   asOf: string;
   categories: { type: HardwareType; count: number }[];
-};
-
-export const HARDWARE_PARTNER_ROLES = { MANUFACTURER: '厂商', SUPPLIER: '供应商', BOTH: '厂商兼供应商' } as const;
-export type HardwarePartnerInput = {
-  name: string;
-  role: keyof typeof HARDWARE_PARTNER_ROLES;
-  contact?: string | null;
-  phone?: string | null;
-  website?: string | null;
-  notes?: string | null;
-  active: boolean;
-};
-export type HardwarePartner = HardwarePartnerInput & { id: string };
-export type HardwarePartnerLinks = { manufacturerId?: string | null; supplierId?: string | null };
-
-export type MarketPoint = {
-  source: string; url: string; observedOn: string; amount: number;
-  kind: 'REFERENCE' | 'ASKING_MEDIAN' | 'BUYBACK' | 'NEW'; model: string;
-};
-export type HardwareMarketRow = {
-  type: HardwareType; model: string; aliases: string[]; quantity: number; needsSpec: boolean;
-  missing: string; retail: number | null;
-  reference: number | null; buyback: number | null; points: MarketPoint[];
-};
-export type HardwareMarketReport = {
-  asOf: string; week: string; sources: string[]; pending: string[]; rows: HardwareMarketRow[];
-  weeks: string[]; freshnessDays: number;
-};
-
-export type MarketProgress = {
-  id: string; running: boolean; total: number; completed: number; current: string; count: number;
-  failed: string[]; type?: HardwareType; models: string[]; quantity: number; matched: number;
-};
-export type PricingUnit = {
-  id: string; assetNumber: string; location: string; model: string; pricingModel: string | null;
 };

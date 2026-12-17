@@ -1,5 +1,9 @@
 # Confirmed Decisions
 
+## 2026-12-17 硬件基础数据取代行情、合作方与单件估值
+
+按本次要求停用行情、自动同步及厂商供应商管理，旧记录只留存。厂商品牌改为基础数据文本。分类、品牌、型号和补充说明共同区分基础数据。折旧估值按型号人工填写每件当前价值，分组总值按匹配数量相乘，缺失与零区分。预估采购价独立于实际采购单价。旧资产须人工确认绑定，保留资产编码、原始描述、机位和实购价。新增分类映射既有机位类型以保持兼容。
+
 This is the current business-rule register. New decisions are appended with a date. Superseded rules remain visible and point to their replacement.
 
 ## Payroll and profit sharing

@@ -77,6 +77,7 @@ export class StoreMachineLayoutService {
       this.prisma.v2StoreMachineHardware.findMany({ where: { storeId }, orderBy: { assignedAt: 'asc' } }),
       this.hardware.listStoreInventory(storeId).catch(() => null)
     ]);
+    const labels = assignments.length ? await this.hardware.labels(assignments.map(a => a.hardwareUnitId)).catch(() => null) : null;
     const assignedInventory = inventory?.length ? await this.prisma.v2StoreMachineHardware.findMany({
       where: { hardwareUnitId: { in: inventory.map((unit) => unit.id) } }, select: { hardwareUnitId: true }
     }) : [];
@@ -90,7 +91,7 @@ export class StoreMachineLayoutService {
       inventoryAssets: inventory?.filter((unit) => !linked.has(unit.id)).map((unit) => ({
         section: unit.batch.inventorySection!, code: unit.assetCode!, type: unit.type, label: [unit.brand, unit.model].filter(Boolean).join(' ')
       })),
-      links: assignments.map(projectLink)
+      links: assignments.map(a => projectLink({ ...a, hardwareLabel: labels?.get(a.hardwareUnitId) ?? a.hardwareLabel }))
     };
   }
 

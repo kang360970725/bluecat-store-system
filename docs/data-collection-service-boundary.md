@@ -1,5 +1,9 @@
 # Data Collection Service Boundary
 
+## 2026-12-17 硬件报价接口退役
+
+门店应用不再请求硬件报价或触发刷新。DATAN 已停止自动采集，原刷新接口鉴权后返回 410，历史只读快照保留。
+
 Last updated: 2026-10-10
 
 ## Repository ownership

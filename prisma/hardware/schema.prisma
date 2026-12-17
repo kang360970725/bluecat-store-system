@@ -52,7 +52,36 @@ model V2HardwarePurchaseBatch {
   @@map("v2_hardware_purchase_batches")
 }
 
+model V2HardwareCategory {
+  id String @id @default(cuid())
+  name String @unique @db.VarChar(60)
+  type V2HardwareType
+  models V2HardwareCatalog[]
+
+  @@map("v2_hardware_categories")
+}
+
+model V2HardwareCatalog {
+  id String @id @default(cuid())
+  categoryId String @map("category_id")
+  category V2HardwareCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  brand String @db.VarChar(80)
+  model String @db.VarChar(120)
+  specification String @default("") @db.VarChar(200)
+  estimatedPrice Decimal? @map("estimated_price") @db.Decimal(14, 2)
+  valuation Decimal? @db.Decimal(14, 2)
+  updatedBy String @map("updated_by")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  units V2HardwareUnit[]
+
+  @@unique([categoryId, brand, model, specification], map: "hardware_catalog_identity")
+  @@map("v2_hardware_catalog")
+}
+
 model V2HardwareUnit {
+  catalogId String? @map("catalog_id")
+  catalog V2HardwareCatalog? @relation(fields: [catalogId], references: [id], onDelete: Restrict)
+  originalDescription Json? @map("original_description")
   id                   String                   @id @default(cuid())
   batchId              String                   @map("batch_id")
   batch                V2HardwarePurchaseBatch  @relation(fields: [batchId], references: [id])
