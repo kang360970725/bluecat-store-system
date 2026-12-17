@@ -1,3 +1,4 @@
+import { dispatchKey, dispatchPage } from './dispatch-page';
 import {groupSchedules,groupVersion,templateKey} from './schedule-group';
 import { chinaCsvTime, csvRow } from '../../common/csv';
 import { randomUUID } from 'node:crypto';
@@ -72,6 +73,7 @@ export interface Target {
 }
 
 export interface TaskListFilters {
+  layout?: 'batch';
   assignedMode?: 'ACTIVE' | 'HISTORY';
   assignedPage: number;
   page: number;
@@ -498,7 +500,7 @@ export class V2OperationalTasksService
               take: 1
             }
           },
-          orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+          orderBy: filters.assignedMode === 'ACTIVE' ? [{ dueAt:'asc' },{id:'asc'}] : [{ createdAt: 'desc' }, { id: 'asc' }],
           skip: (filters.assignedPage - 1) * managementPageSize,
           take: managementPageSize + 1
         })
@@ -563,9 +565,7 @@ export class V2OperationalTasksService
         : filters.focus === 'OPEN_RECTIFICATIONS'
           ? { sourceTaskId: { not: null }, status: { not: 'DONE' } }
           : undefined;
-    const [rows, managementStores] = await Promise.all([
-      this.prisma.v2OperationalTask.findMany({
-        where: {
+    const match:Prisma.V2OperationalTaskWhereInput = {
           ...status,
           AND: focus,
           store: { deletedAt: null },
@@ -581,9 +581,15 @@ export class V2OperationalTasksService
           title: keyword
             ? { contains: keyword.replace(/[\\%_]/g, '\\$&') }
             : undefined
-        },
+        };
+    const grouped=filters.layout==='batch'?await dispatchPage(this.prisma,match,filters.page,managementPageSize):null;
+    const order=new Map(Array.from(grouped?.batches.keys()??[]).map((key,i)=>[key,i]));
+    const [rows, managementStores] = await Promise.all([
+      this.prisma.v2OperationalTask.findMany({
+        where:grouped ? {store:match.store,storeId:match.storeId,OR:[...grouped.batches.values()]} : match,
         omit: { referenceImages: true, wechatPending: true },
         include: {
+          schedule:{select:{createdBy:true,batchId:true}},
           store: { select: { name: true } },
           evidence: currentEvidence,
           extensions: {
@@ -609,8 +615,7 @@ export class V2OperationalTasksService
           }
         },
         orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-        skip: (filters.page - 1) * managementPageSize,
-        take: managementPageSize + 1
+        ...(grouped ? {} : {skip: (filters.page - 1) * managementPageSize, take: managementPageSize + 1})
       }),
       this.prisma.v2Store.findMany({
         where: {
@@ -629,9 +634,13 @@ export class V2OperationalTasksService
       hasNextAssigned,
       reminders,
       groupCompletions,
-      managed: rows.slice(0, managementPageSize),
+      managed: (grouped?rows:rows.slice(0,managementPageSize)).map(row=>{
+        const {schedule,...task}=row;
+        return {...task,dispatchKey:dispatchKey({...task,schedule})};
+      }).filter(row=>!grouped||order.has(row.dispatchKey))
+        .sort((a,b)=>(order.get(a.dispatchKey)??0)-(order.get(b.dispatchKey)??0)),
       managementStores,
-      hasNext: filters.page < 10000 && rows.length > managementPageSize
+      hasNext: filters.page < 10000 && (grouped?.hasNext ?? (rows.length > managementPageSize))
     };
   }
 
@@ -693,7 +702,7 @@ export class V2OperationalTasksService
           select: {
             title: true,
             targetName: true,
-            store: { select: { name: true, status: true } }
+            store: { select: { id: true, name: true, status: true } }
           }
         }
       },
@@ -1793,6 +1802,8 @@ export class V2OperationalTasksService
     const title = input.title.trim();
     const description = input.description.trim();
     const checklist = normalizeChecklist(input.checklist);
+    if(input.sourceTaskId && checklist.length && !checklist.some(item=>item.mode==='PHOTO_REQUIRED'))
+      throw new BadRequestException('整改清单至少需要一个拍照项');
     const ccUsernames = ccNames(input.ccUsernames);
     const dueAt = new Date(input.dueAt);
     if (!title || !description || !Number.isFinite(dueAt.getTime())) {
@@ -2057,9 +2068,9 @@ export class V2OperationalTasksService
     const store = await this.prisma.v2Store.findUniqueOrThrow({
       where: { id: task.storeId }, select: { name: true }
     });
-    const { id, title, description, dueAt, status, checklist, submission, sourceTaskId,
+    const { id, title, targetName, description, dueAt, status, checklist, submission, sourceTaskId,
       referenceImageCount } = task;
-    return { id, title, description, dueAt, status, checklist, submission, sourceTaskId,
+    return { id, title, targetName, description, dueAt, status, checklist, submission, sourceTaskId,
       referenceImageCount, store };
   }
 
