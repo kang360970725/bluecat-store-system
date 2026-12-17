@@ -209,3 +209,7 @@ This is the current business-rule register. New decisions are appended with a da
 - 本次 Bridge 以北京时间自然日提供本店数据，交班日报的会员栏沿用自然日口径并明示。上线启用日期以前开卡的会员与跨店历史不在本版本核验范围。
 
 - The employee mini-program signs into its existing WeChat binding automatically. First binding requires employee credentials. Each WeChat identity and each employee account can have one active binding. Rebinding requires a confirmed unlink by the original WeChat and invalidates its binding-derived session. The acceptance account picker is removed from the mini-program.
+
+## 2026-12-17 运营循环任务
+
+同一次创建的循环任务在后台统一维护，允许直接增加和删除门店、岗位或执行组。调整从后续派发生效，已派发任务、提交结果和审核记录保留。各门店按各自目标执行。不同批次即使同名也分别管理，原批次中已独立修改配置的目标保留各自设置。

@@ -1,3 +1,5 @@
+import { Prisma, type V2OperationalTaskSchedule } from '@prisma/client';
+import { groupSchedules } from './schedule-group';
 import assert from 'node:assert/strict';
 import { ConfigService } from '@nestjs/config';
 import { ValidationPipe } from '@nestjs/common';
@@ -29,7 +31,12 @@ async function checkPublishing(reference: Buffer) {
   };
   const taskWrites: unknown[] = [];
   const notificationWrites: unknown[] = [];
-  const templateWrites: unknown[] = [];
+  const templateWrites: V2OperationalTaskSchedule[] = [];
+  const employees = Array.from({ length: 14 }, (_, i) => ({
+    store: { id: 'store-' + (i + 1), name: i + 1 + '店' },
+    position: { id: 'cashier', name: '收银' },
+    operationalTaskGroups: []
+  }));
   const db = {
     $transaction: (action: (tx: unknown) => unknown) => action(db),
     v2Account: {
@@ -37,14 +44,13 @@ async function checkPublishing(reference: Buffer) {
       findMany: async () => [{ id: 'receiver' }]
     },
     v2Employment: {
-      findMany: async () => [
-        { store: { id: 'store-1', name: '一店' }, position: { id: 'cashier', name: '收银' }, operationalTaskGroups: [] }
-      ]
+      findMany: async () => employees
     },
     v2OrganizationEmployment: { findMany: async () => [] },
     v2OperationalTask: {
       findMany: async () => [],
-      createMany: async ({ data }: { data: unknown[] }) => taskWrites.push(...data),
+      createMany: async ({ data }: { data: unknown[] }) =>
+        taskWrites.push(...data),
       create: async ({ data }: { data: object }) => {
         const task = { ...data, id: 'scheduled-task' };
         taskWrites.push(task);
@@ -52,19 +58,74 @@ async function checkPublishing(reference: Buffer) {
       }
     },
     v2OperationalTaskNotification: {
-      createMany: async ({ data }: { data: unknown[] }) => notificationWrites.push(...data)
+      createMany: async ({ data }: { data: unknown[] }) =>
+        notificationWrites.push(...data)
     },
     v2OperationalTaskSchedule: {
-      findMany: async () => [],
-      findFirst: async () => templateWrites[0],
-      createMany: async ({ data }: { data: unknown[] }) =>
-        templateWrites.push(...data.map((entry) => ({ ...(entry as object), updatedAt: new Date('2026-12-14T04:00:00Z') }))),
-      updateMany: async ({ data }: { data: object }) => {
-        Object.assign(templateWrites[0] as object, data);
-        return { count: 1 };
+      findMany: async () =>
+        templateWrites
+          .filter((t) => !t.archivedAt)
+          .map((t) => ({ ...t, store: { name: t.storeId } })),
+      findFirst: async ({
+        where
+      }: {
+        where: Partial<V2OperationalTaskSchedule>;
+      }) =>
+        templateWrites.find((t) =>
+          where.id
+            ? t.id === where.id
+            : t.storeId === where.storeId && t.targetKey === where.targetKey
+        ),
+      createMany: async ({ data }: { data: V2OperationalTaskSchedule[] }) =>
+        templateWrites.push(
+          ...data.map((entry) => ({
+            ...entry,
+            enabled: true,
+            updatedAt: new Date('2026-12-14T04:00:00Z')
+          }))
+        ),
+      create: async ({ data }: { data: V2OperationalTaskSchedule }) =>
+        templateWrites.push({
+          ...data,
+          referenceImages: Object.is(data.referenceImages, Prisma.DbNull)
+            ? null
+            : data.referenceImages,
+          id: 'new-' + data.storeId,
+          updatedAt: new Date()
+        }),
+      update: async ({
+        where,
+        data
+      }: {
+        where: { id: string };
+        data: object;
+      }) =>
+        Object.assign(
+          templateWrites.find((r) => r.id === where.id)!,
+          data,
+          'referenceImages' in data &&
+            Object.is(data.referenceImages, Prisma.DbNull)
+            ? { referenceImages: null }
+            : {}
+        ),
+      updateMany: async ({
+        where,
+        data
+      }: {
+        where: { id: string | { in: string[] } };
+        data: object;
+      }) => {
+        const rows = templateWrites.filter((t) =>
+          typeof where.id === 'string'
+            ? where.id === t.id
+            : where.id.in.includes(t.id)
+        );
+        rows.forEach((r) => Object.assign(r, data));
+        return { count: rows.length };
       }
     }
   };
+
   const config = new ConfigService();
   const storage = new TaskEvidenceObjectStorage(config);
   storage.put = async () => ({
@@ -116,6 +177,70 @@ async function checkPublishing(reference: Buffer) {
   assert.equal((templateWrites[0] as { title: string }).title, edit.title);
   assert.deepEqual(taskWrites[1], savedTask);
   assert.equal(taskWrites.length, 2);
+
+  const read = async () => (await service.schedules('ordinary-account'))[0];
+  const multi = employees.map((e) => ({
+    storeId: e.store.id,
+    targetKey: 'store:cashier'
+  }));
+  const save = async (targets: typeof multi) => {
+    const row = await read();
+    return service.updateSchedule('ordinary-account', row.id, {
+      ...edit,
+      targets,
+      updatedAt: row.updatedAt.toISOString(),
+      version: row.version
+    });
+  };
+  await save(multi.slice(0, 13));
+  const grouped = await read();
+  assert.equal(grouped.storeCount, 13);
+  assert.equal((await service.schedules('ordinary-account')).length, 1);
+  await save(multi.slice(1));
+  assert.equal(templateWrites.length, 14);
+  assert.ok(templateWrites[0].archivedAt);
+  await assert.rejects(
+    service.setScheduleEnabled(
+      'ordinary-account',
+      (await read()).id,
+      false,
+      false,
+      grouped.version
+    ),
+    /已更新/
+  );
+  await save(multi.slice(0, 13));
+  assert.equal(templateWrites.length, 14);
+  assert.equal(templateWrites[0].archivedAt, null);
+  assert.deepEqual(taskWrites[1], savedTask);
+  const changeState = async (enabled: boolean, archive = false) => {
+    const row = await read();
+    await service.setScheduleEnabled(
+      'ordinary-account',
+      row.id,
+      enabled,
+      archive,
+      row.version
+    );
+  };
+  await changeState(false);
+  assert.ok((await read()).targets.every((t) => !t.enabled));
+  await changeState(true);
+  assert.ok((await read()).targets.every((t) => t.enabled));
+  const sample = { ...templateWrites[0], store: { name: '一店' } };
+  assert.equal(
+    groupSchedules(
+      Array.from({ length: 101 }, (_, i) => ({ ...sample, batchId: String(i) }))
+    ).length,
+    101
+  );
+  assert.equal(
+    groupSchedules([sample, { ...sample, title: '独立修改' }]).length,
+    2
+  );
+  await changeState(false, true);
+  assert.equal(await read(), undefined);
+  assert.deepEqual(taskWrites[1], savedTask);
 
   const [, dto] = Reflect.getMetadata(
     'design:paramtypes', V2OperationalTasksController.prototype, 'dispatchWithReferences'
