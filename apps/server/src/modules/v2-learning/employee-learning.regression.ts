@@ -1,5 +1,7 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
+import sharp from 'sharp';
+import { prepareMedia } from './learning-media.service';
 import { Test } from '@nestjs/testing';
 import {
   ExecutionContext,
@@ -13,6 +15,19 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import type { V2LearningDailyAttempt } from '@prisma/client';
 
 async function main() {
+  const image = await sharp({
+    create: { width: 2000, height: 100, channels: 3, background: '#ffffff' }
+  })
+    .png()
+    .toBuffer();
+  const prepared = await prepareMedia({ mimetype: 'image/png', buffer: image });
+  const info = await sharp(prepared.bytes).metadata();
+  assert.equal(info.width, 1800);
+  assert.equal(info.format, 'jpeg');
+  await assert.rejects(prepareMedia({ mimetype: 'video/mp4', buffer: image }));
+  await assert.rejects(
+    prepareMedia({ mimetype: 'image/jpeg', buffer: Buffer.from('bad') })
+  );
   const question = {
     code: 'one',
     stem: '题干',
@@ -30,6 +45,15 @@ async function main() {
           materials: { some: { status: 'PUBLISHED' } }
         });
         return [];
+      }
+    },
+    v2LearningMedia: {
+      findFirst: ({ where }: { where: unknown }) => {
+        assert.deepEqual(where, {
+          id: 'asset',
+          material: { status: 'PUBLISHED' }
+        });
+        return null;
       }
     },
     v2LearningMaterial: { findFirst: () => null },
@@ -78,7 +102,11 @@ async function main() {
         const req = ctx.switchToHttp().getRequest();
         const employeeId = req.headers['x-fixture'];
         if (!employeeId) throw new UnauthorizedException();
-        req.user = { employeeId, employeeTestSession: employeeId === 'test' };
+        req.user = {
+          roles: [],
+          employeeId,
+          employeeTestSession: employeeId === 'test'
+        };
         return true;
       }
     })
@@ -106,6 +134,9 @@ async function main() {
     await call('overview', 403, undefined, 'test');
     assert.deepEqual(await call('materials', 200), []);
     await call('materials/m', 404);
+    await call('media/asset', 403, undefined, 'test');
+    await call('media/asset', 404);
+    await call('../learning-bank/media/asset', 403);
     const first = await call('daily/start', 201, {});
     assert.equal(first.questionCount, 1);
     assert.deepEqual(Object.keys(first.questions[0]).sort(), [

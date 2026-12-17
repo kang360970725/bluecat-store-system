@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LearningMediaEditor, { type Placement } from './LearningMediaEditor.vue';
 import { NSelect } from '@/components/Select';
 import { request } from '@/api/http';
 import { NInputNumber, NRadio, NTabPane, NTabs } from 'naive-ui';
@@ -10,6 +11,7 @@ interface Category {
   name: string;
 }
 interface MaterialSummary {
+  media?: Pick<Placement, 'kind'>[];
   code: string;
   categoryCode: string;
   title: string;
@@ -18,6 +20,7 @@ interface MaterialSummary {
   status: Status;
 }
 interface Material extends MaterialSummary {
+  media: Placement[];
   body: string;
 }
 interface QuestionDraft {
@@ -87,9 +90,17 @@ const blankMaterial = (): Material => ({
   sourceTitle: '',
   sourceVersion: '',
   status: 'DRAFT',
+  media: [],
   body: ''
 });
 const questionEditor = ref<{ code?: string; draft: QuestionDraft }>();
+const uploading = ref(false);
+const missingOnly = ref(false);
+const shownMaterials = computed(() =>
+  (catalog.value?.materials ?? []).filter(
+    (m) => !missingOnly.value || !m.media?.some((x) => x.kind === 'image')
+  )
+);
 const materialEditor = ref<Material>();
 const categoryOptions = computed(
   () =>
@@ -214,8 +225,10 @@ function saveMaterial() {
     sourceTitle,
     sourceVersion,
     status,
-    body
+    body,
+    media
   } = current;
+  if (uploading.value) return;
   void run(async () => {
     await request(
       base + '/materials' + (code ? '/' + encodeURIComponent(code) : ''),
@@ -227,7 +240,12 @@ function saveMaterial() {
           sourceTitle,
           sourceVersion,
           status,
-          body
+          body,
+          media: media?.map(({ id, caption, afterParagraph }) => ({
+            id,
+            caption,
+            afterParagraph
+          }))
         })
       }
     );
@@ -385,14 +403,41 @@ onMounted(reload);
       </n-tab-pane>
       <n-tab-pane name="materials" tab="学习资料">
         <n-card>
+          <n-space align="center" style="margin-bottom: 14px">
+            <n-button
+              size="small"
+              :type="!missingOnly ? 'primary' : 'default'"
+              @click="missingOnly = false"
+              >全部资料</n-button
+            >
+            <n-button
+              size="small"
+              :type="missingOnly ? 'primary' : 'default'"
+              @click="missingOnly = true"
+              >待补图</n-button
+            >
+            <span>共 {{ shownMaterials.length }} 篇</span></n-space
+          >
           <n-empty
-            v-if="catalog && !catalog.materials.length"
-            description="暂无学习资料"
+            v-if="catalog && !shownMaterials.length"
+            :description="missingOnly ? '当前没有待补图资料' : '暂无学习资料'"
           />
           <ul v-else class="bank-list">
-            <li v-for="material in catalog?.materials" :key="material.code">
+            <li v-for="material in shownMaterials" :key="material.code">
               <div class="bank-row-copy">
                 <strong>{{ material.title }}</strong>
+                <n-tag size="small" :bordered="false"
+                  >{{
+                    material.media?.filter((x) => x.kind === 'image').length ||
+                    0
+                  }}
+                  图 ·
+                  {{
+                    material.media?.filter((x) => x.kind === 'video').length ||
+                    0
+                  }}
+                  视频</n-tag
+                >
                 <small
                   >{{ categoryName(material.categoryCode) }} ·
                   {{ material.sourceTitle }}</small
@@ -518,8 +563,8 @@ onMounted(reload);
       title="学习资料"
       class="bank-modal"
       :mask-closable="false"
-      :closable="!busy"
-      :close-on-esc="!busy"
+      :closable="!busy && !uploading"
+      :close-on-esc="!busy && !uploading"
       @update:show="materialEditor = undefined"
     >
       <form
@@ -534,7 +579,7 @@ onMounted(reload);
           <n-select
             v-model:value="materialEditor.categoryCode"
             :options="categoryOptions"
-            :disabled="busy"
+            :disabled="busy || uploading"
           />
         </n-form-item>
         <n-form-item label="资料标题">
@@ -572,22 +617,31 @@ onMounted(reload);
             :readonly="busy"
           />
         </n-form-item>
+        <LearningMediaEditor
+          v-if="materialEditor.media"
+          v-model="materialEditor.media"
+          :body="materialEditor.body"
+          :disabled="busy || uploading"
+          @uploading="uploading = $event"
+        />
         <n-form-item label="状态">
           <n-select
             v-model:value="materialEditor.status"
             :options="statusOptions"
-            :disabled="busy"
+            :disabled="busy || uploading"
           />
         </n-form-item>
-        <n-space justify="end">
-          <n-button :disabled="busy" @click="materialEditor = undefined"
+        <n-space justify="end" class="save-bar">
+          <n-button
+            :disabled="busy || uploading"
+            @click="materialEditor = undefined"
             >关闭</n-button
           >
           <n-button
             attr-type="submit"
             type="primary"
             :loading="busy"
-            :disabled="busy"
+            :disabled="busy || uploading"
             >保存资料</n-button
           >
         </n-space>
@@ -597,6 +651,14 @@ onMounted(reload);
 </template>
 
 <style scoped>
+.save-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  padding: 12px 0;
+  background: var(--bc-surface, #fff);
+  border-top: 1px solid var(--bc-border);
+}
 .bank-header,
 .bank-footer {
   display: flex;
