@@ -54,6 +54,10 @@ function employeeTestStore(user: CurrentUser) {
 
 class TaskListDto implements TaskListFilters {
   @IsOptional()
+  @IsIn(['batch'])
+  layout?: 'batch';
+
+  @IsOptional()
   @IsString()
   @Length(1, 100)
   storeId?: string;

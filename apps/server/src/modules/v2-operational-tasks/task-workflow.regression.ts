@@ -1,4 +1,5 @@
 import { Prisma, type V2OperationalTaskSchedule } from '@prisma/client';
+import { dispatchKey, dispatchPage } from './dispatch-page';
 import { groupSchedules } from './schedule-group';
 import assert from 'node:assert/strict';
 import { ConfigService } from '@nestjs/config';
@@ -150,6 +151,10 @@ async function checkPublishing(reference: Buffer) {
   await assert.rejects(service.dispatch('ordinary-account', {
     ...input, batchId: 'rectification', sourceTaskId: 'original', dueAt: future
   }), /缺少运营任务权限/);
+  await assert.rejects(service.dispatch('ordinary-account', {
+    ...input, batchId:'invalid',sourceTaskId:'source',dueAt:future,
+    checklist:[{id:'inspect',mode:'CONFIRM',label:'整改'}]
+  }), /整改清单至少需要一个拍照项/);
   assert.deepEqual(await service.createSchedule('ordinary-account', {
     ...input, requestId: 'recurring', cadence: 'DAILY', firstRunAt: future, dueHours: 2
   }), { count: 1 });
@@ -376,7 +381,44 @@ async function checkEmployeeTestTaskScope() {
   await assert.rejects(service.assignedDetail('employee-account', 'other-store-task', storeId), /无权处理/);
 }
 
+async function checkDispatchPaging() {
+  const task = {
+    id: '0',
+    createdBy: 'u1',
+    batchId: 'b1',
+    schedule: null,
+    scheduledFor: null,
+    title: '交班巡检',
+    category: null,
+    reviewMode: 'REQUIRED' as const,
+    checklist: null,
+    description: '检查设备'
+  };
+  const run = { ...task, schedule: { createdBy: 'u1', batchId: 'template' }, scheduledFor: new Date(0) };
+  assert.notEqual(dispatchKey(task), dispatchKey({ ...task, createdBy: 'u2' }));
+  assert.equal(dispatchKey(run), dispatchKey({ ...run, batchId: 'other-target' }));
+  assert.notEqual(dispatchKey(run), dispatchKey({ ...run, scheduledFor: new Date(86400000) }));
+  const rows = [...Array.from({ length: 201 }, (_, i) => ({ ...task, id: String(i) })), run];
+  assert.notEqual(dispatchKey(run), dispatchKey({ ...run, description: '不同的历史模板' }));
+  const scope = { storeId: 's1' };
+  const db = {
+    v2OperationalTask: {
+      findMany: async (query: Prisma.V2OperationalTaskFindManyArgs) => {
+        assert.deepEqual(query.where, scope);
+        const start = query.cursor ? Number(query.cursor.id) + Number(query.skip) : 0;
+        return rows.slice(start, start + Number(query.take));
+      }
+    }
+  } as unknown as Prisma.TransactionClient;
+  const first = await dispatchPage(db, scope, 1, 1);
+  assert.deepEqual([...first.batches.keys()], [dispatchKey(task)]);
+  assert.equal(first.hasNext, true);
+  const second = await dispatchPage(db, scope, 2, 1);
+  assert.deepEqual([...second.batches.keys()], [dispatchKey(run)]);
+  assert.equal(second.hasNext, false);
+}
 async function main() {
+  await checkDispatchPaging();
   await checkWechatMessage();
   const legacy = normalizeChecklist(['门口整洁', '吧台无私人物品']);
   assert.deepEqual(legacy, [

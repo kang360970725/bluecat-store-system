@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { NBadge, NInputNumber, NPagination } from 'naive-ui';
+import TaskEvidenceThumb from './TaskEvidenceThumb.vue';
+import { NDrawer,NDrawerContent,NBadge, NInputNumber, NPagination } from 'naive-ui';
 import { NSelect } from '@/components/Select';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { API_BASE_URL, request } from '@/api/http';
@@ -51,6 +52,9 @@ interface PendingExtension {
 }
 
 interface Task {
+  dispatchKey:string;
+  targetKey:string;
+  scheduleId?:string|null;
   id: string;
   title: string;
   referenceImageCount?: number;
@@ -121,8 +125,8 @@ const hasNextPage = ref(false);
 const expandedManagedTaskId = ref<string | null>(null);
 const showManagementFilters = ref(false);
 const appliedManagementFilterCount = computed(() => {
-  const { storeId, status, kind } = appliedFilters.value;
-  return [storeId, status, kind].filter(Boolean).length;
+  const { status, kind } = appliedFilters.value;
+  return [status, kind].filter(Boolean).length;
 });
 const managementStores = ref<
   Array<{ id: string; name: string; status: string }>
@@ -244,9 +248,8 @@ const base = '/v2/operational-tasks';
 const canManage = ref(false);
 const workspaceTabs = computed(() =>
   ([
-    { id: 'mine', label: '我的任务' },
-    { id: 'dispatch', label: '任务发布' },
     { id: 'manage', label: '任务管理', requiresManagement: true },
+    { id: 'mine', label: '我的任务' },
     { id: 'automation', label: '循环任务' },
     { id: 'settings', label: '任务配置', requiresManagement: true }
   ] satisfies { id: WorkspaceSection; label: string; requiresManagement?: boolean }[])
@@ -515,7 +518,7 @@ const statusText = (task: Task) => {
   )
     return '已逾期';
   return {
-    PENDING: '待处理',
+    PENDING: '待认领',
     CLAIMED: '执行中',
     SUBMITTED: '待确认',
     DONE: '已完成'
@@ -534,6 +537,7 @@ async function load(
   nextAssignedMode = assignedMode.value
 ) {
   const query = new URLSearchParams({
+    layout:'batch',
     page: String(page),
     assignedPage: String(nextAssignedPage),
     assignedMode: nextAssignedMode
@@ -680,11 +684,6 @@ function selectManagementQueue(queue: (typeof managementQueues)[number]) {
   applyManagementFilters();
 }
 
-function openManagementReviewQueue() {
-  activeSection.value = 'manage';
-  selectManagementQueue(managementQueues[1]);
-}
-
 function clearManagementFilters() {
   if (busy.value) return;
   managementFilters.value = emptyFilters();
@@ -749,6 +748,8 @@ async function dispatch() {
         '最多 20 个检查项、其中拍照项最多 12 个，名称不能重复且不超过 120 字'
       );
     }
+    if(sourceTask.value && checklist.length && !checklist.some(item=>item.mode==='PHOTO_REQUIRED'))
+      throw new Error('整改须提供现场照片，请将至少一个任务项设为拍照');
     const time = dispatchTime.value?.toISOString();
     const cadenceValue = cadence.value;
     const isRecurring = cadenceValue !== 'ONCE' && !sourceTask.value;
@@ -807,7 +808,12 @@ async function dispatch() {
       const result = await submitPublish('dispatch', { ...payload, batchId: id });
       feedback.value = `已发布 ${result.count} 项任务`;
     }
+    if(sourceTask.value) activeSection.value='manage';
+    if(!sourceTask.value && !editingSchedule.value && activeSection.value==='dispatch'){
+      try{sessionStorage.removeItem(draftKey())}catch{/* session storage unavailable */}
+    }
     resetDispatchForm();
+    if(activeSection.value==='dispatch')activeSection.value=isRecurring?'automation':canManage.value?'manage':'mine';
     await load(1, appliedFilters.value, isRecurring);
   });
 }
@@ -847,6 +853,8 @@ function submitPublish(endpoint: 'schedules' | 'dispatch', payload: object) {
 
 function resetDispatchForm() {
   targetCategory.value = 'all';
+  cadence.value='ONCE';
+  draftMessage.value='';
   showDispatchErrors.value = false;
   dispatchAttempt.value = undefined;
   title.value = '';
@@ -1057,10 +1065,12 @@ function act(task: Task, action: 'claim' | 'submit' | 'complete') {
     photos.value = [];
     itemPhotos.value = {};
     await load();
+    if(action==='complete')continueReview(task);
   });
 }
 
 function startRectification(task: Task, index?: number) {
+  expandedManagedTaskId.value=null;
   targetCategory.value = 'all';
   showDispatchErrors.value = false;
   clearReferences();
@@ -1080,7 +1090,8 @@ function startRectification(task: Task, index?: number) {
           task.checklistIssues?.[normalizedChecklist(task)[index]?.id]
         }`;
   due.value = '';
-  selected.value = [];
+  const sameTarget=visibleTargets.value.find(t=>t.targetKey===task.targetKey);
+  selected.value = sameTarget ? [targetValue(sameTarget)] : [];
   errorMessage.value = '';
   activeSection.value = 'dispatch';
 }
@@ -1119,6 +1130,7 @@ function confirmReopen() {
       : '已打回并重新开放认领';
     reopenTask.value = undefined;
     await load();
+    if(!release)continueReview(task);else expandedManagedTaskId.value=null;
   });
 }
 
@@ -1154,6 +1166,170 @@ async function refreshReminders() {
   }
 }
 
+const batchSelection = ref('');
+const storePanel = ref<HTMLElement>();
+const continuous = ref(true);
+const batches = computed(() => {
+  const map = new Map<string, Task[]>();
+  for (const t of managed.value) {
+    const key = t.dispatchKey || t.id;
+    if (!map.has(key)) map.set(key, []);
+    map.get(key)!.push(t);
+  }
+  return Array.from(map, ([key, rows]) => {
+    const stores = new Set(rows.map((t) => t.storeId));
+    const open = new Set(rows.filter((t) => t.status !== 'DONE').map((t) => t.storeId));
+    const pending = rows.filter((t) => t.status === 'SUBMITTED').length;
+    const late = rows.filter((t) => statusText(t) === '已逾期').length;
+    const done = stores.size - open.size;
+    const priority = (t: Task) => {
+      const filter = appliedFilters.value;
+      if (filter.focus === 'ISSUES' && Object.keys(t.checklistIssues ?? {}).length) return -1;
+      if (filter.status && (statusText(t) === '已逾期' ? 'EXPIRED' : t.status) === filter.status)
+        return -1;
+      return t.status === 'SUBMITTED' ? 0 : statusText(t) === '已逾期' ? 1 : t.status === 'DONE' ? 4 : 2;
+    };
+    const sorted = [...rows].sort(
+      (a, b) => priority(a) - priority(b) || a.store.name.localeCompare(b.store.name, 'zh-CN')
+    );
+    return {
+      key,
+      rows: sorted,
+      first: sorted[0],
+      done,
+      total: stores.size,
+      pending,
+      late,
+      targets: [...new Set(rows.map((t) => t.targetName))].join('、'),
+      dates: new Set(rows.map((t) => t.dueAt)).size,
+      issues: rows.filter((t) => Object.keys(t.checklistIssues ?? {}).length).length
+    };
+  });
+});
+watch(
+  () => auth.user?.id,
+  () => {
+    resetDispatchForm();
+    editingSchedule.value = undefined;
+    expandedManagedTaskId.value = null;
+    managed.value = [];
+    assigned.value = [];
+    closePreview();
+  }
+);
+const currentBatch = computed(
+  () => batches.value.find((b) => b.key === batchSelection.value) ?? batches.value[0]
+);
+const reviewRows = computed(() => managed.value.filter((t) => t.id === expandedManagedTaskId.value));
+function selectBatch(key: string) {
+  batchSelection.value = key;
+  void nextTick(() => {
+    storePanel.value?.scrollTo(0, 0);
+    if (window.innerWidth <= 1100) storePanel.value?.scrollIntoView({ block: 'start' });
+  });
+}
+function continueReview(before: Task) {
+  const ready = batches.value
+    .flatMap((b) => b.rows)
+    .filter((t) => t.status === 'SUBMITTED' && t.id !== before.id);
+  const next = continuous.value
+    ? (ready.find((t) => t.dispatchKey === before.dispatchKey) ?? ready[0])
+    : undefined;
+  expandedManagedTaskId.value = next?.id ?? null;
+  if (next) batchSelection.value = next.dispatchKey;
+}
+const drawerCategory = ref('all');
+const choosing = ref(false);
+const choosingKeys = ref<string[]>([]);
+const targetSearch = ref('');
+const optionsInDrawer = computed(() =>
+  targetOptions.value.filter(
+    (o) =>
+      (drawerCategory.value === 'all' ||
+        o.managementGroup === (drawerCategory.value === 'management')) &&
+      o.label.toLowerCase().includes(targetSearch.value.trim().toLowerCase())
+  )
+);
+function chooseTargets() {
+  choosingKeys.value = [...selected.value];
+  targetSearch.value = '';
+  drawerCategory.value = 'all';
+  choosing.value = true;
+}
+function selectVisible(all: boolean) {
+  const visible = new Set(optionsInDrawer.value.map((o) => o.value));
+  choosingKeys.value = all
+    ? [...new Set([...choosingKeys.value, ...visible])]
+    : choosingKeys.value.filter((k) => !visible.has(k));
+}
+const draftMessage = ref('');
+const draftKey = () => 'ops-dispatch-v1:' + auth.user?.id;
+function currentDraft() {
+  return {
+    title: title.value,
+    category: category.value,
+    description: description.value,
+    checklist: checklistDrafts.value,
+    selected: selected.value,
+    due: due.value,
+    cadence: cadence.value,
+    hours: dueHours.value,
+    review: reviewMode.value,
+    cc: ccUsernames.value,
+    images: referenceFiles.value.length
+  };
+}
+function saveDraft() {
+  if (!auth.user || editingSchedule.value || sourceTask.value || activeSection.value !== 'dispatch')
+    return;
+  try {
+    const data = currentDraft();
+    if (
+      !data.title &&
+      !data.description &&
+      !data.checklist.length &&
+      !data.selected.length &&
+      !data.category &&
+      !data.due &&
+      !data.images
+    ) {
+      sessionStorage.removeItem(draftKey());
+      draftMessage.value = '';
+      return;
+    }
+    sessionStorage.setItem(draftKey(), JSON.stringify(data));
+    draftMessage.value = '本标签页已保存草稿' + (data.images ? ' · 刷新后需重选参考图' : '');
+  } catch {
+    draftMessage.value = '浏览器未能保存草稿';
+  }
+}
+watch(currentDraft, saveDraft, { deep: true });
+function openPublish() {
+  if (activeSection.value === 'dispatch' && !editingSchedule.value && !sourceTask.value) return;
+  if (editingSchedule.value || sourceTask.value) {
+    resetDispatchForm();
+    editingSchedule.value = undefined;
+  }
+  activeSection.value = 'dispatch';
+  try {
+    const raw = sessionStorage.getItem(draftKey());
+    if (!raw || title.value || description.value) return;
+    const d = JSON.parse(raw) as ReturnType<typeof currentDraft>;
+    title.value = d.title;
+    category.value = d.category;
+    description.value = d.description;
+    checklistDrafts.value = d.checklist;
+    selected.value = d.selected;
+    due.value = d.due;
+    cadence.value = d.cadence;
+    dueHours.value = d.hours;
+    reviewMode.value = d.review;
+    ccUsernames.value = d.cc;
+    feedback.value = d.images ? '已恢复草稿，请重新选择参考图' : '已恢复上次未发布的草稿';
+  } catch {
+    draftMessage.value = '无法恢复本地草稿';
+  }
+}
 onMounted(() => {
   void refresh();
   reminderTimer = setInterval(() => {
@@ -1175,9 +1351,7 @@ onUnmounted(() => {
         <h1 class="workspace-title">运营任务</h1>
       </div>
       <n-space align="center">
-        <n-button type="primary" @click="activeSection = 'dispatch'">
-          发布任务
-        </n-button>
+
         <n-badge :value="inbox.unread" :max="99">
           <n-button @click="inboxOpen = true">任务消息</n-button>
         </n-badge>
@@ -1187,6 +1361,7 @@ onUnmounted(() => {
         <n-button :loading="busy" :disabled="busy" @click="refresh">
           刷新数据
         </n-button>
+        <n-button type="primary" :disabled="busy" @click="openPublish">＋ 发布任务</n-button>
       </n-space>
     </header>
 
@@ -1199,57 +1374,12 @@ onUnmounted(() => {
         role="tab"
         class="workspace-tab"
         :aria-selected="activeSection === tab.id"
-        :tabindex="activeSection === tab.id ? 0 : -1"
+        :tabindex="activeSection === tab.id || (activeSection==='dispatch' && index===0) ? 0 : -1"
         aria-controls="task-workspace-panel"
         @click="activeSection = tab.id"
         @keydown="moveWorkspaceTab($event, index)"
       >
         {{ tab.label }}
-      </button>
-    </div>
-
-    <div v-if="activeSection !== 'manage'" class="workspace-overview">
-      <button
-        class="overview-item"
-        type="button"
-        @click="activeSection = 'mine'"
-      >
-        <span>我的待办</span>
-        <strong>{{
-          assigned.filter(
-            (task) => task.status === 'PENDING' || task.status === 'CLAIMED'
-          ).length
-        }}</strong>
-        <small>当前页待处理任务</small>
-      </button>
-      <button
-        v-if="canManage"
-        class="overview-item"
-        type="button"
-        @click="openManagementReviewQueue"
-      >
-        <span>待复核</span>
-        <strong>{{
-          managed.filter((task) => task.status === 'SUBMITTED').length
-        }}</strong>
-        <small>当前页已提交任务</small>
-      </button>
-      <button
-        v-if="canManage"
-        class="overview-item"
-        type="button"
-        @click="activeSection = 'automation'"
-      >
-        <span>循环任务</span>
-        <strong>{{
-          schedules.filter((schedule) => schedule.enabled).length
-        }}</strong>
-        <small>正在运行的模板</small>
-      </button>
-      <button class="overview-item" type="button" @click="inboxOpen = true">
-        <span>未读消息</span>
-        <strong>{{ inbox.unread }}</strong>
-        <small>任务状态与结果提醒</small>
       </button>
     </div>
 
@@ -1305,7 +1435,7 @@ onUnmounted(() => {
       id="task-workspace-panel"
       class="space-y-4"
       role="tabpanel"
-      :aria-labelledby="'task-tab-' + activeSection"
+      :aria-labelledby="activeSection==='dispatch'?'task-dispatch':'task-tab-' + activeSection"
       tabindex="0"
     >
     <n-card
@@ -1390,8 +1520,7 @@ onUnmounted(() => {
           size="small"
           :disabled="busy"
           @click="
-            sourceTask = undefined;
-            selected = [];
+            resetDispatchForm(); activeSection = 'manage';
           "
           >取消整改派发</n-button
         >
@@ -1401,7 +1530,19 @@ onUnmounted(() => {
         <n-button v-if="canManage" size="small" :disabled="busy" @click="activeSection = 'settings'">维护门店执行组</n-button>
         <n-button size="small" :disabled="busy" @click="cancelScheduleEdit">取消编辑</n-button>
       </n-space>
-      <form ref="dispatchForm" class="space-y-3" novalidate @submit.prevent="dispatch">
+      <form ref="dispatchForm" class="compose" novalidate @submit.prevent="dispatch">
+        <section class="sheet space-y-3">
+        <div class="scope-title"><h3><span>1</span>任务内容</h3><small v-if="!editingSchedule && !sourceTask">{{ draftMessage }}</small></div>
+        <strong>任务名称</strong>
+        <n-input
+          v-model:value="title"
+          maxlength="120"
+          placeholder="任务名称"
+          :status="showDispatchErrors && dispatchErrors.title ? 'error' : undefined"
+          :data-dispatch-invalid="showDispatchErrors && Boolean(dispatchErrors.title)"
+          :disabled="busy"
+        />
+        <p v-if="showDispatchErrors && dispatchErrors.title" class="dispatch-field-error" role="alert">{{ dispatchErrors.title }}</p>
         <label class="block">
           任务类型（选填）
           <input
@@ -1420,15 +1561,7 @@ onUnmounted(() => {
             />
           </datalist>
         </label>
-        <n-input
-          v-model:value="title"
-          maxlength="120"
-          placeholder="任务名称"
-          :status="showDispatchErrors && dispatchErrors.title ? 'error' : undefined"
-          :data-dispatch-invalid="showDispatchErrors && Boolean(dispatchErrors.title)"
-          :disabled="busy"
-        />
-        <p v-if="showDispatchErrors && dispatchErrors.title" class="dispatch-field-error" role="alert">{{ dispatchErrors.title }}</p>
+        <strong>整单说明</strong>
         <n-input
           v-model:value="description"
           type="textarea"
@@ -1473,28 +1606,11 @@ onUnmounted(() => {
             </div>
           </div>
         </fieldset>
-        <n-select
-          v-model:value="reviewMode"
-          :options="[
-            { label: '提交即完成', value: 'AUTO_COMPLETE' },
-            { label: '提交后需要审核', value: 'REQUIRED' }
-          ]"
-          :disabled="busy"
-        />
-        <n-select
-          v-if="!sourceTask"
-          v-model:value="cadence"
-          :options="editingSchedule ? cadenceOptions.slice(1) : cadenceOptions"
-          :disabled="busy"
-        />
-        <div class="space-y-2">
-          <strong class="block">任务执行门店与岗位</strong>
-          <n-radio-group v-model:value="targetCategory" aria-label="筛选执行目标" :disabled="busy">
-            <n-radio-button value="all">全部执行目标</n-radio-button>
-            <n-radio-button value="management">门店管理组</n-radio-button>
-            <n-radio-button value="positions">其他岗位</n-radio-button>
-          </n-radio-group>
-        </div>
+        </section>
+        <div class="space-y-3 min-w-0">
+        <section class="sheet space-y-3">
+        <div class="scope-title"><h3><span>2</span>执行范围</h3><n-button size="small" type="primary" secondary :disabled="busy" @click="chooseTargets">增删门店</n-button></div>
+        <strong>{{selectedStoreKey?selectedStoreKey.split(',').length:0}} 家门店 · {{selected.length}} 个执行目标</strong>
         <n-select
           v-model:value="selected"
           :options="options"
@@ -1520,6 +1636,24 @@ onUnmounted(() => {
         <p>
           可选择门店岗位或门店管理组；同一执行组只需一人提交，系统自动记录实际完成人。
         </p>
+        </section><section class="sheet space-y-3">
+        <h3><span>3</span>派发与验收</h3>
+        <strong>验收方式</strong>
+        <n-select
+          v-model:value="reviewMode"
+          :options="[
+            { label: '提交即完成', value: 'AUTO_COMPLETE' },
+            { label: '提交后需要审核', value: 'REQUIRED' }
+          ]"
+          :disabled="busy"
+        />
+        <strong v-if="!sourceTask">派发频率</strong>
+        <n-select
+          v-if="!sourceTask"
+          v-model:value="cadence"
+          :options="editingSchedule ? cadenceOptions.slice(1) : cadenceOptions"
+          :disabled="busy"
+        />
         <strong>结果抄送账号（选填）</strong>
         <n-select
           v-model:value="ccUsernames"
@@ -1535,7 +1669,7 @@ onUnmounted(() => {
           当前没有同时具备全部已选门店任务管理权限的可用账号。
         </p>
         <n-alert type="info" :bordered="false">
-          抄送人只在员工提交任务结果后收到通知，不会获得任务认领或执行权限；系统仅列出拥有全部已选门店任务管理权限的账号。
+          抄送人仅接收提交结果，不参与执行。可选账号须有全部已选门店的任务管理权限。
         </n-alert>
         <n-alert v-if="ccError" type="error" :bordered="false">{{
           ccError
@@ -1578,12 +1712,15 @@ onUnmounted(() => {
           所有所选门店共用一个循环模板，按门店和岗位分别派发。每月日期不足时，安排在当月最后一天。
         </p>
         <p v-else-if="selected.length > 50">每批最多派发 50 项任务</p>
-        <p v-if="selected.length" aria-live="polite">
+        </section></div>
+        <div class="compose-footer">
+        <p aria-live="polite"><b>{{checklistDrafts.length}} 个任务项 · {{checklistDrafts.filter(t=>t.mode==='PHOTO_REQUIRED').length}} 项需拍照</b>　
+        <template v-if="selected.length">
           已选 {{ selectedStoreKey.split(',').length }} 家门店、{{
             selected.length
           }}
           个执行组。{{ recurring ? (editingSchedule ? '保存后从下次派发生效。' : '将创建 1 个循环模板。') : `将发布 ${selected.length} 项任务。` }}
-          <template v-if="ccUsernames.length"
+          </template><template v-if="ccUsernames.length"
             >提交结果时将抄送 {{ ccUsernames.length }} 人。</template
           >
         </p>
@@ -1596,7 +1733,44 @@ onUnmounted(() => {
             editingSchedule ? '保存模板' : recurring ? '创建循环任务' : sourceTask ? '发布整改' : '立即发布'
           }}
         </n-button>
+        </div>
       </form>
+      <n-drawer v-model:show="choosing" width="min(490px, 100vw)">
+        <n-drawer-content title="选择门店与岗位" closable>
+          <div class="space-y-3">
+            <n-radio-group v-model:value="drawerCategory"
+              ><n-radio-button value="all">全部</n-radio-button
+              ><n-radio-button value="management">门店管理组</n-radio-button
+              ><n-radio-button value="positions">其他岗位</n-radio-button></n-radio-group
+            >
+            <n-input v-model:value="targetSearch" clearable placeholder="搜索门店或岗位" />
+            <n-space
+              ><n-button size="small" @click="selectVisible(true)">全选当前结果</n-button
+              ><n-button size="small" @click="selectVisible(false)">取消当前结果</n-button></n-space
+            >
+            <p v-if="!optionsInDrawer.length">暂无匹配的门店或岗位</p>
+            <label v-for="opt in optionsInDrawer" :key="opt.value" class="picker-row"
+              ><input type="checkbox" v-model="choosingKeys" :value="opt.value" />{{ opt.label }}</label
+            >
+          </div>
+          <template #footer
+            ><n-space align="center"
+              ><span>已选 {{ choosingKeys.length }} / 50 个目标</span
+              ><n-button @click="choosing = false">取消</n-button
+              ><n-button
+                type="primary"
+                :disabled="choosingKeys.length > 50"
+                @click="
+                  selected = choosingKeys;
+                  targetCategory = 'all';
+                  choosing = false;
+                "
+                >确认选择</n-button
+              ></n-space
+            ></template
+          >
+        </n-drawer-content>
+      </n-drawer>
     </n-card>
 
     <n-card
@@ -1605,13 +1779,13 @@ onUnmounted(() => {
     >
       <div class="schedule-tools">
         <n-input v-model:value="scheduleQuery" clearable placeholder="搜索任务、类型、门店或岗位" />
-        <span>共 {{ matchingSchedules.length }} 个模板</span>
+        <span>共 {{ matchingSchedules.length }} 个模板 · 同次创建的门店共用一个模板</span>
       </div>
       <p v-if="!matchingSchedules.length">{{ schedules.length ? '未找到匹配模板' : '暂无循环模板' }}</p>
       <div v-for="schedule in pageSchedules" :key="schedule.id" class="schedule-entry">
         <div>
           <strong>{{ schedule.title }}</strong>
-          <span class="schedule-state">{{ !schedule.enabled ? '已暂停' : schedule.targets.some(t => !t.enabled) ? '部分暂停' : '启用中' }}</span>
+          <n-tag class="schedule-state" size="small" :bordered="false" :type="!schedule.enabled?'default':schedule.targets.some(t=>!t.enabled)?'warning':'success'">{{ !schedule.enabled ? '已暂停' : schedule.targets.some(t => !t.enabled) ? '部分暂停' : '启用中' }}</n-tag>
           <p>{{ schedule.category ? schedule.category + ' · ' : '' }}{{ cadenceLabels[schedule.cadence] }} · 限时 {{ schedule.dueHours }} 小时
             <template v-if="schedule.enabled"> · 下次派发 {{ time.format(new Date(schedule.nextRunAt)) }}</template>
             <template v-else-if="schedule.pauseReason"> · {{ schedule.pauseReason }}</template>
@@ -1624,6 +1798,7 @@ onUnmounted(() => {
           </details>
         </div>
         <div class="schedule-actions">
+        <n-button type="primary" secondary size="small" :disabled="busy" @click="loadScheduleForm(schedule)">编辑</n-button>
         <n-button v-if="schedule.enabled && schedule.targets.some(t => !t.enabled)" size="small" :disabled="busy" @click="toggleSchedule(schedule, true)">全部恢复</n-button>
         <n-button
           :disabled="busy"
@@ -1632,7 +1807,7 @@ onUnmounted(() => {
         >
           {{ schedule.enabled ? '暂停' : '恢复' }}
         </n-button>
-        <n-button class="ml-2" size="small" :disabled="busy" @click="loadScheduleForm(schedule)">编辑</n-button>
+
         <n-button class="ml-2" size="small" :disabled="busy" @click="loadScheduleForm(schedule, true)">复制内容</n-button>
         <n-popconfirm @positive-click="archiveSchedule(schedule)">
           <template #trigger>
@@ -1757,7 +1932,7 @@ onUnmounted(() => {
     </n-card>
 
     <section v-if="canManage && activeSection === 'manage'" class="management-workspace" aria-label="任务管理">
-      <details v-if="canReviewExtensions" class="management-approvals">
+      <details v-if="canReviewExtensions && pendingExtensions.length" class="management-approvals">
         <summary>
           <strong>补交审批</strong>
           <n-tag size="small" :type="pendingExtensions.length ? 'warning' : 'default'" :bordered="false">
@@ -1781,97 +1956,208 @@ onUnmounted(() => {
       </details>
 
       <section class="management-panel" aria-labelledby="management-title" :aria-busy="busy">
-        <div class="management-toolbar">
-          <h2 id="management-title">派发任务</h2>
-          <div class="management-queues" role="group" aria-label="快捷筛选">
-            <button v-for="queue in managementQueues" :key="queue.label" class="management-queue" type="button"
-              :aria-pressed="queue.status === appliedFilters.status && queue.focus === appliedFilters.focus"
-              :disabled="busy" @click="selectManagementQueue(queue)">
-              {{ queue.label }}
-            </button>
-          </div>
-          <form class="management-filters" :class="{ 'management-filters-expanded': showManagementFilters }"
-            @submit.prevent="applyManagementFilters">
-            <label class="management-filter management-search">
-              <span>任务名称</span>
-              <n-input v-model:value="managementFilters.keyword" maxlength="120" placeholder="输入任务名称"
-                :disabled="busy" />
-            </label>
-            <div id="management-store-filter" class="management-filter management-extra-filter">
-              <span id="management-store-label">门店</span>
-              <n-select v-model:value="managementFilters.storeId" :options="managementStoreOptions"
-                clearable filterable placeholder="全部授权门店" aria-labelledby="management-store-label" :disabled="busy" />
-            </div>
-            <div id="management-status-filter" class="management-filter management-extra-filter">
-              <span id="management-status-label">状态</span>
-              <n-select v-model:value="managementFilters.status" :options="statusOptions"
-                clearable placeholder="全部状态" aria-labelledby="management-status-label" :disabled="busy" />
-            </div>
-            <div id="management-kind-filter" class="management-filter management-extra-filter">
-              <span id="management-kind-label">类型</span>
-              <n-select v-model:value="managementFilters.kind" :options="kindOptions"
-                clearable placeholder="全部类型" aria-labelledby="management-kind-label" :disabled="busy" />
-            </div>
-            <div class="management-filter-actions">
-              <n-button attr-type="submit" type="primary" :disabled="busy">查询</n-button>
-              <n-button class="management-filter-toggle" :aria-expanded="showManagementFilters"
-                aria-controls="management-store-filter management-status-filter management-kind-filter"
-                @click="showManagementFilters = !showManagementFilters">
-                {{ showManagementFilters ? '收起筛选' : '更多筛选' }}
-                <template v-if="!showManagementFilters && appliedManagementFilterCount">
-                  · {{ appliedManagementFilterCount }}
-                </template>
-              </n-button>
-              <n-button :disabled="busy" @click="clearManagementFilters">重置</n-button>
-            </div>
-          </form>
-        </div>
-        <div v-if="managed.length" class="management-list-header management-row-grid" aria-hidden="true">
-          <span>任务</span><span>门店 / 执行对象</span><span>截止时间</span><span>状态</span><span>操作</span>
-        </div>
-        <div v-else class="management-empty" role="status">
-          <template v-if="busy">正在加载任务…</template>
-          <template v-else-if="errorMessage">任务加载失败，请刷新重试。</template>
-          <template v-else-if="hasManagementFilters">
-            <p>没有符合当前筛选条件的任务</p>
-            <n-button size="small" @click="clearManagementFilters">清除筛选</n-button>
-          </template>
-          <template v-else>当前范围内暂无派发任务</template>
-        </div>
-        <article v-for="task in managed" :key="task.id" class="management-task"
-          :class="{ 'management-task-expanded': expandedManagedTaskId === task.id }">
-          <div class="management-row-grid management-task-row">
-            <div class="management-task-identity">
-              <h3>{{ task.title }}</h3>
-              <div v-if="task.category || task.sourceTaskId || task._count?.rectifications" class="management-task-meta">
-                <span v-if="task.category">{{ task.category }}</span>
-                <span v-if="task.sourceTaskId">整改任务</span>
-                <span v-if="task._count?.rectifications">关联整改 {{ task._count.rectifications }} 项</span>
+        <div class="batch-grid">
+          <section class="batch-table">
+            <div class="management-toolbar">
+              <h2 id="management-title" class="sr-only">任务管理</h2>
+              <div class="management-queues" role="group" aria-label="快捷筛选">
+                <button
+                  v-for="queue in managementQueues"
+                  :key="queue.label"
+                  class="management-queue"
+                  type="button"
+                  :aria-pressed="
+                    queue.status === appliedFilters.status && queue.focus === appliedFilters.focus
+                  "
+                  :disabled="busy"
+                  @click="selectManagementQueue(queue)"
+                >
+                  {{ queue.label }}
+                </button>
               </div>
+              <form
+                class="management-filters"
+                :class="{ 'management-filters-expanded': showManagementFilters }"
+                @submit.prevent="applyManagementFilters"
+              >
+                <label class="management-filter management-search">
+                  <span class="sr-only">任务名称</span>
+                  <n-input
+                    v-model:value="managementFilters.keyword"
+                    maxlength="120"
+                    placeholder="搜索任务名称"
+                    :disabled="busy"
+                  />
+                </label>
+                <div id="management-store-filter" class="management-filter">
+                  <span id="management-store-label" class="sr-only">门店</span>
+                  <n-select
+                    v-model:value="managementFilters.storeId"
+                    :options="managementStoreOptions"
+                    clearable
+                    filterable
+                    placeholder="全部授权门店"
+                    aria-labelledby="management-store-label"
+                    :disabled="busy"
+                  />
+                </div>
+                <div id="management-status-filter" class="management-filter management-extra-filter">
+                  <span id="management-status-label">状态</span>
+                  <n-select
+                    v-model:value="managementFilters.status"
+                    :options="statusOptions"
+                    clearable
+                    placeholder="全部状态"
+                    aria-labelledby="management-status-label"
+                    :disabled="busy"
+                  />
+                </div>
+                <div id="management-kind-filter" class="management-filter management-extra-filter">
+                  <span id="management-kind-label">类型</span>
+                  <n-select
+                    v-model:value="managementFilters.kind"
+                    :options="kindOptions"
+                    clearable
+                    placeholder="全部类型"
+                    aria-labelledby="management-kind-label"
+                    :disabled="busy"
+                  />
+                </div>
+                <div class="management-filter-actions">
+                  <n-button attr-type="submit" type="primary" :disabled="busy">查询</n-button>
+                  <n-button
+                    class="management-filter-toggle"
+                    :aria-expanded="showManagementFilters"
+                    aria-controls="management-status-filter management-kind-filter"
+                    @click="showManagementFilters = !showManagementFilters"
+                  >
+                    {{ showManagementFilters ? '收起筛选' : '更多筛选' }}
+                    <template v-if="!showManagementFilters && appliedManagementFilterCount">
+                      · {{ appliedManagementFilterCount }}
+                    </template>
+                  </n-button>
+                  <n-button :disabled="busy" @click="clearManagementFilters">重置</n-button>
+                </div>
+              </form>
             </div>
-            <div class="management-task-target">
-              <strong>{{ task.store.name }}</strong>
-              <small>{{ task.targetName }}</small>
+
+            <div v-if="batches.length" class="batch-line batch-head">
+              <span>任务 / 执行对象</span><span>截止时间</span><span>完成门店</span><span>待处理</span>
             </div>
-            <div class="management-task-deadline">
-              <small class="management-mobile-label">截止时间</small>
-              <time :datetime="task.dueAt" :class="{ 'management-overdue': managementStatusTone(task) === 'error' }">
-                {{ time.format(new Date(task.dueAt)) }}
-              </time>
+            <div v-else class="management-empty" role="status">
+              {{ busy ? '正在加载任务…' : errorMessage ? '请刷新重试' : '没有符合当前条件的派发' }}
+              <n-button v-if="hasManagementFilters" size="small" @click="clearManagementFilters"
+                >清除筛选</n-button
+              >
             </div>
-            <div class="management-task-status">
-              <n-tag size="small" :type="managementStatusTone(task)" :bordered="false">{{ statusText(task) }}</n-tag>
-              <small v-if="task.claimerName">{{ task.claimerName }}</small>
+            <button
+              v-for="b in batches"
+              :key="b.key"
+              type="button"
+              class="batch-line batch-row"
+              :aria-pressed="currentBatch?.key === b.key"
+              @click="selectBatch(b.key)"
+            >
+              <span
+                ><strong>{{ b.first.title }}</strong
+                ><small
+                  >{{ b.first.sourceTaskId ? '整改' : b.first.scheduleId ? '循环' : '一次性' }} ·
+                  {{ b.targets }}</small
+                ></span
+              >
+              <span>{{ b.dates > 1 ? '各店不同' : time.format(new Date(b.first.dueAt)) }}</span>
+              <span
+                ><b>{{ b.done }}</b> / {{ b.total }} 家<span class="batch-track"
+                  ><i
+                    :class="{ complete: b.done === b.total }"
+                    :style="{ width: (b.done / b.total) * 100 + '%' }" /></span
+              ></span>
+              <span
+                ><n-tag
+                  size="small"
+                  :bordered="false"
+                  :type="b.pending ? 'warning' : b.late ? 'error' : b.done === b.total ? 'success' : 'info'"
+                  >{{
+                    b.pending
+                      ? b.pending + ' 待确认'
+                      : b.late
+                        ? b.late + ' 已逾期'
+                        : b.done === b.total
+                          ? '已完成'
+                          : '进行中'
+                  }}</n-tag
+                ><small v-if="b.issues">{{ b.issues }} 项异常</small
+                ><small v-if="b.pending && b.late">{{ b.late }} 已逾期</small></span
+              >
+            </button>
+            <footer v-if="managed.length || managementPage > 1" class="management-pagination">
+              <span role="status">第 {{ managementPage }} 页 · 本页 {{ batches.length }} 次派发</span>
+              <div>
+                <n-button
+                  size="small"
+                  :disabled="busy || managementPage <= 1"
+                  @click="run(() => load(managementPage - 1))"
+                  >上一页</n-button
+                >
+                <n-button
+                  size="small"
+                  :disabled="busy || !hasNextPage"
+                  @click="run(() => load(managementPage + 1))"
+                  >下一页</n-button
+                >
+              </div>
+            </footer>
+          </section>
+          <aside v-if="currentBatch" ref="storePanel" class="store-panel">
+            <h3>{{ currentBatch.first.title }}</h3>
+            <p>
+              {{ currentBatch.first.scheduleId ? '循环派发' : '单次派发' }} ·
+              {{
+                currentBatch.dates > 1
+                  ? '截止时间见各店'
+                  : time.format(new Date(currentBatch.first.dueAt)) + ' 截止'
+              }}
+            </p>
+            <p>
+              {{ currentBatch.rows.length }} 个执行目标 · {{ currentBatch.done }} /
+              {{ currentBatch.total }} 家门店完成
+            </p>
+            <span class="batch-track"
+              ><i :style="{ width: (currentBatch.done / currentBatch.total) * 100 + '%' }"
+            /></span>
+            <div class="batch-sub">
+              <b>门店明细</b
+              ><small
+                >待确认 {{ currentBatch.pending }} · 执行中
+                {{ currentBatch.rows.filter((t) => statusText(t) === '执行中').length }} · 已逾期
+                {{ currentBatch.late }}</small
+              >
             </div>
-            <div class="management-task-entry">
-              <n-button size="small" :type="task.status === 'SUBMITTED' ? 'primary' : 'default'"
-                :secondary="task.status === 'SUBMITTED'" :aria-expanded="expandedManagedTaskId === task.id"
-                @click="expandedManagedTaskId = expandedManagedTaskId === task.id ? null : task.id">
-                {{ expandedManagedTaskId === task.id ? '收起详情' : task.status === 'SUBMITTED' ? '查看并复核' : '查看详情' }}
-              </n-button>
-            </div>
-          </div>
-          <div v-if="expandedManagedTaskId === task.id" class="management-details">
+            <button
+              v-for="task in currentBatch.rows"
+              :key="task.id"
+              class="store-line"
+              @click="expandedManagedTaskId = task.id"
+            >
+              <span
+                ><b>{{ task.store.name }}</b
+                ><small>{{ task.targetName }} · {{ task.claimerName || '未认领' }}</small
+                ><small v-if="currentBatch.dates > 1"
+                  >{{ time.format(new Date(task.dueAt)) }} 截止</small
+                ></span
+              >
+              <n-tag size="small" :type="managementStatusTone(task)" :bordered="false">{{
+                statusText(task)
+              }}</n-tag>
+              <strong>{{ task.status === 'SUBMITTED' ? '复核' : '详情' }} ›</strong>
+            </button>
+          </aside>
+        </div>
+<n-drawer :show="!!reviewRows.length" :width="'min(580px, 100vw)'" @update:show="expandedManagedTaskId=null">
+<n-drawer-content v-for="task in reviewRows" :key="task.id" :title="task.status==='SUBMITTED'?'复核任务':'门店任务详情'" closable>
+<div class="review-title"><h3>{{task.title}}</h3><p>{{task.store.name}} · {{task.targetName}} · {{task.claimerName||'未认领'}}</p><p>{{statusText(task)}} · {{time.format(new Date(task.dueAt))}} 截止</p><small v-if="task.submittedAt">{{time.format(new Date(task.submittedAt))}} 提交</small></div>
+<n-alert v-if="errorMessage" type="error">{{errorMessage}}</n-alert>
+<div class="management-details">
             <div class="management-details-grid">
               <div class="management-detail-column">
                 <section class="management-detail-group">
@@ -1915,24 +2201,11 @@ onUnmounted(() => {
                 </section>
               </div>
               <div class="management-detail-column">
-                <section v-if="task.referenceImageCount || task.evidence.length" class="management-detail-group">
+                <section v-if="task.referenceImageCount || (task.evidence.length && !task.sourceIssue?.evidenceIds?.length)" class="management-detail-group">
                   <h4>任务照片</h4>
-                  <n-space class="my-2">
-                    <n-button v-for="number in task.referenceImageCount ?? 0" :key="'reference-' + number"
-                      size="small" @click="openPhoto(task.id, number - 1)">参考图 {{ number }}</n-button>
-                    <n-button
-                      v-for="(photo, index) in task.evidence"
-                      :key="photo.id"
-                      size="small"
-                      @click="openPhoto(task.id, photo.id)"
-                    >
-                      {{
-                        photo.checklistItemId
-                          ? checklistLabel(task, photo.checklistItemId)
-                          : `照片 ${index + 1}`
-                      }}
-                    </n-button>
-                  </n-space>
+                  <TaskEvidenceThumb v-for="number in task.referenceImageCount ?? 0" :key="'ref-'+number" :task-id="task.id" :photo="number-1" :label="'参考图 '+number" @open="openPhoto(task.id,number-1)"/>
+                  <TaskEvidenceThumb v-for="(photo,index) in (task.sourceTaskId && task.sourceIssue?.evidenceIds?.length ? [] : task.evidence)" :key="photo.id" :task-id="task.id" :photo="photo.id" :label="photo.checklistItemId?checklistLabel(task,photo.checklistItemId):'现场照片 '+(index+1)" @open="openPhoto(task.id,photo.id)"/>
+
                 </section>
                 <section v-if="task.sourceIssue || task.sourceTask || task.ccRecipients?.length" class="management-detail-group">
                   <h4>{{ task.sourceTaskId ? '整改关联' : '抄送' }}</h4>
@@ -1948,15 +2221,13 @@ onUnmounted(() => {
                     <div>
                       <strong>整改前</strong>
                       <n-space>
-                        <n-button v-for="(id, index) in task.sourceIssue.evidenceIds" :key="id" size="small"
-                          @click="openPhoto(task.sourceTaskId, id)">原现场照片 {{ index + 1 }}</n-button>
+                        <TaskEvidenceThumb v-for="(id, index) in task.sourceIssue.evidenceIds" :key="id" :task-id="task.sourceTaskId" :photo="id" :label="'整改前 '+(index+1)" @open="openPhoto(task.sourceTaskId,id)"/>
                       </n-space>
                     </div>
                     <div>
                       <strong>整改后</strong>
                       <n-space v-if="task.evidence.length">
-                        <n-button v-for="(photo, index) in task.evidence" :key="photo.id" size="small"
-                          @click="openPhoto(task.id, photo.id)">整改照片 {{ index + 1 }}</n-button>
+                        <TaskEvidenceThumb v-for="(photo, index) in task.evidence" :key="photo.id" :task-id="task.id" :photo="photo.id" :label="'整改后 '+(index+1)" @open="openPhoto(task.id,photo.id)"/>
                       </n-space>
                       <p v-else>待上传整改照片</p>
                     </div>
@@ -2029,7 +2300,9 @@ onUnmounted(() => {
                 </details>
               </div>
             </div>
-            <div class="management-detail-actions">
+          </div>
+          <template #footer><div class="management-detail-actions">
+              <n-checkbox v-if="task.status==='SUBMITTED'" v-model:checked="continuous">连续复核</n-checkbox>
               <n-button
                 v-if="
                   (task.status === 'PENDING' || task.status === 'CLAIMED') &&
@@ -2069,18 +2342,10 @@ onUnmounted(() => {
                 @click="act(task, 'complete')"
                 >确认完成</n-button
               >
-            </div>
-          </div>
-        </article>
-        <footer v-if="managed.length || managementPage > 1" class="management-pagination">
-          <span role="status">第 {{ managementPage }} 页 · 本页 {{ managed.length }} 条</span>
-          <div>
-            <n-button size="small" :disabled="busy || managementPage <= 1"
-              @click="run(() => load(managementPage - 1))">上一页</n-button>
-            <n-button size="small" :disabled="busy || !hasNextPage"
-              @click="run(() => load(managementPage + 1))">下一页</n-button>
-          </div>
-        </footer>
+            </div></template>
+          </n-drawer-content>
+        </n-drawer>
+
       </section>
     </section>
 
@@ -2316,7 +2581,10 @@ onUnmounted(() => {
 <style scoped>
 .schedule-entry,.schedule-tools,.schedule-actions,.schedule-chips { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
 .schedule-tools,.schedule-entry {justify-content:space-between;}
-.schedule-tools .n-input {max-width:360px}
+.schedule-tools .n-input {flex:1 1 300px}
+.schedule-entry details{margin-top:10px}
+.schedule-entry .schedule-chips{margin-top:8px}
+.schedule-entry strong{font-size:16px}
 .schedule-entry {padding:16px 0;border-bottom:1px solid #e5eaf2;overflow-wrap:anywhere}
 .schedule-entry>div:first-child {flex:1 1 380px;min-width:0}
 .schedule-entry p,.schedule-tools span {color:#58677b;margin:5px 0}
@@ -2581,7 +2849,7 @@ onUnmounted(() => {
 
 .management-filters {
   display: grid;
-  grid-template-columns: minmax(160px, 1.45fr) minmax(136px, 1.2fr) minmax(124px, 0.9fr) minmax(124px, 0.9fr) auto;
+  grid-template-columns: minmax(120px, 1fr) minmax(120px, 1fr) auto;
   align-items: end;
   gap: 10px;
 }
@@ -2598,7 +2866,7 @@ onUnmounted(() => {
   font-weight: 600;
 }
 
-.management-filter-actions .management-filter-toggle { display: none; }
+ .management-filters:not(.management-filters-expanded) .management-extra-filter { display: none; }
 
 .management-row-grid {
   display: grid;
@@ -2743,8 +3011,8 @@ onUnmounted(() => {
   .management-pagination { padding-inline: 12px; }
   .management-search { grid-column: 1 / -1; }
   .management-filter-actions { grid-column: 1 / -1; justify-self: start; }
-  .management-filter-actions .management-filter-toggle { display: inline-flex; }
-  .management-filters:not(.management-filters-expanded) .management-extra-filter { display: none; }
+
+
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2788,6 +3056,330 @@ onUnmounted(() => {
 
   .workspace-header :deep(.n-space) {
     width: 100%;
+  }
+}
+.task-workspace {
+  color: #182a40;
+}
+.workspace-header {
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+}
+.task-workspace .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.workspace-nav {
+  padding: 0;
+  gap: 22px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid #dce3ed;
+  border-radius: 0;
+  flex-wrap: nowrap;
+  overflow: auto;
+}
+.workspace-nav .workspace-tab {
+  flex: none;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  padding: 8px 4px;
+  color: #52637b;
+}
+.workspace-tab[aria-selected='true'] {
+  color: #215edd;
+}
+.workspace-tab[aria-selected='true']::after {
+  inset: auto 0 0;
+}
+.batch-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(314px, 1fr);
+  align-items: start;
+  border-top: 1px solid #e4eaf2;
+}
+.batch-table,
+.store-panel {
+  min-width: 0;
+}
+.batch-line,
+.store-line,
+.batch-sub {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  width: 100%;
+  border-bottom: 1px solid #e9eef5;
+  overflow-wrap: anywhere;
+}
+.batch-line {
+  grid-template-columns: 1.45fr 1fr 1fr 86px;
+  padding: 16px;
+}
+.batch-line > span,
+.store-line > span {
+  min-width: 0;
+}
+.batch-head {
+  background: #f6f8fb;
+  padding: 10px 16px;
+  color: #607089;
+  font-size: 13px;
+}
+.batch-row,
+.store-line {
+  cursor: pointer;
+  background: white;
+  min-height: 76px;
+}
+.batch-row:hover,
+.store-line:hover {
+  background: #f7faff;
+}
+.batch-row[aria-pressed='true'] {
+  background: #eff5ff;
+  box-shadow: inset 3px 0 #215edd;
+}
+.batch-grid small,
+.review-title p,
+.review-title small {
+  display: block;
+  color: #64748b;
+  font-size: 13px;
+  margin-top: 4px;
+}
+.batch-track {
+  display: flex;
+  background: #e5ebf4;
+  height: 6px;
+  border-radius: 4px;
+  margin-top: 7px;
+}
+.batch-track i {
+  background: #2563eb;
+  border-radius: 4px;
+}
+.batch-track .complete {
+  background: #099779;
+}
+.store-panel {
+  border-left: 1px solid #e4eaf2;
+  padding: 18px;
+  position: sticky;
+  top: 12px;
+  max-height: 75vh;
+  overflow: auto;
+}
+.store-panel h3,
+.review-title h3,
+.compose h3 {
+  font-size: 18px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.store-panel p {
+  color: #52657e;
+  margin: 8px 0;
+}
+.batch-sub {
+  grid-template-columns: 1fr auto;
+  padding: 22px 0 10px;
+}
+.store-line {
+  grid-template-columns: 1fr auto auto;
+  padding: 10px 0;
+  min-height: 65px;
+}
+.store-line strong {
+  color: #215edd;
+  font-size: 13px;
+}
+.review-title {
+  margin-bottom: 16px;
+}
+.management-details {
+  --task-border: #dfe7f1;
+  --task-muted: #62738a;
+  padding: 12px;
+  background: #f5f8fc;
+}
+.management-details-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.management-detail-actions {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.compose {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(320px, 1fr);
+  align-items: start;
+  gap: 16px;
+  background: #f5f8fc;
+  padding: 16px;
+  border-radius: 12px;
+}
+.compose section.sheet,
+.compose-footer {
+  background: white;
+  padding: 18px;
+  border-radius: 12px;
+  border: 1px solid #e3eaf4;
+  min-width: 0;
+}
+.compose .sheet > strong {
+  display: block;
+  margin-top: 16px;
+}
+.compose .sheet > strong + .n-select,
+.compose .sheet > strong + .n-input {
+  margin-top: 6px;
+}
+.compose h3 span {
+  display: inline-block;
+  font-size: 14px;
+  border-radius: 6px;
+  color: #215edd;
+  background: #eaf1ff;
+  padding: 2px 8px;
+  margin-right: 8px;
+}
+.compose .sheet > p:not(.dispatch-field-error) {
+  font-size: 13px;
+  color: #53657e;
+}
+.compose-footer,
+.scope-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.compose-footer {
+  grid-column: 1/-1;
+  bottom: 8px;
+  position: sticky;
+  z-index: 3;
+  box-shadow: 0 4px 18px #24426010;
+}
+.compose-footer p {
+  flex: 1;
+  min-width: 180px;
+}
+.picker-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+  border-bottom: 1px solid #e9eef5;
+  cursor: pointer;
+}
+.picker-row input {
+  accent-color: #215edd;
+  width: 17px;
+  height: 17px;
+}
+.management-panel {
+  overflow: visible;
+  border: 0;
+  background: none;
+}
+.management-panel .batch-grid {
+  border: 0;
+  gap: 16px;
+}
+.batch-table,
+.store-panel {
+  background: white;
+  border: 1px solid #e2e9f3;
+  border-radius: 14px;
+}
+.batch-table {
+  overflow: hidden;
+}
+.batch-row,
+.store-line {
+  border: 0;
+  border-bottom: 1px solid #e9eef5;
+  font: inherit;
+  color: inherit;
+}
+.management-filters-expanded .management-filter-actions {
+  grid-column: 3;
+  grid-row: 1;
+}
+.management-queue {
+  border: 0;
+  background: transparent;
+}
+.management-queue[aria-pressed='true'] {
+  background: #eaf1ff;
+  color: #215edd;
+}
+.store-panel h3,
+.batch-table h2 {
+  margin: 0;
+}
+@media (max-width: 1200px) {
+  .management-filters,
+  .management-filters-expanded {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .management-filters .management-filter-actions {
+    grid-row: auto;
+    grid-column: 1/-1;
+    justify-self: start;
+  }
+}
+@media (max-width: 560px) {
+  .management-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 1100px) {
+  .batch-grid,
+  .compose {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .store-panel {
+    position: static;
+    max-height: none;
+    scroll-margin-top: 80px;
+    border-left: 0;
+  }
+  .compose {
+    padding: 8px;
+  }
+}
+@media (max-width: 650px) {
+  .batch-head {
+    display: none;
+  }
+  .batch-row {
+    grid-template-columns: 1.45fr 1fr;
+  }
+  .workspace-nav {
+    gap: 12px;
+  }
+  .compose section.sheet,
+  .compose-footer {
+    padding: 12px;
+  }
+  .compose-footer {
+    bottom: 0;
+  }
+  .store-line {
+    gap: 6px;
   }
 }
 </style>
