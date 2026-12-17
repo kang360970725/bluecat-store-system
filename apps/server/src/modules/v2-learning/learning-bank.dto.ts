@@ -74,8 +74,8 @@ export class SaveLearningQuestionDto {
   @Length(1, 3000)
   explanation!: string;
 
-  @IsIn(['DRAFT', 'ARCHIVED'])
-  status!: 'DRAFT' | 'ARCHIVED';
+  @IsIn(['DRAFT', 'PUBLISHED', 'ARCHIVED'])
+  status!: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
 }
 
 export class SaveLearningMaterialDto {
@@ -105,6 +105,13 @@ export class SaveLearningMaterialDto {
   @Length(1, 12000)
   body!: string;
 
-  @IsIn(['DRAFT', 'ARCHIVED'])
-  status!: 'DRAFT' | 'ARCHIVED';
+  @IsIn(['DRAFT', 'PUBLISHED', 'ARCHIVED'])
+  status!: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
+}
+
+export class LearningSettingsDto {
+  @IsInt()
+  @Min(1)
+  @Max(2147483647)
+  dailyQuestionCount!: number;
 }

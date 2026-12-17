@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { NSelect } from '@/components/Select';
 import { request } from '@/api/http';
-import { NRadio, NTabPane, NTabs } from 'naive-ui';
+import { NInputNumber, NRadio, NTabPane, NTabs } from 'naive-ui';
 import { computed, onMounted, ref } from 'vue';
 
 type Status = 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
@@ -55,10 +55,8 @@ const statusOptions = (Object.keys(statuses) as Status[]).map((value) => ({
   value,
   label: statuses[value]
 }));
-const draftStatusOptions = statusOptions.filter(
-  ({ value }) => value !== 'PUBLISHED'
-);
 const catalog = ref<Catalog>();
+const dailyCount = ref<number | null>(null);
 const result = ref<QuestionPage>();
 const page = ref(1);
 const tab = ref<'questions' | 'materials'>('questions');
@@ -139,6 +137,7 @@ async function loadQuestions(nextPage: number, selection = appliedFilters) {
 
 async function loadCatalog() {
   catalog.value = await request<Catalog>(base + '/catalog');
+  dailyCount.value = catalog.value.dailyQuestionCount;
 }
 
 function openQuestion(question?: Question) {
@@ -184,7 +183,7 @@ function openMaterial(code?: string) {
 
 function saveQuestion() {
   const current = questionEditor.value;
-  if (!current || current.draft.status === 'PUBLISHED') return;
+  if (!current) return;
   if (current.draft.correctIndex === null) {
     editorError.value = '请选择一个正确答案';
     return;
@@ -207,7 +206,7 @@ function saveQuestion() {
 
 function saveMaterial() {
   const current = materialEditor.value;
-  if (!current || current.status === 'PUBLISHED') return;
+  if (!current) return;
   const {
     code,
     categoryCode,
@@ -244,6 +243,18 @@ function reload() {
   });
 }
 
+function saveDailyCount() {
+  if (!dailyCount.value) return;
+  void run(async () => {
+    await request(base + '/settings', {
+      method: 'PATCH',
+      body: JSON.stringify({ dailyQuestionCount: dailyCount.value })
+    });
+    await loadCatalog();
+    notice.value = '每日题量已保存';
+  });
+}
+
 onMounted(reload);
 </script>
 
@@ -252,7 +263,6 @@ onMounted(reload);
     <header class="bank-header">
       <div>
         <h1>业务学习题库</h1>
-        <p v-if="catalog">每日默认 {{ catalog.dailyQuestionCount }} 道</p>
       </div>
       <n-space>
         <n-button :loading="busy" :disabled="busy" @click="reload"
@@ -275,6 +285,31 @@ onMounted(reload);
     <n-alert v-if="error" type="error" role="alert">{{ error }}</n-alert>
     <n-alert v-if="notice" type="success" role="status">{{ notice }}</n-alert>
 
+    <n-card v-if="catalog" size="small">
+      <form class="bank-header" @submit.prevent="saveDailyCount">
+        <n-space align="center">
+          <label for="daily-question-count">每日题量</label>
+          <n-input-number
+            v-model:value="dailyCount"
+            :min="1"
+            :precision="0"
+            :max="2147483647"
+            :disabled="busy"
+            :input-props="{ id: 'daily-question-count' }"
+            style="width: 110px"
+          />
+          <n-button
+            attr-type="submit"
+            size="small"
+            :disabled="
+              busy || !dailyCount || dailyCount === catalog.dailyQuestionCount
+            "
+            >保存题量</n-button
+          >
+        </n-space>
+        <span>先发布学习资料，再发布关联题目，员工即可学习与答题。</span>
+      </form>
+    </n-card>
     <n-tabs v-model:value="tab" type="line">
       <n-tab-pane name="questions" tab="题目">
         <n-card>
@@ -331,7 +366,7 @@ onMounted(reload);
                 :disabled="busy"
                 @click="openQuestion(question)"
               >
-                {{ question.status === 'PUBLISHED' ? '预览' : '预览与编辑' }}
+                预览与编辑
               </n-button>
             </li>
           </ul>
@@ -371,7 +406,7 @@ onMounted(reload);
                 :disabled="busy"
                 @click="openMaterial(material.code)"
               >
-                {{ material.status === 'PUBLISHED' ? '预览' : '预览与编辑' }}
+                预览与编辑
               </n-button>
             </li>
           </ul>
@@ -402,7 +437,7 @@ onMounted(reload);
             v-model:value="questionEditor.draft.materialCode"
             :options="materialOptions"
             filterable
-            :disabled="busy || questionEditor.draft.status === 'PUBLISHED'"
+            :disabled="busy"
           />
         </n-form-item>
         <n-form-item label="原文位置">
@@ -410,7 +445,7 @@ onMounted(reload);
             v-model:value="questionEditor.draft.sourceSection"
             maxlength="180"
             placeholder="例如一 · 工装工牌规范第 2 条"
-            :readonly="busy || questionEditor.draft.status === 'PUBLISHED'"
+            :readonly="busy"
           />
         </n-form-item>
         <n-form-item label="题干">
@@ -418,7 +453,7 @@ onMounted(reload);
             v-model:value="questionEditor.draft.stem"
             type="textarea"
             maxlength="500"
-            :readonly="busy || questionEditor.draft.status === 'PUBLISHED'"
+            :readonly="busy"
           />
         </n-form-item>
         <div role="group" aria-label="选项与正确答案">
@@ -426,7 +461,7 @@ onMounted(reload);
           <n-radio-group
             v-model:value="questionEditor.draft.correctIndex"
             class="bank-options"
-            :disabled="busy || questionEditor.draft.status === 'PUBLISHED'"
+            :disabled="busy"
           >
             <div
               v-for="(letter, index) in answerLetters"
@@ -442,7 +477,7 @@ onMounted(reload);
                 v-model:value="questionEditor.draft.options[index]"
                 maxlength="500"
                 :aria-label="'选项 ' + letter"
-                :readonly="busy || questionEditor.draft.status === 'PUBLISHED'"
+                :readonly="busy"
               />
             </div>
           </n-radio-group>
@@ -452,16 +487,13 @@ onMounted(reload);
             v-model:value="questionEditor.draft.explanation"
             type="textarea"
             maxlength="3000"
-            :readonly="busy || questionEditor.draft.status === 'PUBLISHED'"
+            :readonly="busy"
           />
         </n-form-item>
-        <n-form-item
-          v-if="questionEditor.draft.status !== 'PUBLISHED'"
-          label="状态"
-        >
+        <n-form-item label="状态">
           <n-select
             v-model:value="questionEditor.draft.status"
-            :options="draftStatusOptions"
+            :options="statusOptions"
             :disabled="busy"
           />
         </n-form-item>
@@ -470,7 +502,6 @@ onMounted(reload);
             >关闭</n-button
           >
           <n-button
-            v-if="questionEditor.draft.status !== 'PUBLISHED'"
             attr-type="submit"
             type="primary"
             :loading="busy"
@@ -503,28 +534,28 @@ onMounted(reload);
           <n-select
             v-model:value="materialEditor.categoryCode"
             :options="categoryOptions"
-            :disabled="busy || materialEditor.status === 'PUBLISHED'"
+            :disabled="busy"
           />
         </n-form-item>
         <n-form-item label="资料标题">
           <n-input
             v-model:value="materialEditor.title"
             maxlength="160"
-            :readonly="busy || materialEditor.status === 'PUBLISHED'"
+            :readonly="busy"
           />
         </n-form-item>
         <n-form-item label="原文标题">
           <n-input
             v-model:value="materialEditor.sourceTitle"
             maxlength="180"
-            :readonly="busy || materialEditor.status === 'PUBLISHED'"
+            :readonly="busy"
           />
         </n-form-item>
         <n-form-item label="版本（选填）">
           <n-input
             :value="materialEditor.sourceVersion ?? ''"
             maxlength="48"
-            :readonly="busy || materialEditor.status === 'PUBLISHED'"
+            :readonly="busy"
             @update:value="
               (value: string) => {
                 if (materialEditor) materialEditor.sourceVersion = value;
@@ -538,13 +569,13 @@ onMounted(reload);
             type="textarea"
             :autosize="{ minRows: 6, maxRows: 14 }"
             maxlength="12000"
-            :readonly="busy || materialEditor.status === 'PUBLISHED'"
+            :readonly="busy"
           />
         </n-form-item>
-        <n-form-item v-if="materialEditor.status !== 'PUBLISHED'" label="状态">
+        <n-form-item label="状态">
           <n-select
             v-model:value="materialEditor.status"
-            :options="draftStatusOptions"
+            :options="statusOptions"
             :disabled="busy"
           />
         </n-form-item>
@@ -553,7 +584,6 @@ onMounted(reload);
             >关闭</n-button
           >
           <n-button
-            v-if="materialEditor.status !== 'PUBLISHED'"
             attr-type="submit"
             type="primary"
             :loading="busy"
