@@ -33,3 +33,14 @@ export function hardwareMarket(week?: string, sync = false) {
   const suffix = sync ? '/sync' : week ? '?week=' + encodeURIComponent(week) : '';
   return request<import('@bluecat/shared').HardwareMarketReport>(path + '/market' + suffix, { method: sync ? 'POST' : 'GET' });
 }
+
+export const runMarket = (type?: HardwareType) =>
+  request<import('@bluecat/shared').MarketProgress>(path+'/market/run',{method:'POST',body:JSON.stringify({type})});
+export const marketProgress = () =>
+  request<{job:import('@bluecat/shared').MarketProgress|null}>(path+'/market/progress');
+export const pricingUnits = (type:HardwareType,model:string) =>
+  request<import('@bluecat/shared').PricingUnit[]>(path+'/market/units?'+new URLSearchParams({type,model}));
+export const savePricing = (type:HardwareType,model:string,ids:string[],pricingModel:string) =>
+  request<{count:number}>(path+'/market/units',{method:'PATCH',body:JSON.stringify({type,model,ids,pricingModel})});
+export const adoptRetail = (id:string, body?:{amount:number;model:string}) =>
+  request<{count:number}>(path+'/units/'+encodeURIComponent(id)+'/estimate'+(body?'':'/undo'),{method:'POST',body:JSON.stringify(body??{})});

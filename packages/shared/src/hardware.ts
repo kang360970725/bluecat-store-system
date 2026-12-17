@@ -61,7 +61,9 @@ export type HardwareUnitUpdate = HardwarePartnerLinks & {
 };
 
 export type HardwareUnitView = HardwarePartnerLinks & {
-  weeklyMarket?: Pick<HardwareMarketRow, "reference" | "buyback" | "needsSpec">;
+  weeklyMarket?: Pick<HardwareMarketRow, "reference" | "buyback" | "needsSpec" | "retail" | "missing" | "model" | "points">;
+  pricingModel?: string | null;
+  estimatedOriginal?: number | null;
   manufacturerName?: string | null;
   supplierName?: string | null;
   id: string;
@@ -106,13 +108,22 @@ export type HardwarePartnerLinks = { manufacturerId?: string | null; supplierId?
 
 export type MarketPoint = {
   source: string; url: string; observedOn: string; amount: number;
-  kind: 'REFERENCE' | 'ASKING_MEDIAN' | 'BUYBACK'; model: string;
+  kind: 'REFERENCE' | 'ASKING_MEDIAN' | 'BUYBACK' | 'NEW'; model: string;
 };
 export type HardwareMarketRow = {
   type: HardwareType; model: string; aliases: string[]; quantity: number; needsSpec: boolean;
+  missing: string; retail: number | null;
   reference: number | null; buyback: number | null; points: MarketPoint[];
 };
 export type HardwareMarketReport = {
   asOf: string; week: string; sources: string[]; pending: string[]; rows: HardwareMarketRow[];
   weeks: string[]; freshnessDays: number;
+};
+
+export type MarketProgress = {
+  id: string; running: boolean; total: number; completed: number; current: string; count: number;
+  failed: string[]; type?: HardwareType; models: string[]; quantity: number; matched: number;
+};
+export type PricingUnit = {
+  id: string; assetNumber: string; location: string; model: string; pricingModel: string | null;
 };

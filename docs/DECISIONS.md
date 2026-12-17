@@ -225,3 +225,5 @@ This is the current business-rule register. New decisions are appended with a da
 ## Weekly hardware market references
 
 - 2026-12-17: Collect used hardware prices weekly through DATAN. Keep current market indications and tested-unit buyback quotes separate from purchase amounts, operational depreciation and manually documented observations. Never reconstruct purchase dates/prices from market quotes or depreciate market prices again.
+
+- 2026-12-17: A user can adopt the same model's fresh retail indication as an estimated original value on an individual asset without a recorded purchase price. It remains distinct from an invoice price, a secondhand price or a buyback offer. Never infer a purchase date. Preserve the imported asset name when refining the matching model.

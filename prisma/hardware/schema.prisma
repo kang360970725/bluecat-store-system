@@ -66,6 +66,9 @@ model V2HardwareUnit {
   brand                String?                  @db.VarChar(80)
   model                String                   @db.VarChar(120)
   specification        String?                  @db.VarChar(200)
+  pricingModel         String?                  @map("pricing_model") @db.VarChar(120)
+  estimatedOriginal    Decimal?                 @map("estimated_original") @db.Decimal(14, 2)
+  estimateEvidence     Json?                    @map("estimate_evidence")
   unitPrice            Decimal?                 @map("unit_price") @db.Decimal(14, 2)
   usefulLifeMonths     Int                      @map("useful_life_months")
   residualPercent      Decimal                  @map("residual_percent") @db.Decimal(5, 2)
@@ -114,6 +117,8 @@ model V2HardwareQuoteSnapshot {
   evidence String @db.Char(64)
   payload  Json
 
-  @@id([week, source])
+  revision String @default("legacy") @db.VarChar(40)
+
+  @@id([week, source, revision])
   @@map("v2_hardware_quote_snapshots")
 }

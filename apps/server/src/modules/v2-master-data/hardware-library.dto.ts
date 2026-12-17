@@ -68,3 +68,22 @@ export class HardwarePartnerDto {
   @IsOptional() @IsString() @MaxLength(400) notes?: string | null;
   @IsBoolean() active!: boolean;
 }
+
+export class MarketRunDto {
+  @IsOptional() @IsIn(hardwareTypes) type?: V2HardwareType;
+}
+
+export class PricingGroupDto {
+  @IsIn(hardwareTypes) type!: V2HardwareType;
+  @IsString() @MaxLength(450) model!: string;
+}
+
+export class PricingEditDto extends PricingGroupDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(2000) @IsString({ each: true }) @MaxLength(191, { each:true }) ids!: string[];
+  @IsString() @MaxLength(120) pricingModel!: string;
+}
+
+export class AdoptRetailDto {
+  @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.01) @Max(1000000) amount!: number;
+  @IsString() @MaxLength(450) model!: string;
+}

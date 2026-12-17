@@ -5,8 +5,8 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma, PrismaClient } from '@bluecat/hardware-prisma';
-import type { HardwareMarketReport, HardwareMarketRow, CurrentUser, HardwareLibraryResult, HardwarePartnerLinks, HardwareUnitView, StoreHardwareModelOptions } from '@bluecat/shared';
-import { hardwareBatchLimit, type CreateHardwarePurchaseDto, type HardwareListDto, type HardwarePartnerDto, type UpdateHardwareUnitDto } from './hardware-library.dto';
+import type { HardwareType, MarketProgress, HardwareMarketReport, HardwareMarketRow, CurrentUser, HardwareLibraryResult, HardwarePartnerLinks, HardwareUnitView, StoreHardwareModelOptions } from '@bluecat/shared';
+import { type AdoptRetailDto, type PricingEditDto, type PricingGroupDto, type MarketRunDto, hardwareBatchLimit, type CreateHardwarePurchaseDto, type HardwareListDto, type HardwarePartnerDto, type UpdateHardwareUnitDto } from './hardware-library.dto';
 
 import { freshnessDays, identity, marketIndex, monday, validateMarketFeed } from './hardware-market';
 
@@ -77,20 +77,127 @@ export class HardwareLibraryService implements OnModuleDestroy {
     const base = this.config.get<string>('app.bluecatBridgeBaseUrl')?.replace(/(?:\/bridge\/bluecat)?\/?$/, '');
     const token = this.config.get<string>('app.bluecatBridgeReadToken');
     if (!base || !token) throw new ServiceUnavailableException('未配置行情采集服务');
-    const response = await fetch(base + '/bridge/bluecat/v1/hardware/quotes', {
+    const response = await fetch(base + '/bridge/bluecat/v1/hardware/observations', {
       headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(20000), redirect: 'error'
     });
     if (!response.ok) throw new Error('Bridge HTTP ' + response.status);
     const today = shanghaiDate.format(new Date());
     const feed = validateMarketFeed(await response.json(), today);
     if (feed.rows.length) await this.connection().v2HardwareQuoteSnapshot.createMany({
-      data: feed.rows.map(s => ({ source: s.source, week: s.week, evidence: s.evidence, payload: s })),
+      data: feed.rows.map(s => ({ source: s.source, week: s.week, evidence: s.evidence, revision: s.capturedAt, payload: s })),
       skipDuplicates: true
     });
     this.marketSources = feed.sources;
     const week = monday(today);
     if (feed.sources.length && feed.sources.every(source => feed.rows.some(s => s.week === week && s.source === source)))
       this.checkedWeek = week;
+  }
+
+  private job?: MarketProgress;
+  private running?: Promise<void>;
+
+  progress(user: CurrentUser) {
+    this.database(user);
+    return { job: this.job ?? null };
+  }
+
+  startRun(dto: MarketRunDto, user: CurrentUser) {
+    this.database(user);
+    if (this.job?.running) return this.job;
+    if (!this.config.get('app.bluecatBridgeTaskControlToken') || !this.config.get('app.bluecatBridgeBaseUrl'))
+      throw new ServiceUnavailableException('采集任务控制尚未配置');
+    const routes: Partial<Record<HardwareType, string[]>> = {
+      CPU: ['hcit-cpu', 'smhsw-cpu'], GPU: ['hcit-gpu', 'smhsw-gpu', 'laoxianka', '5ivideo'],
+      MEMORY: ['hcit-memory'], MOTHERBOARD: ['hcit-motherboard']
+    };
+    const sources = dto.type ? routes[dto.type] : Object.values(routes).flat();
+    if (!sources?.length) throw new BadRequestException('该分类暂无自动报价来源');
+    const job: MarketProgress = { id: randomUUID(), running:true, type:dto.type, total:sources.length,
+      completed:0, current:'', count:0, failed:[], models:[], quantity:0, matched:0 };
+    this.job = job;
+    this.running = this.runSources(job, sources, user).catch(() => {
+      job.failed.push('库存匹配');
+    }).finally(() => { job.running = false; job.current = ''; });
+    return job;
+  }
+
+  private async runSources(job: MarketProgress, sources: string[], user: CurrentUser) {
+    const db = this.database(user);
+    const base = this.config.get<string>('app.bluecatBridgeBaseUrl')!.replace(/(?:\/bridge\/bluecat)?\/?$/, '');
+    const token = this.config.get<string>('app.bluecatBridgeTaskControlToken');
+    const units = await db.v2HardwareUnit.groupBy({ by:['type','model','brand','specification','pricingModel'], _count:{ _all:true } });
+    for (const source of sources) {
+      job.current = source;
+      const type = source.includes('cpu') ? 'CPU' : source.includes('memory') ? 'MEMORY' :
+        source.includes('motherboard') ? 'MOTHERBOARD' : 'GPU';
+      const group = units.filter(u => u.type === type).sort((a,b) => b._count._all-a._count._all);
+      job.models = group.slice(0,3).map(u => u.pricingModel || u.model);
+      job.quantity = group.reduce((n,u) => n + u._count._all, 0);
+      const id = randomUUID();
+      try {
+        const response = await fetch(base + '/bridge/bluecat/v1/hardware/refresh', {
+          method:'POST', body: JSON.stringify({source}), redirect:'error', signal:AbortSignal.timeout(75000),
+          headers:{Authorization:'Bearer '+token, 'Content-Type':'application/json', 'X-Operator-Id':user.id,
+            'X-Request-Id':id, 'Idempotency-Key':id}
+        });
+        if (!response.ok) throw new Error('source failed');
+        const today = shanghaiDate.format(new Date());
+        const feed = validateMarketFeed(await response.json(), today);
+        const snap = feed.rows[0];
+        if (feed.rows.length !== 1 || snap.source !== source || snap.week !== monday(today)) throw new Error('scope mismatch');
+        await db.v2HardwareQuoteSnapshot.createMany({ data:[{ source, week:snap.week, evidence:snap.evidence,
+          revision:snap.capturedAt, payload:snap }], skipDuplicates:true });
+        job.count += snap.rows.length;
+        const index = await marketIndex(db,today);
+        job.matched = units.reduce((n,u) => {
+          if (job.type && u.type !== job.type) return n;
+          const row = index.price(u);
+          return n + (row.points.some(p => sources.slice(0, job.completed+1).includes(p.source) &&
+            !job.failed.includes(p.source) && Date.parse(today)-Date.parse(p.observedOn) <= freshnessDays*dayMilliseconds) ? u._count._all : 0);
+        },0);
+      } catch { job.failed.push(source); }
+      job.completed++;
+    }
+  }
+
+  async pricingUnits(dto: PricingGroupDto, user: CurrentUser) {
+    const rows = await this.database(user).v2HardwareUnit.findMany({where:{type:dto.type}, include:includeBatch});
+    return rows.filter(r => identity(r).model === dto.model).map(r => ({ id:r.id, model:r.model, pricingModel:r.pricingModel,
+      assetNumber:r.assetCode ?? this.assetNumber(r.batch.batchNumber,r.position), location:r.batch.inventoryLocation || '未登记位置' }));
+  }
+
+  async updatePricing(dto: PricingEditDto, user: CurrentUser) {
+    const db = this.database(user);
+    const pricingModel = dto.pricingModel.trim();
+    if (pricingModel && identity({type:dto.type, model:pricingModel}).missing)
+      throw new BadRequestException('请补齐具体型号和必要规格');
+    return db.$transaction(async tx => {
+      const ids = [...new Set(dto.ids)].sort();
+      await tx.$queryRaw`SELECT id FROM v2_hardware_units WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`;
+      const rows = await tx.v2HardwareUnit.findMany({where:{id:{in:ids}}});
+      if (rows.length !== ids.length || rows.some(r=>r.type !== dto.type || identity(r).model !== dto.model))
+        throw new ConflictException('型号已变化，请刷新后重试');
+      if (rows.some(r => r.estimatedOriginal !== null && identity({...r, pricingModel:pricingModel || null}).key !== identity(r).key))
+        throw new ConflictException('已采纳估算原值，请先撤销采纳再更换匹配型号');
+      return tx.v2HardwareUnit.updateMany({ where:{id:{in:ids}}, data:{pricingModel:pricingModel || null, updatedBy:user.id} });
+    });
+  }
+
+  async adoptRetail(id: string, dto: AdoptRetailDto | null, user: CurrentUser) {
+    const db = this.database(user);
+    const unit = await db.v2HardwareUnit.findUnique({where:{id}});
+    if (!unit) throw new NotFoundException('资产不存在');
+    if (unit.unitPrice !== null) throw new ConflictException('已登记实际采购价，不能采纳估算原值');
+    const asOf = shanghaiDate.format(new Date());
+    const price = (await marketIndex(db, asOf)).price(unit);
+    if (dto && (price.model !== dto.model || price.retail === null || price.retail !== dto.amount))
+      throw new ConflictException('全新参考价已变化，请刷新后重新选择');
+    const result = await db.v2HardwareUnit.updateMany({where:{id,updatedAt:unit.updatedAt,unitPrice:null},
+      data:{updatedBy:user.id,estimatedOriginal:dto ? price.retail : null,estimateEvidence:dto ? {
+        asOf,model:price.model,operator:user.id,points:price.points.filter(p=>p.kind==='NEW' && Date.parse(asOf)-Date.parse(p.observedOn)<=freshnessDays*dayMilliseconds)
+      } : Prisma.DbNull}});
+    if (!result.count) throw new ConflictException('资产已更新，请刷新后重试');
+    return result;
   }
 
   async refreshMarket(user: CurrentUser) {
@@ -110,7 +217,7 @@ export class HardwareLibraryService implements OnModuleDestroy {
     if (!weeks.includes(week)) throw new BadRequestException('无效的报价周');
     const asOf = week === current ? today : new Date(Date.parse(week) + 6 * 86400000).toISOString().slice(0,10);
     const [index, units] = await Promise.all([marketIndex(db, asOf), db.v2HardwareUnit.groupBy({
-      by: ['type', 'brand', 'model', 'specification'], _count: { _all: true }
+      by: ['type', 'brand', 'model', 'specification','pricingModel'], _count: { _all: true }
     })]);
     const groups = new Map<string, HardwareMarketRow>();
     for (const unit of units) {
@@ -128,6 +235,7 @@ export class HardwareLibraryService implements OnModuleDestroy {
 
   async onModuleDestroy() {
     clearInterval(this.marketTimer);
+    await this.running;
     await this.syncing?.catch(() => undefined);
     await this.client?.$disconnect();
   }
@@ -186,7 +294,7 @@ export class HardwareLibraryService implements OnModuleDestroy {
     const search = query.search?.trim();
     const condition: Prisma.V2HardwareUnitWhereInput = search ? {
       OR: [
-        { brand: { contains: search } }, { model: { contains: search } },
+        { brand: { contains: search } }, { model: { contains: search } }, { pricingModel: { contains: search } },
         { specification: { contains: search } }, { assetCode: { contains: search } }, { serialNumber: { contains: search } },
         { manufacturer: { name: { contains: search } } }, { supplier: { name: { contains: search } } },
         { batch: { batchNumber: { contains: search } } }, { batch: { inventoryLocation: { contains: search } } }
@@ -208,8 +316,8 @@ export class HardwareLibraryService implements OnModuleDestroy {
     const total = categories.reduce((sum, group) => sum + (!query.type || group.type === query.type ? group.count : 0), 0);
     const index = await marketIndex(db, asOf);
     return { total, page: query.page, pageSize, asOf, categories, rows: rows.map(row => {
-      const { reference, buyback, needsSpec } = index.price(row);
-      return { ...this.view(row, asOf), weeklyMarket: { reference, buyback, needsSpec } };
+      const { reference, buyback, needsSpec, missing, retail, model, points } = index.price(row);
+      return { ...this.view(row, asOf), pricingModel: row.pricingModel, estimatedOriginal: row.estimatedOriginal?.toNumber() ?? null, weeklyMarket: { reference, buyback, needsSpec, missing, retail, model, points } };
     }) };
   }
 

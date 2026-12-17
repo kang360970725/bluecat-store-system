@@ -9,7 +9,8 @@
       </div>
     </header>
 
-    <v2-hardware-market v-if="marketOpen" @close="marketOpen = false" @synced="load" />
+    <v2-hardware-sync @changed="refreshPrices" @compare="compare" />
+    <v2-hardware-market v-if="marketOpen" :revision="revision" @close="marketOpen = false" @compare="compare" @edit="pricingGroup = $event" />
     <div v-else class="library-grid">
       <nav class="types" aria-label="硬件类型">
         <h2>硬件分类</h2>
@@ -50,14 +51,15 @@
             <table class="asset-table">
               <thead>
                 <tr><th scope="col">型号 / 规格</th><th scope="col">资产编码 / 盘点位置</th>
-                  <template v-if="valuation"><th scope="col" class="number">采购单价</th><th scope="col" class="number">折旧估值</th><th scope="col" class="number">市场参考</th></template>
-                  <template v-else><th scope="col">厂商 / 供应商</th><th scope="col">采购批次 / 日期</th><th scope="col" class="number">采购单价</th></template>
+                  <template v-if="valuation"><th scope="col" class="number">采购价 / 估算原值</th><th scope="col" class="number">折旧估值</th><th scope="col" class="number">市场参考</th></template>
+                  <template v-else><th scope="col">厂商 / 供应商</th><th scope="col">采购批次 / 日期</th><th scope="col" class="number">采购价 / 估算原值</th></template>
                   <th scope="col" class="edit-unit">操作</th></tr>
               </thead>
               <tbody>
                 <tr v-for="item in result.rows" :key="item.id">
                   <th scope="row">
                     <strong>{{ [item.brand, item.model].filter(Boolean).join(' ') }}</strong>
+                    <small v-if="valuation && item.pricingModel">匹配 {{ item.pricingModel }}</small>
                     <small>{{ HARDWARE_TYPES[item.type] }}<template v-if="item.specification"> · {{ item.specification }}</template></small>
                   </th>
                   <td data-label="资产编码 / 盘点位置">
@@ -75,8 +77,21 @@
                       <small>{{ item.purchasedOn || '日期未登记' }}</small>
                     </td>
                   </template>
-                  <td data-label="采购单价" class="number">
-                    <strong v-if="item.unitPrice !== null">{{ money(item.unitPrice) }}</strong><span v-else class="missing">待补</span>
+                  <td data-label="采购价 / 估算原值" class="number">
+                    <strong v-if="item.unitPrice !== null">{{ money(item.unitPrice) }}</strong>
+                    <template v-else-if="item.estimatedOriginal != null">
+                      <strong>{{ money(item.estimatedOriginal) }}</strong><small>估算原值</small>
+                      <n-button v-if="valuation" text size="small" @click="accept(item,true)">撤销采纳</n-button>
+                    </template>
+                    <span v-else class="missing">待补</span>
+                    <template v-if="valuation && item.unitPrice == null && item.weeklyMarket?.retail != null">
+                      <small>全新参考 {{ money(item.weeklyMarket.retail) }}</small>
+                      <small v-for="p in item.weeklyMarket.points.filter(p=>p.kind==='NEW' && Date.parse(today)-Date.parse(p.observedOn)<=90*86400000)" :key="p.source">
+                        <a :href="p.url" target="_blank" rel="noopener noreferrer">{{ p.source }}</a> · {{ p.observedOn }}
+                      </small>
+                      <n-button v-if="item.estimatedOriginal !== item.weeklyMarket.retail" text type="primary" size="small"
+                        :loading="adopting===item.id" @click="accept(item)">采纳为估算原值</n-button>
+                    </template>
                   </td>
                   <template v-if="valuation">
                     <td data-label="折旧估值" class="number">
@@ -95,9 +110,16 @@
                       <template v-if="item.weeklyMarket?.reference != null">
                         <strong>{{ money(item.weeklyMarket.reference) }}</strong><small>周行情参考</small>
                       </template>
+                      <template v-if="item.weeklyMarket">
+                        <small v-for="p in item.weeklyMarket.points.filter(p=>p.kind!=='NEW' && p.kind!=='BUYBACK' && Date.parse(today)-Date.parse(p.observedOn)<=90*86400000)" :key="p.source">
+                          <a :href="p.url" target="_blank" rel="noopener noreferrer">{{ p.source }}</a> · {{ p.observedOn }}
+                        </small>
+                      </template>
                       <small v-if="item.weeklyMarket?.buyback != null">回收 {{ money(item.weeklyMarket.buyback) }}</small>
-                      <small v-if="item.weeklyMarket?.needsSpec" class="missing">显存待核</small>
+                      <small v-if="item.weeklyMarket?.missing" class="missing">{{ item.weeklyMarket.missing }}</small>
                       <small v-else-if="!item.marketReference && item.weeklyMarket?.reference == null && item.weeklyMarket?.buyback == null">暂无有效报价</small>
+                      <n-button v-if="item.weeklyMarket && (item.weeklyMarket.missing || item.pricingModel || item.weeklyMarket.reference == null)"
+                        text type="primary" size="small" @click="pricingGroup={id:item.id,type:item.type,model:item.weeklyMarket.model}">维护型号</n-button>
                     </td>
                   </template>
                   <td class="edit-unit"><n-button text type="primary" :aria-label="'编辑 ' + item.assetNumber" @click="activeUnit = item">编辑</n-button></td>
@@ -120,6 +142,7 @@
       </section>
     </div>
 
+    <v2-pricing-edit v-if="pricingGroup" :group="pricingGroup" @close="pricingGroup=null" @saved="pricingSaved" />
     <v2-hardware-partners-dialog v-if="partnersOpen" :partners="partners" :loading="partnersLoading"
       @close="partnersOpen = false" @saved="partnerSaved" />
     <v2-hardware-purchase-dialog v-if="entryMode" :batch="entryMode === 'batch'" :initial-type="selectedType" :partners="partners" :today="today"
@@ -134,9 +157,11 @@ import { useMessage } from 'naive-ui';
 import {
   HARDWARE_REFERENCE_KINDS, HARDWARE_TYPES, HARDWARE_TYPE_KEYS, type HardwareLibraryResult, type HardwarePartner, type HardwareType, type HardwareUnitView
 } from '@bluecat/shared';
+import V2HardwareSync from './V2HardwareSync.vue';
+import V2PricingEdit from './V2PricingEdit.vue';
 import V2HardwareMarket from './V2HardwareMarket.vue';
 import V2HardwarePartnersDialog from './V2HardwarePartnersDialog.vue';
-import { getHardwareLibrary, getHardwarePartners } from '@/api/v2-hardware-library';
+import { adoptRetail, getHardwareLibrary, getHardwarePartners } from '@/api/v2-hardware-library';
 import V2HardwarePurchaseDialog from './V2HardwarePurchaseDialog.vue';
 import V2HardwareUnitDialog from './V2HardwareUnitDialog.vue';
 
@@ -162,6 +187,37 @@ const icons: Record<HardwareType | 'ALL', string> = {
 };
 const valuation = ref(false);
 const marketOpen = ref(false);
+const revision = ref(0);
+const pricingGroup = ref<{type:HardwareType; model:string;id?:string}|null>(null);
+const adopting = ref('');
+function refreshPrices() {
+  revision.value++;
+  void load();
+}
+function compare(type?: HardwareType,model?:string) {
+  marketOpen.value=false;
+  valuation.value=true;
+  if(type && model){
+    selectedType.value=type;
+    searchInput.value=model.slice(0,120);
+    search();
+  } else void load();
+}
+function pricingSaved() {
+  pricingGroup.value=null;
+  messages.success('已更新报价型号');
+  refreshPrices();
+}
+async function accept(item:HardwareUnitView,undo=false){
+  if(adopting.value || !item.weeklyMarket || (!undo && item.weeklyMarket.retail==null)) return;
+  adopting.value=item.id;
+  try{
+    await adoptRetail(item.id,undo?undefined:{amount:item.weeklyMarket.retail!,model:item.weeklyMarket.model});
+    messages.success(undo?'已撤销估算原值':'已采纳为估算原值，实际采购记录未变');
+    await load();
+  }catch(e){messages.error(e instanceof Error?e.message:'采纳失败');}
+  finally{adopting.value='';}
+}
 const list = ref<HTMLElement>();
 function findBatch(batch: string) {
   selectedType.value = undefined;
@@ -250,7 +306,7 @@ function purchaseSaved(saved: { batchNumber: string; unitCount: number; replayed
 function unitSaved(updated: HardwareUnitView) {
   activeUnit.value = null;
   messages.success('硬件记录已更新');
-  if (result.value) result.value.rows = result.value.rows.map((item) => item.id === updated.id ? { ...updated, weeklyMarket: item.weeklyMarket } : item);
+  if (result.value) result.value.rows = result.value.rows.map((item) => item.id === updated.id ? { ...item, ...updated } : item);
   if (searchValue.value) void load();
 }
 
