@@ -162,48 +162,112 @@
       :show="!!dialog"
       preset="card"
       :title="heading"
-      style="--bc-modal-width: 560px"
+      :class="{ 'hardware-catalog-modal': dialog === 'catalog' }"
+      :style="{ '--bc-modal-width': dialog === 'catalog' ? '660px' : '560px' }"
       :mask-closable="false"
       :closable="!saving"
       :close-on-esc="!saving"
-      @update:show="close"
+      @update:show="requestClose"
     >
-      <form id="entry" @submit.prevent="submit">
+      <form
+        id="entry"
+        :inert="saving"
+        @submit.prevent="submit()"
+        @keydown.ctrl.enter.prevent="quickSave"
+        @keydown.meta.enter.prevent="quickSave"
+      >
         <template v-if="dialog === 'catalog'">
-          <label
-            >硬件分类 *<n-select
-              v-model:value="draft.category"
-              filterable
-              tag
-              :options="categoryOptions"
-              placeholder="选择或输入新分类后按回车"
-              @update:value="setType"
-          /></label>
-          <label v-if="draft.category && !categories.some((c) => c.name === draft.category)"
-            >对应机位类型<n-select v-model:value="draft.type" :options="types"
-          /></label>
-          <label>厂商品牌 *<n-input v-model:value="draft.brand" :maxlength="80" placeholder="填写品牌" /></label>
-          <label>具体型号 *<n-input v-model:value="draft.model" :maxlength="120" placeholder="填写完整型号" /></label>
-          <label
-            >补充说明<n-input v-model:value="draft.specification" :maxlength="200" placeholder="规格、容量、版本等"
-          /></label>
-          <label
-            >预估采购单价（元）<n-input-number
-              v-model:value="draft.estimatedPrice"
-              :min="0"
-              :precision="2"
-              :show-button="false"
-              placeholder="未填写"
-          /></label>
-          <label
-            >折旧估值（元 / 件）<n-input-number
-              v-model:value="draft.valuation"
-              :min="0"
-              :precision="2"
-              :show-button="false"
-              placeholder="未填写"
-          /></label>
-          <small v-if="editing">修改将同步至该型号下的 {{ editing.count }} 件资产，保留实际采购价。</small>
+          <section class="catalog-fields">
+            <div class="section-title">
+              <h3>型号信息</h3>
+              <small v-if="editing">已关联 {{ editing.count }} 件资产</small><small v-else>带 * 为必填项</small>
+            </div>
+            <div class="field" :class="{ wide: !creatingCategory, invalid: attempted && !!categoryError }">
+              <div class="field-head">
+                <span>硬件分类 <b>*</b></span>
+                <n-button text type="primary" attr-type="button" @click="switchCategory">{{
+                  creatingCategory ? '选择已有分类' : '＋ 新建分类'
+                }}</n-button>
+              </div>
+              <n-input
+                v-if="creatingCategory"
+                v-model:value="draft.category"
+                :maxlength="60"
+                :input-props="{ 'aria-label': '新分类名称' }"
+                placeholder="填写新分类名称"
+              />
+              <n-select
+                v-else
+                :value="draft.category || null"
+                filterable
+                :options="categoryOptions"
+                placeholder="搜索或选择分类"
+                :input-props="{ 'aria-label': '硬件分类' }"
+                @update:value="selectCategory"
+              />
+              <small v-if="attempted && categoryError" role="alert">{{ categoryError }}</small>
+            </div>
+            <label v-if="creatingCategory" class="field"
+              >对应机位类型<n-select
+                v-model:value="draft.type"
+                :options="types"
+                :disabled="!!scope || !!editing?.count"
+            /></label>
+            <label class="field" :class="{ invalid: attempted && !draft.brand.trim() }"
+              ><span>厂商品牌 <b>*</b></span
+              ><n-input
+                v-model:value="draft.brand"
+                :input-props="{ 'aria-label': '厂商品牌' }"
+                :maxlength="80"
+                placeholder="例如 华硕"
+              /><small role="alert" v-if="attempted && !draft.brand.trim()">请填写厂商品牌</small></label
+            >
+            <label class="field" :class="{ invalid: attempted && !draft.model.trim() }"
+              ><span>具体型号 <b>*</b></span
+              ><n-input
+                v-model:value="draft.model"
+                :input-props="{ 'aria-label': '具体型号' }"
+                :maxlength="120"
+                placeholder="例如 RTX 5070"
+              /><small role="alert" v-if="attempted && !draft.model.trim()">请填写具体型号</small></label
+            >
+            <label class="field wide"
+              >补充说明<n-input
+                v-model:value="draft.specification"
+                type="textarea"
+                :autosize="{ minRows: 2, maxRows: 4 }"
+                show-count
+                :maxlength="200"
+                placeholder="选填，可写容量、规格或版本，用于区分同款型号"
+            /></label>
+          </section>
+          <section class="catalog-fields prices">
+            <div class="section-title">
+              <h3>价格与估值</h3>
+              <small>选填 · 元 / 件</small>
+            </div>
+            <label v-for="field in priceFields" :key="field.key" class="field"
+              >{{ field.name }}
+              <n-input-number
+                v-model:value="draft[field.key]"
+                :input-props="{ 'aria-label': field.name, inputmode: 'decimal' }"
+                :min="0"
+                :max="999999999999"
+                :precision="2"
+                :show-button="false"
+                placeholder="未填写"
+                ><template #prefix>¥</template></n-input-number
+              >
+            </label>
+            <div class="estimate wide">
+              <span v-if="affected"
+                >同步至 <strong>{{ affected }}</strong> 件资产<span v-if="draft.valuation != null">
+                  · 估值合计 <strong>{{ money((Math.round(draft.valuation * 100) * affected) / 100) }}</strong></span
+                ></span
+              >
+              <small>按型号统一维护，保留每件资产的实际采购价。</small>
+            </div>
+          </section>
         </template>
         <template v-if="dialog === 'bind' || dialog === 'unit'">
           <label
@@ -225,9 +289,7 @@
         ></template>
         <n-alert v-if="allGroups.length" type="warning" :bordered="false">
           {{ category || '当前筛选' }}{{ search ? ' · 搜索「' + search + '」' : ''
-          }}{{ pending ? ' · 仅待绑定' : '' }} 共 {{ allGroups.length }} 组、{{
-            scope?.count
-          }}
+          }}{{ pending ? ' · 仅待绑定' : '' }} 共 {{ allGroups.length }} 组、{{ scope?.count }}
           件（包含所有页），将统一绑定到同一个型号。
           <strong v-if="alreadyBound">其中 {{ alreadyBound }} 件已有绑定，将按本次选择更新。</strong>
         </n-alert>
@@ -239,9 +301,23 @@
       </form>
       <template #footer
         ><div class="actions">
-          <n-button :disabled="saving" @click="close">取消</n-button
-          ><n-button type="primary" attr-type="submit" form="entry" :loading="saving">{{
-            scope ? '确认绑定' : '保存'
+          <small v-if="canContinue" class="shortcut"
+            >{{ savedCount ? '已连续保存 ' + savedCount + ' 条 · ' : '' }}Ctrl / ⌘ + Enter 继续</small
+          >
+          <n-button :disabled="saving" @click="requestClose">{{ savedCount ? '完成' : '取消' }}</n-button>
+          <n-button v-if="canContinue" :disabled="saving" @click="quickSave">{{
+            scope ? '绑定并下一组' : '保存并继续'
+          }}</n-button>
+          <n-button type="primary" attr-type="submit" form="entry" :loading="saving">{{
+            dialog === 'catalog'
+              ? scope
+                ? '建档并绑定'
+                : editing
+                  ? '保存修改'
+                  : '保存基础数据'
+              : scope
+                ? '确认绑定'
+                : '保存'
           }}</n-button>
         </div></template
       >
@@ -249,8 +325,8 @@
   </main>
 </template>
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
-import { NInputNumber, useMessage } from 'naive-ui';
+import { computed, nextTick, onMounted, ref } from 'vue';
+import { NInputNumber, useDialog, useMessage } from 'naive-ui';
 import { NSelect } from '@/components/Select';
 import {
   HARDWARE_TYPES,
@@ -447,8 +523,59 @@ const draft = ref<CatalogInput>({
   estimatedPrice: null,
   valuation: null
 });
+const dialogs = useDialog();
+const priceFields = [
+  { key: 'estimatedPrice', name: '预估采购单价' },
+  { key: 'valuation', name: '折旧估值' }
+] as const;
+const affected = computed(() => editing.value?.count ?? scope.value?.count ?? 0);
+const attempted = ref(false),
+  creatingCategory = ref(false);
+let original = '',
+  previousCategory = '';
+const categoryError = computed(() => {
+  const name = draft.value.category.trim();
+  if (!name) return creatingCategory.value ? '请填写新分类名称' : '请选择硬件分类';
+  if (creatingCategory.value && categories.value.some((c) => c.name.toLowerCase() === name.toLowerCase()))
+    return '该分类已存在，请选择已有分类';
+  const type = scope.value?.type ?? (editing.value?.count ? editing.value.type : null);
+  if (type && type !== draft.value.type) return '请选择对应「' + HARDWARE_TYPES[type] + '」机位类型的分类';
+  return '';
+});
+function selectCategory(name: string) {
+  draft.value.category = name;
+  setType(name);
+}
+function switchCategory() {
+  if (!creatingCategory.value) previousCategory = draft.value.category;
+  creatingCategory.value = !creatingCategory.value;
+  selectCategory(creatingCategory.value ? '' : previousCategory);
+  if (creatingCategory.value) {
+    draft.value.type =
+      scope.value?.type ??
+      editing.value?.type ??
+      categories.value.find((c) => c.name === previousCategory)?.type ??
+      'OTHER';
+    nextTick(() => document.querySelector<HTMLInputElement>('#entry input[aria-label="新分类名称"]')?.focus());
+  }
+}
+function requestClose() {
+  if (saving.value) return;
+  if (dialog.value === 'catalog' && JSON.stringify(draft.value) !== original) {
+    dialogs.warning({
+      title: '放弃未保存的修改？',
+      content: '关闭后本次填写的内容将丢失。',
+      positiveText: '放弃修改',
+      negativeText: '继续编辑',
+      onPositiveClick: close
+    });
+    return;
+  }
+  close();
+}
 function close() {
   if (saving.value) return;
+  savedCount.value = 0;
   dialog.value = null;
   scope.value = undefined;
   allGroups.value = [];
@@ -475,6 +602,9 @@ function edit(m?: CatalogItem, r?: Row) {
     valuation: m?.valuation ?? null
   };
   setType(draft.value.category);
+  original = JSON.stringify(draft.value);
+  attempted.value = false;
+  creatingCategory.value = false;
   dialog.value = 'catalog';
 }
 function startBind(r: Row, partial = false) {
@@ -494,7 +624,17 @@ function purchased(rec: { unitCount: number; batchNumber: string }) {
   message.success('已登记 ' + rec.unitCount + ' 件 · ' + rec.batchNumber);
   reset();
 }
-async function submit() {
+const savedCount = ref(0);
+const canContinue = computed(
+  () =>
+    dialog.value === 'catalog' &&
+    !editing.value &&
+    (!scope.value || rows.value.some((r) => !r.catalogId && r.id !== scope.value?.id))
+);
+function quickSave() {
+  if (canContinue.value) void submit(true);
+}
+async function submit(again = false) {
   if (saving.value) return;
   error.value = '';
   saving.value = true;
@@ -502,13 +642,66 @@ async function submit() {
     const r = scope.value,
       u = unit.value;
     if (dialog.value === 'catalog') {
-      const d = draft.value;
-      if (!d.category?.trim() || !d.brand.trim() || !d.model.trim()) throw Error('请填写硬件分类、厂商品牌和具体型号');
+      const d = { ...draft.value };
+      attempted.value = true;
+      if (categoryError.value || !d.brand.trim() || !d.model.trim()) {
+        await nextTick();
+        const field = document.querySelector<HTMLElement>('#entry .invalid');
+        field?.scrollIntoView({ block: 'nearest' });
+        field?.querySelector<HTMLElement>('input,[tabindex="0"]')?.focus();
+        return;
+      }
       if (r && r.type !== d.type) throw Error('请选择与原资产机位类型相同的分类');
       await saveCatalog(
         { ...d, ...(r ? { scope: { group: r.id, count: r.count, search: search.value } } : {}) },
         editing.value?.id
       );
+      if (again && !editing.value) {
+        message.success(r ? '已建档并绑定 ' + r.count + ' 件资产' : '已保存 ' + d.brand + ' ' + d.model);
+        const remaining = r ? rows.value.filter((row) => !row.catalogId) : [];
+        const position = remaining.findIndex((row) => row.id === r?.id);
+        const nextId = remaining[position + 1]?.id;
+        await refresh();
+        if (failure.value) {
+          saving.value = false;
+          close();
+          return;
+        }
+        if (r) {
+          const next =
+            rows.value.find((row) => !row.catalogId && row.id === nextId) ?? rows.value.find((row) => !row.catalogId);
+          if (!next) {
+            saving.value = false;
+            close();
+            return;
+          }
+          page.value = Math.floor(rows.value.indexOf(next) / 20) + 1;
+          edit(undefined, next);
+        } else {
+          draft.value = {
+            category: d.category.trim(),
+            type: d.type,
+            brand: d.brand.trim(),
+            model: '',
+            specification: '',
+            estimatedPrice: null,
+            valuation: null
+          };
+          creatingCategory.value = false;
+          attempted.value = false;
+          original = JSON.stringify(draft.value);
+        }
+        saving.value = false;
+        savedCount.value++;
+        await nextTick();
+        const input = document.querySelector<HTMLInputElement>(
+          draft.value.brand ? '#entry input[aria-label="具体型号"]' : '#entry input[aria-label="厂商品牌"]'
+        );
+        input?.focus();
+        input?.select();
+        document.querySelector('.hardware-catalog-modal .n-card-content')?.scrollTo(0, 0);
+        return;
+      }
     } else if (r) {
       if (!target.value) throw Error('请选择硬件基础数据');
       await bindUnits({
@@ -534,6 +727,8 @@ async function submit() {
     await refresh();
   } catch (e) {
     error.value = (e as Error).message || '保存失败';
+    await nextTick();
+    document.querySelector('#entry .n-alert')?.scrollIntoView({ block: 'nearest' });
   } finally {
     saving.value = false;
   }
@@ -759,6 +954,138 @@ small {
   }
   .grid > * {
     overflow-wrap: anywhere;
+  }
+}
+:global(.n-modal.n-card.hardware-catalog-modal) {
+  max-height: calc(100dvh - 32px);
+  border-radius: 18px;
+  overflow: hidden;
+}
+:global(.n-modal.n-card.hardware-catalog-modal > .n-card-content) {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+:global(.n-modal.n-card.hardware-catalog-modal > .n-card-header),
+:global(.n-modal.n-card.hardware-catalog-modal > .n-card__footer) {
+  flex: none;
+}
+:global(.n-modal.n-card.hardware-catalog-modal > .n-card__footer) {
+  padding: 16px 24px;
+  border-top: 1px solid var(--bc-border);
+}
+:global(.n-modal.hardware-catalog-modal .n-card__footer .n-button--primary-type) {
+  color: white;
+  background: var(--bc-primary);
+}
+:global(.n-modal.hardware-catalog-modal .n-card__footer .n-button--primary-type:hover) {
+  background: #1d4ed8;
+}
+.hardware-catalog-modal #entry {
+  gap: 20px;
+  padding-bottom: 4px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.catalog-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.section-title,
+.field-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.section-title,
+.wide {
+  grid-column: 1/-1;
+}
+.section-title h3 {
+  font-size: 16px;
+  margin: 0;
+  color: var(--bc-text);
+  font-weight: 650;
+}
+.section-title h3:before {
+  content: '';
+  display: inline-block;
+  width: 3px;
+  height: 14px;
+  border-radius: 3px;
+  background: var(--bc-primary);
+  vertical-align: -1px;
+  margin-right: 8px;
+}
+.catalog-fields .field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  min-width: 0;
+  color: var(--bc-text);
+  font-weight: 500;
+}
+.field b,
+.invalid small {
+  color: #b42318;
+}
+.invalid :deep(.n-input),
+.invalid :deep(.n-base-selection) {
+  outline: 1px solid #c43226;
+  border-radius: 10px;
+}
+.prices {
+  border-top: 1px solid var(--bc-border);
+  padding-top: 18px;
+}
+.estimate {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  background: #f3f7fc;
+  border-radius: 10px;
+  color: #334155;
+  font-variant-numeric: tabular-nums;
+}
+.estimate strong {
+  color: #1d4ed8;
+}
+@media (max-width: 600px) {
+  .catalog-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  :global(.n-modal.n-card.hardware-catalog-modal > .n-card-content) {
+    padding-inline: 16px;
+  }
+  :global(.n-modal.n-card.hardware-catalog-modal > .n-card-header) {
+    padding: 16px;
+  }
+  :global(.n-modal.n-card.hardware-catalog-modal > .n-card__footer) {
+    padding: 12px 16px;
+  }
+  .hardware-catalog-modal .actions {
+    gap: 8px;
+  }
+}
+.shortcut {
+  margin-right: auto;
+}
+@media (max-width: 660px) {
+  .shortcut {
+    display: none;
+  }
+}
+@media (max-width: 400px) {
+  .hardware-catalog-modal .actions:has(.shortcut) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hardware-catalog-modal .actions:has(.shortcut) .n-button:last-child {
+    grid-column: 1/-1;
   }
 }
 </style>
