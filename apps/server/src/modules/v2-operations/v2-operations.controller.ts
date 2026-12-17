@@ -385,6 +385,12 @@ export class V2OperationsController {
   ) {
     return this.usageAnalyticsService.guestReplay(storeId, at, user);
   }
+  @Get('usage-analytics-stores')
+  @RequirePermissions('performance:view')
+  usageAnalyticsStores(@CurrentUserInfo() user: CurrentUser) {
+    return this.usageAnalyticsService.storeOptions(user);
+  }
+
   @Get('usage-analytics-ranking')
   @RequirePermissions('performance:view')
   usageAnalyticsRanking(

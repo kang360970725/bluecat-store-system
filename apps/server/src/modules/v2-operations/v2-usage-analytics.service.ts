@@ -570,6 +570,20 @@ export class V2UsageAnalyticsService {
     };
   }
 
+  storeOptions(user: CurrentUser) {
+    return this.prisma.v2Store.findMany({
+      where: {
+        deletedAt: null,
+        status: { not: 'CLOSED' },
+        ...(user.roles.includes('super_admin')
+          ? {}
+          : { id: { in: user.accessibleStoreIds } })
+      },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, name: true, shortName: true, status: true }
+    });
+  }
+
   async ranking(
     start: string | undefined,
     end: string | undefined,
@@ -595,13 +609,14 @@ export class V2UsageAnalyticsService {
       },
       orderBy: { code: 'asc' }
     });
+    // Bridge summaries run the same aggregation and then drop detail fields.
+    // Reuse the full result for store switches and concurrent detail requests.
     const fetched = await this.mapLimit(stores, 2, async (store) => {
       try {
         const analytics = await this.fetchAnalytics(
           this.externalStoreId(store),
           range.start,
-          range.end,
-          true
+          range.end
         );
         const peak = analytics.hourly.reduce<TrafficPoint | null>(
           (best, item) =>
@@ -737,10 +752,9 @@ export class V2UsageAnalyticsService {
   private async fetchAnalytics(
     externalStoreId: string,
     start: string,
-    end: string,
-    summaryOnly = false
+    end: string
   ) {
-    const key = JSON.stringify([externalStoreId, start, end, summaryOnly]);
+    const key = JSON.stringify([externalStoreId, start, end]);
     const cached = this.analyticsCache.get(key);
     if (cached) {
       this.analyticsCache.delete(key);
@@ -752,7 +766,7 @@ export class V2UsageAnalyticsService {
     const pending = this.pendingAnalytics.get(key);
     if (pending) return pending;
 
-    const request = this.loadAnalytics(externalStoreId, start, end, summaryOnly)
+    const request = this.loadAnalytics(externalStoreId, start, end)
       .then((value) => {
         if (this.analyticsCache.size >= analyticsCacheLimit) {
           const oldest = this.analyticsCache.keys().next().value;
@@ -772,8 +786,7 @@ export class V2UsageAnalyticsService {
   private async loadAnalytics(
     externalStoreId: string,
     start: string,
-    end: string,
-    summaryOnly: boolean
+    end: string
   ) {
     const base = this.config
       .get<string>('app.bluecatBridgeBaseUrl')
@@ -783,8 +796,7 @@ export class V2UsageAnalyticsService {
     const query = new URLSearchParams({
       externalStoreId,
       start,
-      end,
-      ...(summaryOnly ? { summaryOnly: 'true' } : {})
+      end
     });
     const response = await fetch(
       `${base}/bridge/bluecat/v1/operations/usage-analytics?${query}`,

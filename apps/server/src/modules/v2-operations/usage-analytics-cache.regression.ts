@@ -9,6 +9,28 @@ async function run() {
   let activeStore = true;
   const prisma = {
     v2Store: {
+      findMany: async ({
+        where
+      }: {
+        where: {
+          id: { in: string[] };
+          deletedAt: null;
+          status: { not?: string };
+        };
+      }) => {
+        assert.deepEqual(where.id.in, ['store']);
+        assert.equal(where.deletedAt, null);
+        if (where.status.not) assert.equal(where.status.not, 'CLOSED');
+        return [
+          {
+            id: 'store',
+            name: '测试门店',
+            code: 'TEST',
+            shortName: null,
+            dataSource: { sourceSystem: 'X_MANAGER', externalStoreId: 'test' }
+          }
+        ];
+      },
       findFirst: async () =>
         activeStore
           ? {
@@ -317,6 +339,42 @@ async function run() {
     activeStore = false;
     await assert.rejects(night(), /闭店/);
     assert.equal(calls, 2);
+    activeStore = true;
+    assert.equal((await service.storeOptions(user)).length, 1);
+    let fullReads = 0;
+    globalThis.fetch = async (input) => {
+      fullReads++;
+      assert.equal(
+        new URL(String(input)).searchParams.has('summaryOnly'),
+        false
+      );
+      return Response.json({
+        contractVersion: '1.0',
+        hourly: [],
+        weekdayHourly: [],
+        areas: [],
+        machines: [{ machineNumber: 'A' }],
+        expectedDays: 1,
+        coverageDays: [],
+        traffic: { sessionStarts: 0 },
+        capacity: { machineCount: 1 },
+        customerSegments: {},
+        quality: { warnings: [] }
+      });
+    };
+    for (const date of ['2026-10-02', '2026-10-03']) {
+      const rank = () => service.ranking(date, date, user);
+      const detail = () => service.read('store', date, date, user);
+      if (date === '2026-10-02') await rank();
+      else await Promise.all([detail(), rank()]);
+      assert.equal((await detail()).machines[0].machineNumber, 'A');
+      assert.equal((await rank()).availableStoreCount, 1);
+    }
+    assert.equal(
+      fullReads,
+      2,
+      'one full Bridge request per period across rankings and detail'
+    );
   } finally {
     globalThis.fetch = realFetch;
     Date.now = realNow;
