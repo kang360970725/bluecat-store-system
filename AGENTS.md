@@ -42,6 +42,8 @@ This file is the repository-wide instruction source for Codex and human contribu
 ## Implementation rules
 
 - Preserve module boundaries and existing UI conventions.
+- For Web, H5 or employee mini app UI changes, first read `docs/v2-ui-foundation.md`. Identify the role, data scope, primary action and page pattern. Reuse shared themes and components, including `@/components/Select` for Web dropdowns. Check the applicable acceptance cases in section 05 and record evidence, exceptions and untested states. See `docs/ui-examples.html` for interactive examples.
+- Keep the main repository as the canonical UI guide. When the separate employee mini app is available, compare its copies with `node scripts/sync-ui-guide.mjs --check <mini-app-path>`. Review local differences before syncing with `--write`.
 - Use Prisma migrations for schema changes; do not use `db push` against production.
 - Keep API contracts, shared types, frontend behavior, permissions, and migrations aligned.
 - Add or update regression coverage for bug fixes and financial calculations.
