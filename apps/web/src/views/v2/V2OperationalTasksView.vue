@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { NBadge, NInputNumber } from 'naive-ui';
+import { NBadge, NInputNumber, NPagination } from 'naive-ui';
 import { NSelect } from '@/components/Select';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { API_BASE_URL, request } from '@/api/http';
@@ -64,7 +64,7 @@ interface Task {
   submission: string | null;
   checklist: Array<string | ChecklistItem> | null;
   reviewMode: 'REQUIRED' | 'AUTO_COMPLETE';
-  ccRecipients?: Array<{ username: string }> | null;
+  ccRecipients?: Array<{ accountId?: string; username: string }> | null;
   checklistConfirmed: boolean;
   checklistIssues: Record<string, string> | null;
   sourceIssue: {
@@ -155,13 +155,16 @@ const hasManagementFilters = computed(() => Object.values(appliedFilters.value).
 
 type Cadence = 'DAILY' | 'WEEKLY' | 'MONTHLY';
 interface Schedule {
+  targets: Array<Target & { enabled: boolean; pauseReason: string | null }>;
+  version: string;
+  storeCount: number;
   id: string;
   storeId: string;
   targetKey: string;
   description: string;
   checklist: Task['checklist'];
   reviewMode: Task['reviewMode'];
-  ccRecipients: Array<{ username: string }> | null;
+  ccRecipients: Array<{ accountId?: string; username: string }> | null;
   updatedAt: string;
   title: string;
   category?: string | null;
@@ -310,6 +313,18 @@ const due = ref('');
 const cadence = ref<'ONCE' | Cadence>('ONCE');
 const dueHours = ref<number | null>(24);
 const schedules = ref<Schedule[]>([]);
+const scheduleQuery = ref('');
+const schedulePage = ref(1);
+const matchingSchedules = computed(() => {
+  const q = scheduleQuery.value.trim().toLowerCase();
+  return schedules.value.filter(s => !q || [s.title, s.category, ...s.targets.map(t => t.storeName + ' ' + t.targetName)]
+    .some(value => value?.toLowerCase().includes(q)));
+});
+watch(scheduleQuery, () => { schedulePage.value = 1; });
+watch(matchingSchedules, rows => {
+  schedulePage.value = Math.min(schedulePage.value, Math.max(1, Math.ceil(rows.length / 20)));
+});
+const pageSchedules = computed(() => matchingSchedules.value.slice((schedulePage.value - 1) * 20, schedulePage.value * 20));
 const reminders = ref<Reminder[]>([]);
 const recurring = computed(() => cadence.value !== 'ONCE' && !sourceTask.value);
 const dispatchAttempt = ref<{ id: string; signature: string }>();
@@ -390,9 +405,12 @@ const options = computed(() => {
 });
 const targetFallbackOption = (value: string | number) =>
   targetOptions.value.find((option) => option.value === value) ?? { value, label: '原执行目标已失效，请重新选择' };
-const selectedScheduleTarget = computed({
-  get: () => selected.value[0] ?? null,
-  set: (target: string | null) => { selected.value = target ? [target] : []; }
+const selectedLabels = computed(() => {
+  const labels = new Map(targetOptions.value.map(t => [t.value, t.label]));
+  for (const t of editingSchedule.value?.targets ?? []) {
+    if (!labels.has(targetValue(t))) labels.set(targetValue(t), t.storeName + ' · ' + t.targetName + '（失效）');
+  }
+  return labels;
 });
 const dispatchTargets = computed(() =>
   visibleTargets.value.filter((target) => selected.value.includes(targetValue(target)))
@@ -424,7 +442,6 @@ const dispatchErrors = computed(() => {
     title: title.value.trim() ? '' : '请填写任务名称',
     description: description.value.trim() ? '' : '请填写整单说明',
     targets: !targetCount ? '请选择任务执行门店和岗位'
-      : editingSchedule.value && targetCount !== 1 ? '一个循环模板只能选择一个执行目标'
       : targetCount !== selected.value.length ? '部分执行目标已失效，请重新选择'
       : targetCount > 50 ? '每批最多选择 50 个执行目标' : '',
     due: !timeValue && dispatchTimeRequired.value ? '请选择派发时间或截止时间'
@@ -778,14 +795,14 @@ async function dispatch() {
     if (editingSchedule.value) {
       const schedule = editingSchedule.value;
       await request(`${base}/schedules/${encodeURIComponent(schedule.id)}`, {
-        method: 'PATCH', body: JSON.stringify({ ...payload, updatedAt: schedule.updatedAt })
+        method: 'PATCH', body: JSON.stringify({ ...payload, updatedAt: schedule.updatedAt, version: schedule.version })
       });
       feedback.value = '已保存，修改只用于后续派发';
       editingSchedule.value = undefined;
       activeSection.value = 'automation';
     } else if (isRecurring) {
       const result = await submitPublish('schedules', { ...payload, requestId: id });
-      feedback.value = `已创建 ${result.count} 个循环任务模板`;
+      feedback.value = `已创建 1 个循环模板，覆盖 ${result.count} 个执行目标`;
     } else {
       const result = await submitPublish('dispatch', { ...payload, batchId: id });
       feedback.value = `已发布 ${result.count} 项任务`;
@@ -852,7 +869,7 @@ function cancelScheduleEdit() {
 }
 
 function loadScheduleForm(schedule: Schedule, copy = false) {
-  targetCategory.value = schedule.targetKey.startsWith('group:') ? 'management' : 'positions';
+  targetCategory.value = schedule.targets.every(t => t.targetKey.startsWith('group:')) ? 'management' : 'all';
   showDispatchErrors.value = false;
   clearReferences();
   sourceTask.value = undefined;
@@ -863,9 +880,9 @@ function loadScheduleForm(schedule: Schedule, copy = false) {
   checklistDrafts.value = (schedule.checklist ?? []).map((item) =>
     typeof item === 'string' ? { id: browserUuid(), label: item, mode: 'CONFIRM' } : { ...item }
   );
-  ccUsernames.value = schedule.ccRecipients?.map(({ username }) => username) ?? [];
+  ccUsernames.value = schedule.ccRecipients?.map(({ accountId, username }) => accountId ? `id:${accountId}` : username) ?? [];
   reviewMode.value = schedule.reviewMode;
-  selected.value = [targetValue(schedule)];
+  selected.value = schedule.targets.map(targetValue);
   cadence.value = schedule.cadence;
   dueHours.value = schedule.dueHours;
   due.value = '';
@@ -874,17 +891,17 @@ function loadScheduleForm(schedule: Schedule, copy = false) {
   activeSection.value = 'dispatch';
 }
 
-function toggleSchedule(schedule: Schedule) {
+function toggleSchedule(schedule: Schedule, enabled = !schedule.enabled) {
   void run(async () => {
     await request(
       `${base}/schedules/${encodeURIComponent(schedule.id)}/enabled`,
       {
         method: 'POST',
-        body: JSON.stringify({ enabled: !schedule.enabled })
+        body: JSON.stringify({ enabled, version: schedule.version })
       }
     );
     schedules.value = await request<Schedule[]>(`${base}/schedules`);
-    feedback.value = schedule.enabled ? '已暂停循环派发' : '已恢复循环派发';
+    feedback.value = enabled ? '已恢复循环派发' : '已暂停循环派发';
   });
 }
 
@@ -893,7 +910,7 @@ function archiveSchedule(schedule: Schedule) {
     await request(
       `${base}/schedules/${encodeURIComponent(schedule.id)}/archive`,
       {
-        method: 'POST'
+        method: 'POST', body: JSON.stringify({ version: schedule.version })
       }
     );
     schedules.value = schedules.value.filter(({ id }) => id !== schedule.id);
@@ -1467,7 +1484,7 @@ onUnmounted(() => {
         <n-select
           v-if="!sourceTask"
           v-model:value="cadence"
-          :options="cadenceOptions"
+          :options="editingSchedule ? cadenceOptions.slice(1) : cadenceOptions"
           :disabled="busy"
         />
         <div class="space-y-2">
@@ -1479,30 +1496,23 @@ onUnmounted(() => {
           </n-radio-group>
         </div>
         <n-select
-          v-if="editingSchedule"
-          v-model:value="selectedScheduleTarget"
-          :options="options"
-          :fallback-option="targetFallbackOption"
-          clearable
-          filterable
-          :status="showDispatchErrors && dispatchErrors.targets ? 'error' : undefined"
-          :data-dispatch-invalid="showDispatchErrors && Boolean(dispatchErrors.targets)"
-          :placeholder="targetCategory === 'management' ? '按门店搜索管理组' : '选择一个门店岗位或管理组'"
-          :disabled="busy"
-        />
-        <n-select
-          v-else
           v-model:value="selected"
           :options="options"
           :fallback-option="targetFallbackOption"
           multiple
           filterable
-          :max-tag-count="4"
+          :max-tag-count="editingSchedule ? 1 : 4"
           :status="showDispatchErrors && dispatchErrors.targets ? 'error' : undefined"
           :data-dispatch-invalid="showDispatchErrors && Boolean(dispatchErrors.targets)"
           :placeholder="targetCategory === 'management' ? '按门店搜索并添加管理组' : '按门店或岗位搜索'"
           :disabled="busy"
         />
+        <div v-if="editingSchedule && selected.length" class="schedule-chips">
+          <button v-for="key in selected" :key="key" type="button" :disabled="busy"
+            :aria-label="'移除' + selectedLabels.get(key)" @click="selected = selected.filter(item => item !== key)">
+            {{ selectedLabels.get(key) }} ×
+          </button>
+        </div>
         <p v-if="targetCategory === 'management' && !managementTargetOptions.length">
           当前范围内没有可选的门店管理组，请先维护本店执行组。
         </p>
@@ -1565,15 +1575,14 @@ onUnmounted(() => {
           <p v-if="showDispatchErrors && dispatchErrors.dueHours" class="dispatch-field-error" role="alert">{{ dispatchErrors.dueHours }}</p>
         </section>
         <p v-if="recurring && !editingSchedule">
-          每个所选目标生成一个循环模板。每月日期不足时，安排在当月最后一天。
+          所有所选门店共用一个循环模板，按门店和岗位分别派发。每月日期不足时，安排在当月最后一天。
         </p>
         <p v-else-if="selected.length > 50">每批最多派发 50 项任务</p>
-        <p v-if="selected.length && !editingSchedule" aria-live="polite">
+        <p v-if="selected.length" aria-live="polite">
           已选 {{ selectedStoreKey.split(',').length }} 家门店、{{
             selected.length
           }}
-          个执行组， 将{{ recurring ? '创建' : '发布' }} {{ selected.length }}
-          {{ recurring ? '个循环模板' : '项任务' }}。
+          个执行组。{{ recurring ? (editingSchedule ? '保存后从下次派发生效。' : '将创建 1 个循环模板。') : `将发布 ${selected.length} 项任务。` }}
           <template v-if="ccUsernames.length"
             >提交结果时将抄送 {{ ccUsernames.length }} 人。</template
           >
@@ -1592,29 +1601,30 @@ onUnmounted(() => {
 
     <n-card
       v-show="activeSection === 'automation'"
-      title="循环模板（最近 100 项）"
+      :title="`循环模板（${schedules.length}）`"
     >
-      <p v-if="!schedules.length">暂无循环模板</p>
-      <div
-        v-for="schedule in schedules"
-        :key="schedule.id"
-        class="border-b py-3"
-      >
-        <p class="font-semibold">
-          {{ schedule.title }} ·
-          <template v-if="schedule.category"
-            >{{ schedule.category }} · </template
-          >{{ cadenceLabels[schedule.cadence] }} ·
-          {{ schedule.enabled ? '启用' : '已暂停' }}
-        </p>
-        <p>
-          {{ schedule.store.name }} · {{ schedule.targetName }} · 完成时限
-          {{ schedule.dueHours }} 小时
-        </p>
-        <p v-if="schedule.enabled">
-          下次派发：{{ time.format(new Date(schedule.nextRunAt)) }}
-        </p>
-        <p v-else-if="schedule.pauseReason">{{ schedule.pauseReason }}</p>
+      <div class="schedule-tools">
+        <n-input v-model:value="scheduleQuery" clearable placeholder="搜索任务、类型、门店或岗位" />
+        <span>共 {{ matchingSchedules.length }} 个模板</span>
+      </div>
+      <p v-if="!matchingSchedules.length">{{ schedules.length ? '未找到匹配模板' : '暂无循环模板' }}</p>
+      <div v-for="schedule in pageSchedules" :key="schedule.id" class="schedule-entry">
+        <div>
+          <strong>{{ schedule.title }}</strong>
+          <span class="schedule-state">{{ !schedule.enabled ? '已暂停' : schedule.targets.some(t => !t.enabled) ? '部分暂停' : '启用中' }}</span>
+          <p>{{ schedule.category ? schedule.category + ' · ' : '' }}{{ cadenceLabels[schedule.cadence] }} · 限时 {{ schedule.dueHours }} 小时
+            <template v-if="schedule.enabled"> · 下次派发 {{ time.format(new Date(schedule.nextRunAt)) }}</template>
+            <template v-else-if="schedule.pauseReason"> · {{ schedule.pauseReason }}</template>
+          </p>
+          <details>
+            <summary>{{ schedule.storeCount }} 家门店 · {{ schedule.targets.length }} 个执行目标 · 查看明细</summary>
+            <div class="schedule-chips">
+              <span v-for="t in schedule.targets" :key="targetValue(t)">{{ t.storeName }} · {{ t.targetName }}{{ !t.enabled ? '（' + (t.pauseReason || '已暂停') + '）' : '' }}</span>
+            </div>
+          </details>
+        </div>
+        <div class="schedule-actions">
+        <n-button v-if="schedule.enabled && schedule.targets.some(t => !t.enabled)" size="small" :disabled="busy" @click="toggleSchedule(schedule, true)">全部恢复</n-button>
         <n-button
           :disabled="busy"
           size="small"
@@ -1628,9 +1638,12 @@ onUnmounted(() => {
           <template #trigger>
             <n-button class="ml-2" size="small" :disabled="busy">移除</n-button>
           </template>
-          移除后停止后续派发，已发布的任务会保留。
+          移除该模板将停止以上 {{ schedule.storeCount }} 家门店的后续派发，已发布任务保留。
         </n-popconfirm>
+        </div>
       </div>
+      <n-pagination v-if="matchingSchedules.length > 20" v-model:page="schedulePage"
+        :item-count="matchingSchedules.length" :page-size="20" :page-slot="5" />
     </n-card>
 
     <n-alert
@@ -2301,6 +2314,21 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.schedule-entry,.schedule-tools,.schedule-actions,.schedule-chips { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.schedule-tools,.schedule-entry {justify-content:space-between;}
+.schedule-tools .n-input {max-width:360px}
+.schedule-entry {padding:16px 0;border-bottom:1px solid #e5eaf2;overflow-wrap:anywhere}
+.schedule-entry>div:first-child {flex:1 1 380px;min-width:0}
+.schedule-entry p,.schedule-tools span {color:#58677b;margin:5px 0}
+.schedule-state,.schedule-entry summary {color:#2361ab;font-size:13px}
+.schedule-state {margin-left:12px}
+.schedule-entry summary {cursor:pointer}
+.schedule-chips {margin-top:8px}
+.schedule-chips>* {background:#f1f6fc;border-radius:6px;padding:5px 10px;color:#27476c;border:1px solid #dbe7f5}
+.schedule-chips button:hover {cursor:pointer;color:#b42318;background:#fff3f2}
+.schedule-actions .n-button {margin:0}
+.schedule-entry + .n-pagination {margin-top:16px}
+
 .dispatch-schedule {
   display: grid;
   gap: 0.55rem;

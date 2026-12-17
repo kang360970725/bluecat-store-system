@@ -1,3 +1,4 @@
+import {groupSchedules,groupVersion,templateKey} from './schedule-group';
 import { chinaCsvTime, csvRow } from '../../common/csv';
 import { randomUUID } from 'node:crypto';
 import {
@@ -110,6 +111,7 @@ interface ScheduleInput extends Pick<
 }
 
 type ScheduleEdit = Omit<ScheduleInput, 'requestId' | 'firstRunAt'> & {
+  version?:string;
   updatedAt: string;
   firstRunAt?: string;
 };
@@ -1065,7 +1067,7 @@ export class V2OperationalTasksService
   async schedules(accountId: string) {
     await this.account(accountId);
     const access = await resolveScopedPermission(accountId, 'operational-task:manage', this.prisma);
-    return this.prisma.v2OperationalTaskSchedule.findMany({
+    const rows=await this.prisma.v2OperationalTaskSchedule.findMany({
       where: {
         store: { deletedAt: null },
         archivedAt: null,
@@ -1074,28 +1076,10 @@ export class V2OperationalTasksService
           ...(access?.storeIds ? [{ storeId: { in: access.storeIds } }] : [])
         ]
       },
-      select: {
-        id: true,
-        category: true,
-        storeId: true,
-        targetKey: true,
-        description: true,
-        checklist: true,
-        reviewMode: true,
-        ccRecipients: true,
-        updatedAt: true,
-        title: true,
-        targetName: true,
-        cadence: true,
-        dueHours: true,
-        enabled: true,
-        nextRunAt: true,
-        pauseReason: true,
-        store: { select: { name: true } }
-      },
-      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-      take: 100
+      include:{store:{select:{name:true}}},
+      orderBy:[{createdAt:'desc'},{id:'asc'}]
     });
+    return groupSchedules(rows);
   }
 
   async createSchedule(accountId: string, input: ScheduleInput, references: ReferenceImage[] = []) {
@@ -1177,114 +1161,209 @@ export class V2OperationalTasksService
     });
   }
 
+  private async scheduleGroup(
+    tx: Prisma.TransactionClient,
+    accountId: string,
+    id: string,
+    version?: string
+  ) {
+    await this.account(accountId, tx);
+    const access = await resolveScopedPermission(
+      accountId,
+      'operational-task:manage',
+      tx
+    );
+    const scope: Prisma.V2OperationalTaskScheduleWhereInput = {
+      archivedAt: null,
+      store: { deletedAt: null },
+      OR:
+        access?.storeIds === null
+          ? undefined
+          : [
+              { createdBy: accountId },
+              ...(access?.storeIds
+                ? [{ storeId: { in: access.storeIds } }]
+                : [])
+            ]
+    };
+    const schedule = await tx.v2OperationalTaskSchedule.findFirst({
+      where: { ...scope, id }
+    });
+    if (!schedule)
+      throw new ForbiddenException('无权操作该循环模板或模板已移除');
+    const batch = { createdBy: schedule.createdBy, batchId: schedule.batchId };
+    const key = templateKey(schedule);
+    const members = (
+      await tx.v2OperationalTaskSchedule.findMany({
+        where: { ...scope, ...batch }
+      })
+    ).filter((row) => templateKey(row) === key);
+    if (
+      !members.length ||
+      (version ? version !== groupVersion(members) : members.length !== 1)
+    )
+      throw new ConflictException('循环模板已更新或刚刚派发，请刷新后再操作');
+    return { schedule, members, batch, access };
+  }
+
   async updateSchedule(accountId: string, id: string, input: ScheduleEdit) {
-    const requested = input.targets[0];
-    const title = input.title.trim();
-    const description = input.description.trim();
+    const title = input.title.trim(),
+      description = input.description.trim();
     const checklist = normalizeChecklist(input.checklist);
-    if (!title || !description || input.targets.length !== 1)
-      throw new BadRequestException('请填写任务名称、说明并选择一个执行目标');
+    const requested = new Set(input.targets.map((t) => this.targetId(t)));
+    if (
+      !title ||
+      !description ||
+      !requested.size ||
+      requested.size !== input.targets.length
+    )
+      throw new BadRequestException(
+        '请填写任务名称、说明并选择不重复的执行目标'
+      );
     return this.write(async (tx) => {
-      await this.account(accountId, tx);
-      const access = await resolveScopedPermission(accountId, 'operational-task:manage', tx);
-      const schedule = await tx.v2OperationalTaskSchedule.findFirst({
-        where: {
-          id, archivedAt: null, store: { deletedAt: null },
-          OR: access?.storeIds === null ? undefined : [
-            { createdBy: accountId },
-            ...(access?.storeIds ? [{ storeId: { in: access.storeIds } }] : [])
-          ]
-        }
-      });
-      if (!schedule) throw new ForbiddenException('无权编辑该循环模板');
+      const { schedule, members, batch, access } = await this.scheduleGroup(
+        tx,
+        accountId,
+        id,
+        input.version
+      );
       if (new Date(input.updatedAt).getTime() !== schedule.updatedAt.getTime())
         throw new ConflictException('循环模板已更新或刚刚派发，请刷新后再编辑');
-      if (requested.storeId !== schedule.storeId &&
-          !(access && (access.storeIds === null || access.storeIds.includes(requested.storeId))))
-        throw new ForbiddenException('无权将该模板移到目标门店');
-      const target = (await this.targets(undefined, tx, requested.storeId))
-        .find((option) => option.targetKey === requested.targetKey);
-      if (!target) throw new BadRequestException('循环派发目标已失效，请刷新');
-      if ((target.storeId !== schedule.storeId || target.targetKey !== schedule.targetKey) &&
-          await tx.v2OperationalTaskSchedule.findFirst({
-            where: {
-              createdBy: schedule.createdBy, batchId: schedule.batchId,
-              storeId: target.storeId, targetKey: target.targetKey, id: { not: id }
-            },
-            select: { id: true }
-          })) throw new ConflictException('同批模板已有该门店及执行组，请编辑对应模板');
       if (!input.firstRunAt && input.cadence !== schedule.cadence)
         throw new BadRequestException('调整循环周期时请指定下次派发时间');
-      const firstRunAt = input.firstRunAt ? new Date(input.firstRunAt) : schedule.firstRunAt;
+      const firstRunAt = input.firstRunAt
+        ? new Date(input.firstRunAt)
+        : schedule.firstRunAt;
       if (input.firstRunAt && !(firstRunAt.getTime() > Date.now()))
         throw new BadRequestException('下次派发时间必须晚于当前时间');
-      const ccRecipients = await this.resolveCc(tx, ccNames(input.ccUsernames), [target.storeId]);
-      const result = await tx.v2OperationalTaskSchedule.updateMany({
-        where: { id, archivedAt: null, updatedAt: schedule.updatedAt },
-        data: {
-          title, description, checklist, ccRecipients, category: input.category?.trim() || null,
-          reviewMode: input.reviewMode ?? schedule.reviewMode, cadence: input.cadence, dueHours: input.dueHours,
-          storeId: target.storeId, targetKey: target.targetKey, targetName: target.targetName,
-          ...(input.firstRunAt ? { firstRunAt, nextRunAt: firstRunAt } : {})
+      const nextRunAt = input.firstRunAt ? firstRunAt : schedule.nextRunAt;
+      const stores = [...new Set(input.targets.map((t) => t.storeId))];
+      if (
+        schedule.createdBy !== accountId &&
+        stores.some(
+          (store) =>
+            !access ||
+            (access.storeIds !== null && !access.storeIds.includes(store))
+        )
+      )
+        throw new ForbiddenException('无权调整该门店的循环模板');
+      const candidates = new Map(
+        (await this.targets(undefined, tx)).map((t) => [this.targetId(t), t])
+      );
+      const ccRecipients = await this.resolveCc(
+        tx,
+        ccNames(input.ccUsernames),
+        stores
+      );
+      const common = {
+        title,
+        description,
+        checklist,
+        ccRecipients,
+        category: input.category?.trim() || null,
+        reviewMode: input.reviewMode ?? schedule.reviewMode,
+        cadence: input.cadence,
+        dueHours: input.dueHours
+      };
+      const existing = new Map(members.map((m) => [this.targetId(m), m]));
+      const model = tx.v2OperationalTaskSchedule;
+      const removed = members.filter((m) => !requested.has(this.targetId(m)));
+      if (removed.length)
+        await model.updateMany({
+          where: { id: { in: removed.map((m) => m.id) } },
+          data: { enabled: false, archivedAt: new Date() }
+        });
+      for (const key of requested) {
+        const target = candidates.get(key);
+        if (!target)
+          throw new BadRequestException(
+            '循环派发目标已失效，请刷新后移除或重新选择'
+          );
+        const current = existing.get(key);
+        if (current) {
+          await model.updateMany({
+            where: { id: current.id },
+            data: {
+              ...common,
+              targetName: target.targetName,
+              ...(input.firstRunAt ? { firstRunAt, nextRunAt } : {})
+            }
+          });
+          continue;
         }
-      });
-      if (!result.count) throw new ConflictException('循环模板已更新，请刷新后再编辑');
-      return { nextRunAt: input.firstRunAt ? firstRunAt : schedule.nextRunAt };
+        const identity = {
+          ...batch,
+          storeId: target.storeId,
+          targetKey: target.targetKey
+        };
+        const previous = await model.findFirst({ where: identity });
+        if (previous && !previous.archivedAt)
+          throw new ConflictException(
+            '该门店及岗位在原批次已有独立模板，请先处理该模板'
+          );
+        const data = {
+          ...common,
+          ...identity,
+          targetName: target.targetName,
+          firstRunAt,
+          nextRunAt,
+          scheduledBy: accountId,
+          enabled: members.some((m) => m.enabled),
+          pauseReason: null,
+          archivedAt: null,
+          referenceImages: schedule.referenceImages ?? Prisma.DbNull
+        };
+        if (previous) await model.update({ where: { id: previous.id }, data });
+        else await model.create({ data });
+      }
+      return { nextRunAt };
     });
   }
 
-  async setScheduleEnabled(accountId: string, id: string, enabled: boolean, archive = false) {
+  async setScheduleEnabled(
+    accountId: string,
+    id: string,
+    enabled: boolean,
+    archive = false,
+    version?: string
+  ) {
     return this.write(async (tx) => {
-      await this.account(accountId, tx);
-      const access = await resolveScopedPermission(accountId, 'operational-task:manage', tx);
-      const schedule = await tx.v2OperationalTaskSchedule.findFirst({
-        where: {
-          id,
-          store: { deletedAt: null },
-          OR: access?.storeIds === null ? undefined : [
-            { createdBy: accountId },
-            ...(access?.storeIds ? [{ storeId: { in: access.storeIds } }] : [])
-          ]
-        }
-      });
-      if (!schedule) throw new ForbiddenException('无权操作该循环模板');
-      if (archive) {
-        if (!schedule.archivedAt) {
-          await tx.v2OperationalTaskSchedule.update({
-            where: { id },
-            data: { enabled: false, archivedAt: new Date() }
-          });
-        }
+      const { members } = await this.scheduleGroup(tx, accountId, id, version);
+      const where = { id: { in: members.map((m) => m.id) } };
+      if (archive || !enabled) {
+        await tx.v2OperationalTaskSchedule.updateMany({
+          where,
+          data: {
+            enabled: false,
+            ...(archive ? { archivedAt: new Date() } : { pauseReason: null })
+          }
+        });
         return { enabled: false };
       }
-      if (schedule.archivedAt) throw new BadRequestException('循环模板已移除');
-      if (schedule.enabled === enabled) return { enabled };
-      let nextRunAt = schedule.nextRunAt;
-      if (enabled) {
-        const target = (
-          await this.targets(undefined, tx, schedule.storeId)
-        ).find((item) => item.targetKey === schedule.targetKey);
-        if (!target)
-          throw new BadRequestException('门店或岗位已失效，无法恢复循环');
-        const now = Date.now();
-        while (nextRunAt.getTime() <= now) {
-          nextRunAt = nextTaskRun(
-            schedule.cadence,
-            schedule.firstRunAt,
-            nextRunAt
+      const valid = new Set(
+        (await this.targets(undefined, tx)).map((t) => this.targetId(t))
+      );
+      const now = Date.now();
+      for (const m of members) {
+        if (m.enabled) continue;
+        if (!valid.has(this.targetId(m)))
+          throw new BadRequestException(
+            '门店或岗位已失效，请先编辑移除失效目标'
           );
-        }
+        let nextRunAt = m.nextRunAt;
+        while (nextRunAt.getTime() <= now)
+          nextRunAt = nextTaskRun(m.cadence, m.firstRunAt, nextRunAt);
+        await tx.v2OperationalTaskSchedule.update({
+          where: { id: m.id },
+          data: {
+            enabled: true,
+            nextRunAt,
+            pauseReason: null,
+            scheduledBy: accountId
+          }
+        });
       }
-      await tx.v2OperationalTaskSchedule.update({
-        where: { id },
-        data: {
-          enabled,
-          nextRunAt,
-          pauseReason: null,
-          ...(enabled ? { scheduledBy: accountId } : {})
-        }
-      });
-      return { enabled };
+      return { enabled: true };
     });
   }
 

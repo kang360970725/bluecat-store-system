@@ -268,6 +268,10 @@ class ScheduleDto {
 }
 
 class ScheduleEditDto extends OmitType(ScheduleDto, ['requestId', 'firstRunAt'] as const) {
+  @IsOptional()
+  @Matches(/^[a-f0-9]{64}$/)
+  version?: string;
+
   @IsISO8601({ strict: true })
   updatedAt!: string;
 
@@ -295,7 +299,13 @@ const referenceUploadLimits = {
   limits: { fileSize: maxEvidenceFileSize, fields: 1, fieldSize: 64 * 1024 }
 };
 
-class ScheduleEnabledDto {
+class ScheduleVersionDto {
+  @IsOptional()
+  @Matches(/^[a-f0-9]{64}$/)
+  version?: string;
+}
+
+class ScheduleEnabledDto extends ScheduleVersionDto {
   @IsBoolean()
   enabled!: boolean;
 }
@@ -536,7 +546,7 @@ export class V2OperationalTasksController {
     @Param('id') id: string,
     @Body() body: ScheduleEnabledDto
   ) {
-    return this.tasks.setScheduleEnabled(user.id, id, body.enabled);
+    return this.tasks.setScheduleEnabled(user.id, id, body.enabled, false, body.version);
   }
 
   @Post('dispatch')
@@ -545,8 +555,8 @@ export class V2OperationalTasksController {
   }
 
   @Post('schedules/:id/archive')
-  archiveSchedule(@CurrentUserInfo() user: CurrentUser, @Param('id') id: string) {
-    return this.tasks.setScheduleEnabled(user.id, id, false, true);
+  archiveSchedule(@CurrentUserInfo() user: CurrentUser, @Param('id') id: string, @Body() body: ScheduleVersionDto) {
+    return this.tasks.setScheduleEnabled(user.id, id, false, true, body?.version);
   }
 
   @Post('dispatch-with-references')
