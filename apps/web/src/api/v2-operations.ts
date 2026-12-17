@@ -1,3 +1,4 @@
+import { usageRequest } from './usage-cache';
 import { request } from './http';
 export type V2OperationsOverview = {
   shiftTemplates: Array<{
@@ -556,12 +557,15 @@ export type V2UsageAnalytics = {
     warnings: string[];
   };
 };
+export const getUsageStores = () =>
+  request<Array<{id:string;name:string;shortName:string|null;status:string}>>('/v2/operations/usage-analytics-stores');
+
 export const getV2UsageAnalytics = (
   storeId: string,
   start: string,
   end: string
 ) =>
-  request<V2UsageAnalytics>(
+  usageRequest<V2UsageAnalytics>(
     `/v2/operations/stores/${storeId}/usage-analytics?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`
   );
 export type V2UsageStrategyAdvice = {
@@ -613,8 +617,9 @@ export type V2UsageAnalyticsRanking = {
   >;
 };
 export const getV2UsageAnalyticsRanking = (start: string, end: string) =>
-  request<V2UsageAnalyticsRanking>(
-    `/v2/operations/usage-analytics-ranking?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`
+  usageRequest<V2UsageAnalyticsRanking>(
+    `/v2/operations/usage-analytics-ranking?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`,
+    data => data.availableStoreCount === data.storeCount
   );
 export type V2OperationsMonthlyReport = {
   generated: boolean;
@@ -960,7 +965,7 @@ export const markV2RedemptionProductBrush = (id: string) =>
   );
 
 export const getDiningInsights = (storeId: string, start: string, end: string) =>
-  request<import('@bluecat/shared').DiningInsights>(
+  usageRequest<import('@bluecat/shared').DiningInsights>(
     `/v2/operations/stores/${encodeURIComponent(storeId)}/dining-insights?${new URLSearchParams({ start, end })}`
   );
 
@@ -970,11 +975,11 @@ export const getGuestReplay = (storeId: string, at: string) =>
   );
 
 export const getSeatInsights = (storeId:string,start:string,end:string) =>
-  request<import('@bluecat/shared').SeatInsights>(
+  usageRequest<import('@bluecat/shared').SeatInsights>(
     `/v2/operations/stores/${encodeURIComponent(storeId)}/seat-insights?${new URLSearchParams({ start, end })}`
   );
 
 export const getUsageWindow = (storeId:string,start:string,end:string,begin:string,finish:string) =>
-  request<import('@bluecat/shared').UsageWindow>(
+  usageRequest<import('@bluecat/shared').UsageWindow>(
     `/v2/operations/stores/${encodeURIComponent(storeId)}/usage-window?${new URLSearchParams({start,end,begin,finish})}`
   );

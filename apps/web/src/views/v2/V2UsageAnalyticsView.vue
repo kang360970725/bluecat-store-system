@@ -77,7 +77,7 @@
           :disabled="!!problem"
           :loading="loading"
           @click="applyPeriod"
-          >{{ dirty ? '应用周期' : '查询' }}</n-button
+          >{{ dirty ? '应用周期' : '重新查询' }}</n-button
         >
       </div>
       <small :class="{ problem: !!problem }">{{
@@ -169,7 +169,10 @@
           <n-tab-pane name="traffic" tab="客流运营">
             <div class="tab-stack">
               <n-card size="small" title="系统运营建议">
-                <div v-if="selectedStrategies.length" class="advice-grid">
+                <div v-if="rankingLoading">
+                  正在对比各门店数据，其他图表可先查看。
+                </div>
+                <div v-else-if="selectedStrategies.length" class="advice-grid">
                   <article
                     v-for="item in selectedStrategies"
                     :key="item.code"
@@ -359,7 +362,11 @@
 
               <n-card
                 size="small"
-                :title="`门店上座率排行（${ranking?.availableStoreCount ?? 0} 家）`"
+                :title="
+                  rankingLoading
+                    ? '门店上座率排行'
+                    : `门店上座率排行（${ranking?.availableStoreCount ?? 0} 家）`
+                "
               >
                 <div
                   v-if="availableRanking.length"
@@ -422,6 +429,7 @@
                     </tbody>
                   </table>
                 </div>
+                <div v-else-if="rankingLoading">正在汇总门店排行…</div>
                 <n-empty v-else description="暂无可排行的门店数据" />
               </n-card>
 
@@ -660,9 +668,12 @@ import SeatPanel from './SeatPanel.vue';
 import DiningPanel from './DiningPanel.vue';
 import { NTabPane, NTabs, NDatePicker, NTimePicker } from 'naive-ui';
 import { NSelect } from '@/components/Select';
-import { computed, onMounted, ref, watch } from 'vue';
-import { getV2MasterDataOverview } from '@/api/v2-master-data';
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { clearUsageReports } from '@/api/usage-cache';
 import {
+  getUsageStores,
+  getSeatInsights,
+  getDiningInsights,
   getUsageWindow,
   getV2UsageAnalytics,
   getV2UsageAnalyticsRanking,
@@ -695,7 +706,7 @@ const active = ref<Period>({
   finish: ''
 });
 const editor = ref<HTMLElement>();
-const windowData = ref<import('@bluecat/shared').UsageWindow>();
+const windowData = shallowRef<import('@bluecat/shared').UsageWindow>();
 const offset = (d: string, n: number) =>
   new Date(Date.parse(d) + n * 86400000).toISOString().slice(0, 10);
 const dayCount = (a: string, b: string) =>
@@ -767,15 +778,17 @@ function editPeriod() {
 }
 function applyPeriod() {
   if (problem.value) return;
+  if (!dirty.value) clearUsageReports();
   active.value = { ...draft.value };
-  void loadDashboard(true);
+  if (!storeId.value) void loadStores();
+  else void loadDashboard();
 }
 
 const stores = ref<
   Array<{ id: string; name: string; shortName?: string | null; status: string }>
 >([]);
-const analytics = ref<V2UsageAnalytics | null>(null);
-const ranking = ref<V2UsageAnalyticsRanking | null>(null);
+const analytics = shallowRef<V2UsageAnalytics | null>(null);
+const ranking = shallowRef<V2UsageAnalyticsRanking | null>(null);
 const storesLoading = ref(false),
   loading = ref(false);
 const error = ref(''),
@@ -881,14 +894,29 @@ const trafficMax = computed(() =>
 async function loadStores() {
   storesLoading.value = true;
   try {
-    stores.value = (await getV2MasterDataOverview()).stores;
+    stores.value = await getUsageStores();
     storeId.value ||= storeOptions.value[0]?.value ?? null;
+  } catch {
+    error.value = '门店列表加载失败，请重新查询';
   } finally {
     storesLoading.value = false;
   }
 }
+const rankingLoading = ref(false);
 let dashboardRequest = 0;
-async function loadDashboard(includeRanking = true) {
+async function loadRanking(requestId: number, start: string, end: string) {
+  rankingLoading.value = true;
+  try {
+    const result = await getV2UsageAnalyticsRanking(start, end);
+    if (requestId === dashboardRequest) ranking.value = result;
+  } catch {
+    if (requestId === dashboardRequest)
+      rankingError.value = '门店上座率排行暂不可用，单店客流数据不受影响。';
+  } finally {
+    if (requestId === dashboardRequest) rankingLoading.value = false;
+  }
+}
+async function loadDashboard() {
   const requestId = ++dashboardRequest;
   const { start, end, begin: from, finish: to } = active.value;
   const id = storeId.value;
@@ -897,6 +925,8 @@ async function loadDashboard(includeRanking = true) {
   windowData.value = undefined;
   error.value = '';
   rankingError.value = '';
+  ranking.value = null;
+  rankingLoading.value = false;
   loading.value = !!id;
   if (!id) return;
   if (from) {
@@ -911,39 +941,29 @@ async function loadDashboard(includeRanking = true) {
     }
     return;
   }
-  const tasks: Promise<unknown>[] = [getV2UsageAnalytics(id, start, end)];
-  if (
-    includeRanking ||
-    ranking.value?.start !== start ||
-    ranking.value?.end !== end
-  ) {
-    ranking.value = null;
-    tasks.push(getV2UsageAnalyticsRanking(start, end));
-  }
-  const results = await Promise.allSettled(tasks);
-  if (requestId !== dashboardRequest) return;
+  // The active panel reuses this in-flight request when the store overview renders.
+  if (viewTab.value === 'seats')
+    void getSeatInsights(id, start, end).catch(() => undefined);
+  if (viewTab.value === 'dining')
+    void getDiningInsights(id, start, end).catch(() => undefined);
   try {
-    const analyticsResult = results[0];
-    if (analyticsResult.status === 'rejected') throw analyticsResult.reason;
-    analytics.value = analyticsResult.value as V2UsageAnalytics;
-    selectedAreas.value = analytics.value.areas
+    const result = await getV2UsageAnalytics(id, start, end);
+    if (requestId !== dashboardRequest) return;
+    analytics.value = result;
+    selectedAreas.value = result.areas
       .filter((item) => item.machineCount > 0)
       .slice(0, 6)
       .map((item) => item.areaName);
-    if (results[1]) {
-      if (results[1].status === 'fulfilled')
-        ranking.value = results[1].value as V2UsageAnalyticsRanking;
-      else
-        rankingError.value = '门店上座率排行暂不可用，单店客流数据不受影响。';
-    }
+    if (viewTab.value === 'traffic') void loadRanking(requestId, start, end);
   } catch (caught) {
+    if (requestId !== dashboardRequest) return;
     analytics.value = null;
     error.value =
       caught instanceof Error
         ? caught.message
         : '客流运营数据暂不可用，请稍后重试。';
   } finally {
-    loading.value = false;
+    if (requestId === dashboardRequest) loading.value = false;
   }
 }
 function money(value: number) {
@@ -1033,8 +1053,22 @@ function linePoints(area: string) {
     )
     .join(' ');
 }
-watch(storeId, () => loadDashboard(false));
+watch(storeId, () => loadDashboard());
+watch(viewTab, (tab) => {
+  if (
+    tab === 'traffic' &&
+    analytics.value &&
+    !ranking.value &&
+    !rankingLoading.value
+  ) {
+    rankingError.value = '';
+    void loadRanking(dashboardRequest, active.value.start, active.value.end);
+  }
+});
 onMounted(loadStores);
+onUnmounted(() => {
+  dashboardRequest++;
+});
 </script>
 
 <style scoped>
