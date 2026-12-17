@@ -23,6 +23,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { PrismaService } from '../../database/prisma.service';
 import {
   LearningQuestionQuery,
+  LearningSettingsDto,
   SaveLearningMaterialDto,
   SaveLearningQuestionDto
 } from './learning-bank.dto';
@@ -63,8 +64,7 @@ function rethrowWriteError(error: unknown): never {
       throw new ConflictException('已有相同题干，请查看并维护原题');
     if (error.code === 'P2003')
       throw new BadRequestException('所选分类或学习资料不存在');
-    if (error.code === 'P2025')
-      throw new NotFoundException('记录不存在，或已发布而无法编辑');
+    if (error.code === 'P2025') throw new NotFoundException('记录不存在');
   }
   throw error;
 }
@@ -96,6 +96,14 @@ export class LearningBankController {
       materials,
       dailyQuestionCount: settings.dailyQuestionCount
     };
+  }
+
+  @Patch('settings')
+  updateSettings(@Body() dto: LearningSettingsDto) {
+    return this.prisma.v2LearningSettings.update({
+      where: { key: 'default' },
+      data: dto
+    });
   }
 
   @Get('questions')
@@ -182,7 +190,7 @@ export class LearningBankController {
     try {
       return code
         ? await this.prisma.v2LearningQuestion.update({
-            where: { code, status: { not: 'PUBLISHED' } },
+            where: { code },
             data
           })
         : await this.prisma.v2LearningQuestion.create({
@@ -198,7 +206,7 @@ export class LearningBankController {
     try {
       return code
         ? await this.prisma.v2LearningMaterial.update({
-            where: { code, status: { not: 'PUBLISHED' } },
+            where: { code },
             data
           })
         : await this.prisma.v2LearningMaterial.create({
