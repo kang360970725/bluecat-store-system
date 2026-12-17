@@ -18,6 +18,16 @@ export class HardwareLibraryController {
     return this.service.list(query, user);
   }
 
+  @Get('market')
+  market(@CurrentUserInfo() user: CurrentUser, @Query('week') week?: string) {
+    return this.service.market(user, week);
+  }
+
+  @Post('market/sync')
+  refreshMarket(@CurrentUserInfo() user: CurrentUser) {
+    return this.service.refreshMarket(user);
+  }
+
   @Get('partners')
   listPartners(@CurrentUserInfo() user: CurrentUser) {
     return this.service.listPartners(user);

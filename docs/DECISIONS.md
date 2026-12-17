@@ -221,3 +221,7 @@ This is the current business-rule register. New decisions are appended with a da
 多店派发按同一批次展示。循环派发按模板批次、实际派发时点和任务内容区分，不将不同周期合并。完成门店数按门店去重，店内所有执行目标都完成才计入。状态筛选定位符合条件的派发，进度保留同批次、同一授权门店范围内所有目标。复核逐项提交，连续复核只切换下一条，不自动批准。
 
 员工待办按截止时间升序排列。现场拍照仍仅使用相机。带照片或异常时提交前核对，普通确认任务可直接提交。整改必须有现场照片，设置清单时至少需要一个拍照项。所有执行、管理和审批权限沿用原规则。
+
+## Weekly hardware market references
+
+- 2026-12-17: Collect used hardware prices weekly through DATAN. Keep current market indications and tested-unit buyback quotes separate from purchase amounts, operational depreciation and manually documented observations. Never reconstruct purchase dates/prices from market quotes or depreciate market prices again.

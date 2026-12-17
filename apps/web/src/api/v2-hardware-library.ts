@@ -28,3 +28,8 @@ export const saveHardwarePartner = (input: HardwarePartnerInput, id?: string) =>
   request<HardwarePartner>(path + '/partners' + (id ? '/' + encodeURIComponent(id) : ''), {
     method: id ? 'PATCH' : 'POST', body: JSON.stringify(input)
   });
+
+export function hardwareMarket(week?: string, sync = false) {
+  const suffix = sync ? '/sync' : week ? '?week=' + encodeURIComponent(week) : '';
+  return request<import('@bluecat/shared').HardwareMarketReport>(path + '/market' + suffix, { method: sync ? 'POST' : 'GET' });
+}

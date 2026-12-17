@@ -4,12 +4,13 @@
       <h1>硬件基础配置库</h1>
       <div class="header-actions">
         <n-button secondary @click="openPartners">厂商与供应商</n-button>
-        <n-button secondary @click="entryMode = 'single'">单条录入</n-button>
-        <n-button type="primary" @click="entryMode = 'batch'"><template #icon><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg></template>批次录入</n-button>
+        <n-button secondary @click="marketOpen = false; entryMode = 'single'">单条录入</n-button>
+        <n-button type="primary" @click="marketOpen = false; entryMode = 'batch'"><template #icon><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg></template>批次录入</n-button>
       </div>
     </header>
 
-    <div class="library-grid">
+    <v2-hardware-market v-if="marketOpen" @close="marketOpen = false" @synced="load" />
+    <div v-else class="library-grid">
       <nav class="types" aria-label="硬件类型">
         <h2>硬件分类</h2>
         <button v-for="category in categories" :key="category.key" type="button" :aria-pressed="selectedType === category.key"
@@ -24,6 +25,7 @@
           <div class="switch" role="group" aria-label="展示内容">
             <button type="button" :aria-pressed="!valuation" @click="valuation = false">资产台账</button>
             <button type="button" :aria-pressed="valuation" @click="valuation = true">估值对比</button>
+            <button type="button" @click="marketOpen = true">市场行情</button>
           </div>
           <form class="inventory-search" @submit.prevent="search">
             <n-input v-model:value="searchInput" clearable placeholder="型号、编码、序列号、批次、位置、厂商或供应商" :maxlength="120"
@@ -90,7 +92,12 @@
                         <small v-if="item.marketReference.sourceUrl"><a :href="item.marketReference.sourceUrl" target="_blank" rel="noopener noreferrer">{{ item.marketReference.source }}</a></small>
                         <small v-else>{{ item.marketReference.source }}</small>
                       </template>
-                      <small v-else>暂无参考</small>
+                      <template v-if="item.weeklyMarket?.reference != null">
+                        <strong>{{ money(item.weeklyMarket.reference) }}</strong><small>周行情参考</small>
+                      </template>
+                      <small v-if="item.weeklyMarket?.buyback != null">回收 {{ money(item.weeklyMarket.buyback) }}</small>
+                      <small v-if="item.weeklyMarket?.needsSpec" class="missing">显存待核</small>
+                      <small v-else-if="!item.marketReference && item.weeklyMarket?.reference == null && item.weeklyMarket?.buyback == null">暂无有效报价</small>
                     </td>
                   </template>
                   <td class="edit-unit"><n-button text type="primary" :aria-label="'编辑 ' + item.assetNumber" @click="activeUnit = item">编辑</n-button></td>
@@ -102,7 +109,7 @@
             :description="searchValue || selectedType ? '当前筛选下没有硬件记录' : '还没有硬件记录'">
             <template #extra>
               <n-button v-if="searchValue || selectedType" secondary @click="resetFilters">清除筛选</n-button>
-              <n-button v-else secondary @click="entryMode = 'batch'">录入采购批次</n-button>
+              <n-button v-else secondary @click="marketOpen = false; entryMode = 'batch'">录入采购批次</n-button>
             </template>
           </n-empty>
         </n-spin>
@@ -127,6 +134,7 @@ import { useMessage } from 'naive-ui';
 import {
   HARDWARE_REFERENCE_KINDS, HARDWARE_TYPES, HARDWARE_TYPE_KEYS, type HardwareLibraryResult, type HardwarePartner, type HardwareType, type HardwareUnitView
 } from '@bluecat/shared';
+import V2HardwareMarket from './V2HardwareMarket.vue';
 import V2HardwarePartnersDialog from './V2HardwarePartnersDialog.vue';
 import { getHardwareLibrary, getHardwarePartners } from '@/api/v2-hardware-library';
 import V2HardwarePurchaseDialog from './V2HardwarePurchaseDialog.vue';
@@ -153,6 +161,7 @@ const icons: Record<HardwareType | 'ALL', string> = {
   OTHER: 'M5 12h1m5 0h1m5 0h1'
 };
 const valuation = ref(false);
+const marketOpen = ref(false);
 const list = ref<HTMLElement>();
 function findBatch(batch: string) {
   selectedType.value = undefined;
@@ -241,7 +250,7 @@ function purchaseSaved(saved: { batchNumber: string; unitCount: number; replayed
 function unitSaved(updated: HardwareUnitView) {
   activeUnit.value = null;
   messages.success('硬件记录已更新');
-  if (result.value) result.value.rows = result.value.rows.map((item) => item.id === updated.id ? updated : item);
+  if (result.value) result.value.rows = result.value.rows.map((item) => item.id === updated.id ? { ...updated, weeklyMarket: item.weeklyMarket } : item);
   if (searchValue.value) void load();
 }
 
@@ -301,7 +310,7 @@ button { cursor:pointer; }
 .types button[aria-pressed=true] :is(span,svg) { color:inherit; }
 .inventory { min-width:0; }
 .inventory-toolbar { padding:18px 20px 0; }
-.switch { background:#f0f4f9; border-radius:9px; padding:3px; gap:2px; color:#536881; }
+.switch { flex-wrap:wrap; background:#f0f4f9; border-radius:9px; padding:3px; gap:2px; color:#536881; }
 .switch button { padding:7px 16px; border-radius:7px; font-size:14px; }
 .switch button[aria-pressed=true] { background:white; color:#235dc6; box-shadow:0 1px 4px #213d6626; font-weight:650; }
 .inventory-search { flex:1 1 320px; max-width:460px; min-width:0; }

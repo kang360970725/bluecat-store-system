@@ -99,3 +99,5 @@ GET /bridge/bluecat/v1/operations/seat-insights accepts externalStoreId, start, 
 管理服务在校验经营查看权限和门店范围后，通过只读 Bridge 调用 `GET /bridge/bluecat/v1/operations/usage-window`。参数为 externalStoreId、start、end、begin、finish。日期包含首尾，最多 63 天。时刻为北京时间零点后的分钟数，起止不同，左闭右开，结束早于开始代表次日。
 
 契约 1.0，规则 usage-window-v1。DATAN 返回范围、来源摘要、时段内开始上机的去重账号数、逐日及逐机位聚合，不传会员标识。相同机位重叠时间取并集。管理服务核对范围和总量，使用原 usage-analytics 的机位清单补齐空闲机位，按门店、日期和时刻缓存 30 分钟。缺失来源日期时隐藏周期上座率，不以全天数据替代时段数据。
+
+Weekly hardware prices: authenticated GET /bridge/bluecat/v1/hardware/quotes (contractVersion 1.0). Read-only 13-week window of dated CNY references, asking medians and tested-unit buyback quotes. DATAN retains original evidence. Store inserts immutable hardware snapshots by Shanghai week and source, validates currency/version/dates and uses quoted dates for freshness.

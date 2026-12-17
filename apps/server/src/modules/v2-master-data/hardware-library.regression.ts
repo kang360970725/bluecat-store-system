@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@bluecat/hardware-prisma';
 import type { CurrentUser } from '@bluecat/shared';
+import { identity, monday, marketIndex, validateMarketFeed } from './hardware-market';
 import { estimateHardwareResidual, HardwareLibraryService } from './hardware-library.service';
 
 const date = (value: string) => new Date(value + 'T00:00:00Z');
@@ -14,6 +15,23 @@ assert.equal(estimateHardwareResidual(price, purchased, date('2025-02-28'), 1, f
 assert.equal(estimateHardwareResidual(price, purchased, date('2035-02-28'), 1, floor), 100);
 
 async function run() {
+  assert.equal(monday('2026-12-20'), '2026-12-14');
+  assert.equal(monday('2026-12-21'), '2026-12-21');
+  const gpu = (model: string) => identity({ type: 'GPU', model });
+  assert.equal(gpu('RTX-5060').key, gpu('GeForce RTX 5060 8GB').key);
+  assert.equal(gpu('5060 Ti').needsSpec, true);
+  assert.notEqual(gpu('5060 Ti 8GB').key, gpu('RTX5060TI/16G').key);
+  assert.notEqual(gpu('RTX4070S').key, gpu('4070').key);
+  assert.equal(identity({type:'CPU',model:'i5-13400F'}).key, identity({type:'CPU',model:'13400f'}).key);
+  assert.throws(() => validateMarketFeed({contractVersion:'0',sources:[],rows:[]},'2026-12-17'));
+  const points = [['a', 'REFERENCE', 1200], ['b', 'BUYBACK', 800], ['c', 'REFERENCE', 1100], ['a', 'REFERENCE', 300]];
+  const fixture = { v2HardwareQuoteSnapshot: { findMany: async () => points.map(([source,kind,amount]) => ({
+    week:'2026-12-14', source, payload:{source,rows:[{type:'GPU',model:'RTX 5060',observedOn:'2026-12-14',kind,amount}]}
+  })) } } as unknown as Parameters<typeof marketIndex>[0];
+  const price = (await marketIndex(fixture, '2026-12-17')).price({type:'GPU',model:'5060'});
+  assert.equal(price.reference, 1150);
+  assert.equal(price.buyback, 800);
+  assert.equal((await marketIndex(fixture, '2027-04-01')).price({type:'GPU',model:'5060'}).reference, null);
   const admin = { id: 'fixture', roles: ['super_admin'] } as CurrentUser;
   const noDatabase = new HardwareLibraryService(new ConfigService({ HARDWARE_DATABASE_URL: '' }));
   await assert.rejects(noDatabase.list({ page: 1 }, admin), /尚未配置/);

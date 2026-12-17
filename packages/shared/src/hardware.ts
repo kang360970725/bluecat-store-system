@@ -61,6 +61,7 @@ export type HardwareUnitUpdate = HardwarePartnerLinks & {
 };
 
 export type HardwareUnitView = HardwarePartnerLinks & {
+  weeklyMarket?: Pick<HardwareMarketRow, "reference" | "buyback" | "needsSpec">;
   manufacturerName?: string | null;
   supplierName?: string | null;
   id: string;
@@ -102,3 +103,16 @@ export type HardwarePartnerInput = {
 };
 export type HardwarePartner = HardwarePartnerInput & { id: string };
 export type HardwarePartnerLinks = { manufacturerId?: string | null; supplierId?: string | null };
+
+export type MarketPoint = {
+  source: string; url: string; observedOn: string; amount: number;
+  kind: 'REFERENCE' | 'ASKING_MEDIAN' | 'BUYBACK'; model: string;
+};
+export type HardwareMarketRow = {
+  type: HardwareType; model: string; aliases: string[]; quantity: number; needsSpec: boolean;
+  reference: number | null; buyback: number | null; points: MarketPoint[];
+};
+export type HardwareMarketReport = {
+  asOf: string; week: string; sources: string[]; pending: string[]; rows: HardwareMarketRow[];
+  weeks: string[]; freshnessDays: number;
+};
