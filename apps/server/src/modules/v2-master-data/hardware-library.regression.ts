@@ -22,10 +22,16 @@ async function run() {
   const writes: Record<string, unknown>[] = [];
   const tx = {
     v2HardwareCatalog: {
-      findUnique: async () => ({ id: 'model', brand: '示例品牌', model: '示例型号', specification: '', category: { type: 'GPU' } })
+      findUnique: async () => ({
+        id: 'model',
+        brand: '示例品牌',
+        model: '示例型号',
+        specification: '',
+        category: { type: 'GPU' }
+      })
     },
     v2HardwareUnit: {
-      groupBy: async () => [{ ...source, _count: { _all: 2 } }],
+      groupBy: async () => [{ ...source, _min: { id: 'first' }, _count: { _all: 2 } }],
       updateMany: async ({ data }: { data: Record<string, unknown> }) => writes.push(data)
     }
   };
@@ -36,11 +42,32 @@ async function run() {
   assert.equal(writes.length, 0);
   assert.deepEqual(await service.bind(dto, admin), { count: 2 });
   assert.deepEqual(writes[0], {
-    catalogId: 'model', brand: '示例品牌', model: '示例型号', specification: null, originalDescription: source, updatedBy: admin.id
+    catalogId: 'model',
+    brand: '示例品牌',
+    model: '示例型号',
+    specification: null,
+    originalDescription: source,
+    updatedBy: admin.id
   });
+  const across = { page: 1, catalogId: 'model', groups: ['first', 'last'], count: 1002 };
+  await assert.rejects(service.bind(across, admin), /分组已变化/);
+  tx.v2HardwareUnit.groupBy = async () =>
+    ['first', 'other', 'last'].map((id, i) => ({
+      ...source,
+      model: id,
+      _min: { id },
+      _count: { _all: i === 0 ? 1000 : 2 }
+    }));
+  await assert.rejects(service.bind({ ...across, count: 1001 }, admin), /范围已变化/);
+  assert.deepEqual(await service.bind(across, admin), { count: 1002 });
+  assert.deepEqual(
+    writes.slice(1).map((w) => (w.originalDescription as typeof source).model),
+    ['first', 'last']
+  );
+  tx.v2HardwareUnit.groupBy = async () => [{ ...source, _min: { id: 'first' }, _count: { _all: 2 } }];
   source.type = 'CPU';
   await assert.rejects(service.bind(dto, admin), /相同机位类型/);
-  assert.equal(writes.length, 1);
+  assert.equal(writes.length, 3);
   console.log('Hardware catalog binding, original descriptions and independent database access checks passed');
 }
 

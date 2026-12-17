@@ -52,6 +52,14 @@ export class BindDto extends HardwareListDto {
   @IsString({ each: true })
   @MaxLength(191, { each: true })
   ids?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(5000)
+  @IsString({ each: true })
+  @MaxLength(191, { each: true })
+  groups?: string[];
 }
 
 export class HardwarePurchaseLineDto {

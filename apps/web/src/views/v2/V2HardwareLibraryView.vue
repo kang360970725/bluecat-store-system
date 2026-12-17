@@ -43,6 +43,15 @@
         <n-checkbox v-if="!catalogMode" v-model:checked="pending" @update:checked="resetPage">仅待绑定</n-checkbox>
         <span>{{ rows.length }} 组 · {{ quantity.toLocaleString() }} 件</span>
         <n-button v-if="keyword || category || pending || search" text type="primary" @click="reset">重置</n-button>
+        <n-button
+          v-if="!catalogMode && !loading && !failure && rows.length && sameType"
+          secondary
+          type="primary"
+          :disabled="keyword.trim() !== search"
+          @click="bindAll"
+          >跨页绑定全部（{{ quantity }} 件）</n-button
+        >
+        <small v-else-if="!catalogMode && !loading && rows.length && !sameType">选择一个分类后可跨页绑定全部</small>
         <n-button v-if="!catalogMode && models.length" secondary @click="edit()">新增基础数据</n-button>
       </div>
       <n-alert v-if="failure" type="error">{{ failure }} <n-button text @click="refresh">重试</n-button></n-alert>
@@ -99,6 +108,9 @@
               >
               <n-button secondary size="small" :disabled="!selected.length" @click="startBind(r, true)"
                 >批量绑定 ({{ selected.length }})</n-button
+              >
+              <n-button v-if="r.count > 25" size="small" type="primary" secondary @click="startBind(r)"
+                >绑定本组全部 {{ r.count }} 件（跨页）</n-button
               >
               <n-pagination
                 v-if="r.count > 25"
@@ -211,8 +223,17 @@
           ><label>序列号<n-input v-model:value="serial" :maxlength="120" /></label
           ><label>备注<n-input v-model:value="notes" :maxlength="400" /></label
         ></template>
-        <p v-if="scope">
-          将绑定「{{ scope.model }}」当前匹配的 {{ ids.length || scope.count }} 件资产，保留资产编码和机位。
+        <n-alert v-if="allGroups.length" type="warning" :bordered="false">
+          {{ category || '当前筛选' }}{{ search ? ' · 搜索「' + search + '」' : ''
+          }}{{ pending ? ' · 仅待绑定' : '' }} 共 {{ allGroups.length }} 组、{{
+            scope?.count
+          }}
+          件（包含所有页），将统一绑定到同一个型号。
+          <strong v-if="alreadyBound">其中 {{ alreadyBound }} 件已有绑定，将按本次选择更新。</strong>
+        </n-alert>
+        <p v-else-if="scope">
+          将绑定「{{ scope.model }}」{{ ids.length ? '已勾选的' : '全部匹配的（含所有页）' }}
+          {{ ids.length || scope.count }} 件资产，保留资产编码和机位。
         </p>
         <n-alert v-if="error" type="error">{{ error }}</n-alert>
       </form>
@@ -294,6 +315,14 @@ const rows = computed<Row[]>(() => {
 });
 const quantity = computed(() => rows.value.reduce((sum, r) => sum + r.count, 0)),
   visible = computed(() => rows.value.slice((page.value - 1) * 20, page.value * 20));
+const sameType = computed(() => rows.value.every((r) => r.type === rows.value[0]?.type));
+const allGroups = ref<string[]>([]);
+const alreadyBound = computed(() => rows.value.reduce((n, r) => n + (r.catalogId ? r.count : 0), 0));
+function bindAll() {
+  if (!sameType.value || !rows.value.length) return;
+  allGroups.value = rows.value.map((r) => r.id);
+  startBind({ ...rows.value[0], count: quantity.value });
+}
 const expanded = ref(''),
   units = ref<HardwareUnitView[]>([]),
   selected = ref<string[]>([]),
@@ -422,6 +451,7 @@ function close() {
   if (saving.value) return;
   dialog.value = null;
   scope.value = undefined;
+  allGroups.value = [];
   unit.value = undefined;
   editing.value = undefined;
   ids.value = [];
@@ -484,7 +514,11 @@ async function submit() {
       await bindUnits({
         catalogId: target.value,
         count: ids.value.length || r.count,
-        ...(ids.value.length ? { ids: ids.value } : { group: r.id, search: search.value })
+        ...(allGroups.value.length
+          ? { groups: allGroups.value, search: search.value }
+          : ids.value.length
+            ? { ids: ids.value }
+            : { group: r.id, search: search.value })
       });
     }
     if (u) {

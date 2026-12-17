@@ -51,6 +51,7 @@ export const bindUnits = (body: {
   catalogId: string;
   count: number;
   ids?: string[];
+  groups?: string[];
   group?: string;
   search?: string;
 }) => request<{ count: number }>(path + '/bind', { method: 'PATCH', body: JSON.stringify(body) });

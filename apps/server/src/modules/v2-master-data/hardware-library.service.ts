@@ -189,17 +189,29 @@ export class HardwareLibraryService implements OnModuleDestroy {
   private async bindWith(tx: Prisma.TransactionClient, dto: BindDto, user: CurrentUser) {
     const target = await tx.v2HardwareCatalog.findUnique({ where: { id: dto.catalogId }, include: { category: true } });
     if (!target) throw new NotFoundException('请选择硬件基础数据');
-    const where = dto.ids?.length ? { id: { in: dto.ids } } : dto.group ? await this.groupFilter(tx, dto) : null;
-    if (!where) throw new BadRequestException('请选择资产');
-    const rows = await tx.v2HardwareUnit.groupBy({
+    const requested = new Set(dto.groups);
+    if ([dto.ids?.length, dto.group, requested.size].filter(Boolean).length !== 1)
+      throw new BadRequestException('请选择资产并指定唯一的绑定范围');
+    const where = requested.size
+      ? this.filter({ ...dto, type: target.category.type })
+      : dto.ids?.length
+        ? { id: { in: dto.ids } }
+        : await this.groupFilter(tx, dto);
+
+    const candidates = await tx.v2HardwareUnit.groupBy({
       by: ['catalogId', 'type', 'brand', 'model', 'specification'],
       where,
+      _min: { id: true },
       _count: { _all: true }
     });
+    // Match the representatives from the complete filtered ledger, independent of UI pagination.
+    const rows = candidates.filter((row) => !requested.size || requested.has(row._min.id!));
+    if (requested.size && rows.length !== requested.size) throw new ConflictException('分组已变化，请刷新核对');
     const count = rows.reduce((n, r) => n + r._count._all, 0);
     if (!count || count !== dto.count || (dto.ids?.length && dto.ids.length !== count))
       throw new ConflictException('资产范围已变化，请刷新核对');
-    for (const { _count, ...source } of rows) {
+    for (const { _count, _min, ...source } of rows) {
+      if (source.catalogId === target.id) continue;
       if (source.type !== target.category.type) throw new ConflictException('请选择相同机位类型的基础数据');
       await tx.v2HardwareUnit.updateMany({
         where: { AND: [where, source] },
