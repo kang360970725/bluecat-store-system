@@ -2,11 +2,38 @@
 
 Last updated: 2026-12-17
 
-## 运营任务工作台（2026-12-17，本地开发，未上线）
+## 业务学习图文与视频（2026-12-17，本地完成，待部署）
+
+- 小程序保持同一账号的列表和搜索，主动下拉刷新。详情按空行分段，支持多图预览、视频点播和纯文字回退。小程序为独立目录，已编译，未上传体验版。
+- 业务学习题库增加待补图筛选及附件编辑。见 [35 篇补图清单](learning-media-checklist.md)。沿用超级管理员维护、正式员工只读已发布资料的规则。未上传真实素材。
+- 上线需备份后执行增量迁移 `20261217180000_learning_media`，先部署服务端与管理端，再更新小程序。复用私有 MinIO，未关联或移除的附件 24 小时后按小时清理。确认反向代理允许 18 MB 视频及表单开销，微信 downloadFile 合法域名包含 API 域名。回退时恢复应用，保留新增表和对象，旧版仍可读取正文。
+- 隔离 MySQL、HTTP 与模拟对象存储验证通过，含真实 PNG、H.264 MP4、草稿隔离、移除及清理。浏览器模拟接口验证 320、390、768、1440 宽度的预览及多图顺序。生产 MinIO 和微信真机待测。
+
+## 门店 SOP 增量题库（2026-12-17，已发布）
+
+经授权，生产批次 `sop-202612-` 新增 4 类、30 篇学习摘要、60 道单选题。生产按员工端发布条件查询共 9 类、35 篇、85 题，每日仍为 5 题。原有资料及题目内容指纹未变。未修改应用、数据库结构或答题记录。
+
+- 本批从每份文件选取两个考点，保留来源文件名和章节、页码或工作表行号。未收录个人信息、奖惩金额及有歧义的时限和清机数量。2022 年线上流量制度和 2025 年美团回复模板对回复时限的描述不同，统一口径前不考核该时限。
+- 数据见 `prisma/learning/sop-202612.mjs`。运行 `node scripts/import-sop-202612.mjs` 离线校验，`--preview` 只读比对目标库。写入时仅新增，已有记录内容或状态有差异则整批中止。后续编辑、发布或归档走后台。
+- 应用与数据库备份 `.release-backups/sop-bank.1dyu2d` 校验通过。回退时仅归档该批次编码的题目和资料，保留员工历史答卷及原题库。
+
+## 员工学习与每日答题（2026-12-17，已上线）
+
+PR #25（813e2680）恢复员工学习接口及后台发布与题量设置。生产构建在硬件发布 9f1ed101 上叠加本次变更，后续发布须继续核对主分支以外的硬件功能。经授权免独立复核，应用与主库备份 .release-backups/employee-quiz.hv9zEB 校验通过。仅执行 20261215150000_add_learning_daily_attempts，主库 82 项迁移已同步。核对后发布 5 类 5 篇资料及 25 道题，每日 5 题。
+
+原有 245 项 API 保留，新增 5 项员工学习接口和 1 项题量设置。公网匿名请求 5 项员工接口均返回 401。题库、运营任务、硬件页面及服务包与构建一致。隔离 MySQL 联调覆盖小程序页面脚本、Nest 接口、题目快照、提交和周月统计。未使用真实员工账号在生产交卷，尚未完成微信真机验证。回滚应用应保留新表和已提交成绩，避免覆盖后续发布。
+
+## 设计与交互规范 v1.0（2026-12-17）
+
+[规范](v2-ui-foundation.md) 适用于 Web、H5 与独立员工小程序。新增 [离线交互样例](ui-examples.html)、PR 体验检查项与小程序文档同步脚本。仅更新开发与验收方式，存量页面按迭代逐步验收，不代表所有页面已经达标。
+
+## 运营任务工作台（2026-12-17，Web 和 API 已上线）
 
 Web 管理页按派发批次分页，右侧显示授权范围内的执行明细，支持连续复核、按检查项查看照片和整改前后对照。发布页分栏编辑，支持搜索、批量选择和增删门店。普通发布草稿按账号保存在当前标签页，刷新后需重选参考图。循环模板、补交、抄送、统计与导出沿用原入口或操作。
 
-独立 employee-mini-taro 工程已编译。员工可暂存清单、说明和照片上传凭证，带照片或异常时先核对再提交。管理人员可筛选、查看凭证、确认、打回、释放认领和申请补交。补交审核仍受总部权限和本人回避规则限制。没有数据库迁移。上线时先更新 API 和 Web，再由负责人上传小程序。浏览器及小程序逻辑使用模拟数据验证，尚未做微信真机和生产联调。
+独立 employee-mini-taro 工程已编译。员工可暂存清单、说明和照片上传凭证，带照片或异常时先核对再提交。管理人员可筛选、查看凭证、确认、打回、释放认领和申请补交。补交审核仍受总部权限和本人回避规则限制。没有数据库迁移。小程序首页按角色展示跨日班次、任务、消息、经营与学习入口，已重新编译，由负责人上传。浏览器及小程序逻辑使用模拟数据验证，尚未做微信真机和生产登录态联调。
+
+PR #24（06554eeb）经负责人授权免独立复核合并上线。发布前比对 187 个基线文件，校验应用备份 .release-backups/ops24-before.LPDl61。上线时服务包、首页和任务资源一致，匿名批次查询返回 401。后续硬件发布后复查，6 个任务源码文件仍与该提交一致，公网任务脚本保留批次与连续复核逻辑。如需回滚，须在最新生产版本上单独回退任务变更，避免覆盖后续发布。
 
 ## 客流与机位分析性能（已上线）
 
@@ -43,6 +70,9 @@ On 2026-12-08, the public application bundle had no Device Operations menu or ro
 - The hardware library uses `HARDWARE_DATABASE_URL` and an independent MySQL database, Prisma client and migration ledger. Store Center associations are held in the Store database, with hardware procurement and valuation remaining in the independent database. The hardware API reports the missing configuration when its database has not been provisioned.
 - Operational depreciation is configurable per unit and uses the Shanghai calendar date, with the calculation isolated from financial ledgers. Manually documented sale comparisons, listing prices and supplier quotes are shown separately. No automatic market feed is configured. Production uses the separately provisioned `bluecat_hardware` schema and an account restricted to its operational reads and writes. The hardware migration ledger contains one migration. The Store ledger remained at 79 and the release preserved 219 existing API methods while adding three authenticated operations. Public HTTPS assets, API health and real database connectivity were verified. No test units were written to production.
 - The checksum-verified rollback archive is `/opt/bluecat-store-system/.release-backups/hardware-library-before.OUCqI2`. Restore `server-main.js`, `web-index.html` and `env.before` to the original runtime paths, then reload `bluecat-store-server`. The separate hardware database can remain in place.
+
+- Hardware UI release (2026-12-17, deployed) separates the asset register and valuation comparison while preserving filters. Batch numbers run a cross-category keyword search. Locations reflect opening inventory, not live assignments. Copying a purchase line resets quantity to one and clears serial number and notes. The UI adds no migration beyond the partner release.
+- Hardware release 9f1ed101 includes main 06554eeb and adds manufacturer and supplier records and editable links on purchase lines and existing hardware. Applied 20261217100000_hardware_partners through the privileged operator and verified its Prisma checksum and all three hardware migrations. Verified 18,417 distinct assets, 16,385 links, 242 existing API operations and three new authenticated partner operations. Public hardware and operational task bundles matched the build. No production partner was created. Restore the previous server, web entry and hardware client from /opt/bluecat-store-system/.release-backups/hw-partners-9f1ed101.xUGtyw and reload PM2 if needed. Keep the additive hardware schema intact. Include this branch in subsequent releases until integrated into main.
 
 ## Store Center machine layout (deployed 2026-12-10)
 
@@ -157,7 +187,7 @@ On 2026-12-08, the public application bundle had no Device Operations menu or ro
 
 - The first employee learning increment adds MySQL tables for learning categories, source-linked materials, single-choice questions, and the global daily question count. The draft starter bank contains five categories, five text summaries and 25 questions from the screenshots supplied on 2026-12-15. Run `node scripts/import-learning-question-bank.mjs` to validate or add `--apply` with an explicit `DATABASE_URL` after applying the migration to import it. Re-import keeps existing content for the same code. The normalized stem hash catches exact duplicates; overlapping or conflicting standards still require editorial review. PR #17 deployed the foundation from `865dbddb` on 2026-12-15. The `20261215100000_add_v2_learning_question_bank` migration applied, bringing the Store ledger to 81. Production readback verified five categories, five draft material summaries, 25 draft questions, and the default daily count of five. The public Web entry matched the pre-release entry, all 230 previous OpenAPI operations remained, and PM2 had zero unstable restarts. The verified application, Store database, and hardware database rollback backup is `/opt/bluecat-store-system/.release-backups/learning-bank-before-33984ca9.LJyk8m`. The mini-program, daily question delivery, answer history and rankings are pending.
 - An admin-only Web entry under System Management now supports previewing, searching, creating, editing and archiving draft single-choice questions and learning materials. The answer key and source are shown to super administrators through authenticated endpoints. PR #18 deployed this feature from `5f059666` on 2026-12-15. All 81 migrations were already current. Production readback found five categories, five draft materials, and 25 draft questions. All seven new endpoints rejected anonymous requests, the 230 existing OpenAPI operations remained, the public assets matched the deployed files, and browser fixtures verified the deployed UI with simulated responses. PM2 showed no unstable restarts. The verified rollback backup is `/opt/bluecat-store-system/.release-backups/learning-admin-before-f3e023cc.3ASxXN`.
-- The employee learning candidate reorganizes the mini-program workbench, adds a searchable published-material library and creates one daily single-choice attempt per employee and Asia/Shanghai calendar day. It records the question snapshot, answers, question count, correct count and submission time, and returns personal weekly and monthly accuracy. Administrators configure daily quantity and publish/withdraw materials and questions from the Web question bank. Deployment requires `20261215150000_add_learning_daily_attempts`. Draft starter content is awaiting editorial publication. Ranking views, required learning and WeChat device acceptance are pending.
+- The employee learning candidate reorganizes the mini-program workbench, adds a searchable published-material library and creates one daily single-choice attempt per employee and Asia/Shanghai calendar day. It records the question snapshot, answers, question count, correct count and submission time, and returns personal weekly and monthly accuracy. Administrators configure daily quantity and publish/withdraw materials and questions from the Web question bank. Deployment requires `20261215150000_add_learning_daily_attempts`. Starter content was verified and published on 2026-12-17. Ranking views, required learning and WeChat device acceptance are pending.
 
 - PR #14 deployed the original-WeChat unlink API from `4b0af0cf`. The production service retained all 229 previous operations, the new route rejected unauthenticated requests, and 80 Store migrations were current. The verified application, Store database, and hardware database backup is `/opt/bluecat-store-system/.release-backups/single-wechat-before-66c60293.9SHKOx`. The rebuilt local mini-program returns to one-account operation and auto-login; the owner elected to retain the current experience build without an upload.
 
@@ -419,3 +449,13 @@ Web 门店运营下的上机分析改名，保留原路由。机位画像与建�
 ## 2026-12-16 · 客流与机位分析已发布
 
 经本次授权跳过独立复核，DATAN PR #5（7eaeae0b）先增量上线，Store PR #20（2523610e）随后发布。生产继续保留 DATAN 独有接口。新 Bridge 接口授权读取返回 70 台机位、1784 条匹配明细，匿名访问被拒绝。管理系统原 239 项 API 全部保留，新增 seat-insights，公网菜单与页面资源、匿名鉴权、PM2 和 81 个迁移状态通过。无新增迁移。应用回滚可恢复 /opt/web-data-platform/.release-backups/seat-before.bGa7hi 和 /opt/bluecat-store-system/.release-backups/seat-before.5uxmIf 中的原应用并重启服务。小程序仅完成编译，暂未上传或真机验收。实时上机接入仍暂缓。
+
+## Weekly hardware quotes (deployed 2026-12-17)
+
+DATAN 3a47e07 adds one protected read endpoint. Store includes main 813e2680 and the supplier and hardware UI branches. It reads after startup and hourly until all weekly sources arrive. Hardware migration 20261217210000_weekly_hardware_quotes applied via MySQL operator with verified Prisma checksum. No Store migration. Opening collection verified 8 source snapshots, 436 observations, 18,417 distinct assets and 16,385 machine links. Matching on production aggregates found 231 assets with valid market references and 511 with buyback offers, 735 distinct. No automatic price for 637 GPUs lacking confirmed VRAM. No live financial changes. Weekly history uses current quantities, per-source latest published date, separate medians by price kind, 90-day freshness and no imputation. Public data may lag the poll date. All 251 prior API operations preserved, 2 added and public bundles verified. Build, lint, typecheck, V2 regressions, local browser fixture and MySQL replay passed. No production employee login test. Restore server, web entry and hardware client from /opt/bluecat-store-system/.release-backups/market-before.aavPRy then reload PM2 if necessary. Preserve new tables. Branch not merged to main.
+
+## Hardware pricing workflow (live 2026-12-17)
+
+Store db83b050 and DATAN 32288a8 deployed in producer-first order. Applied only 20261217220000_hardware_quote_workflow to hardware through the privileged operator, checked Prisma checksum and five applied migrations. Preserved 253 API operations and added six protected operations. The manual job reports progress per source page; its progress lives in the current API process, while revisions and accepted estimates persist in hardware MySQL. A restart interrupts an active job. CPU, GPU, memory and motherboard pages support manual collection. Retail references are indications, not invoices. Quick maintenance affects selected pricing matches, never raw inventory descriptions. Historical quote view uses current quantities.
+
+Four DATAN parser tests, isolated MySQL adoption, undo, stale-price rejection, per-unit matching, partial failure, local fixture browser workflow, build, lint, typecheck and full V2 regressions passed. Production CPU trial returned 288 observations across two sources. All eight production snapshots matched the isolated inputs, 564 observations including 128 retail indications. 1,530 inventory units matched a fresh retail candidate, 3,891 flagged for missing details. Browser assets matched public site and unauthenticated progress was rejected. No staff session used. 18,417 existing units and 16,385 links preserved. No live adoption or spec change during verification. For rollback restore server entry, web index and hardware client from /opt/bluecat-store-system/.release-backups/flow-before.kCV0nY, restart PM2, retain data. Branch pending main integration.

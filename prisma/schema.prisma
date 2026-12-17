@@ -2852,7 +2852,25 @@ model V2LearningCategory {
   @@map("v2_learning_categories")
 }
 
+model V2LearningMedia {
+  id             String @id @db.VarChar(36)
+  materialCode   String? @map("material_code") @db.VarChar(64)
+  material       V2LearningMaterial? @relation(fields:[materialCode], references:[code], onDelete:Restrict)
+  kind           String @db.VarChar(8)
+  objectKey      String @unique @map("object_key") @db.VarChar(180)
+  checksum       String @db.Char(64)
+  caption        String @default("") @db.VarChar(160)
+  afterParagraph Int @default(0) @map("after_paragraph")
+  sortOrder      Int @default(0) @map("sort_order")
+  expiresAt      DateTime? @map("expires_at")
+
+  @@index([materialCode, sortOrder])
+  @@index([expiresAt])
+  @@map("v2_learning_media")
+}
+
 model V2LearningMaterial {
+  media V2LearningMedia[]
   code          String                  @id @db.VarChar(64)
   categoryCode  String                  @map("category_code") @db.VarChar(48)
   category      V2LearningCategory      @relation(fields: [categoryCode], references: [code], onDelete: Restrict)

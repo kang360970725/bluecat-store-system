@@ -1,5 +1,7 @@
 import { Transform, Type } from 'class-transformer';
 import {
+  ValidateNested,
+  Matches,
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
@@ -78,7 +80,28 @@ export class SaveLearningQuestionDto {
   status!: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
 }
 
+class MediaPlacement {
+  @IsString()
+  @Matches(/^[a-f0-9-]{36}$/)
+  id!: string;
+  @Trim()
+  @IsString()
+  @Length(0, 160)
+  caption!: string;
+  @IsInt()
+  @Min(0)
+  @Max(12000)
+  afterParagraph!: number;
+}
+
 export class SaveLearningMaterialDto {
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => MediaPlacement)
+  media?: MediaPlacement[];
+
   @Trim()
   @IsString()
   @Length(1, 48)

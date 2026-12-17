@@ -56,12 +56,19 @@ model V2HardwareUnit {
   id                   String                   @id @default(cuid())
   batchId              String                   @map("batch_id")
   batch                V2HardwarePurchaseBatch  @relation(fields: [batchId], references: [id])
+  manufacturerId       String?                  @map("manufacturer_id")
+  manufacturer         V2HardwarePartner?       @relation("HardwareManufacturer", fields: [manufacturerId], references: [id], onDelete: Restrict)
+  supplierId           String?                  @map("supplier_id")
+  supplier             V2HardwarePartner?       @relation("HardwareSupplier", fields: [supplierId], references: [id], onDelete: Restrict)
   position             Int
   assetCode            String?                  @unique @map("asset_code") @db.VarChar(80)
   type                 V2HardwareType
   brand                String?                  @db.VarChar(80)
   model                String                   @db.VarChar(120)
   specification        String?                  @db.VarChar(200)
+  pricingModel         String?                  @map("pricing_model") @db.VarChar(120)
+  estimatedOriginal    Decimal?                 @map("estimated_original") @db.Decimal(14, 2)
+  estimateEvidence     Json?                    @map("estimate_evidence")
   unitPrice            Decimal?                 @map("unit_price") @db.Decimal(14, 2)
   usefulLifeMonths     Int                      @map("useful_life_months")
   residualPercent      Decimal                  @map("residual_percent") @db.Decimal(5, 2)
@@ -77,5 +84,41 @@ model V2HardwareUnit {
 
   @@unique([batchId, position])
   @@index([type, batchId])
+  @@index([manufacturerId])
+  @@index([supplierId])
   @@map("v2_hardware_units")
+}
+
+enum V2HardwarePartnerRole {
+  MANUFACTURER
+  SUPPLIER
+  BOTH
+}
+
+model V2HardwarePartner {
+  id               String                 @id
+  name             String                 @unique @db.VarChar(120)
+  role             V2HardwarePartnerRole
+  contact          String?                @db.VarChar(80)
+  phone            String?                @db.VarChar(50)
+  website          String?                @db.VarChar(320)
+  notes            String?                @db.VarChar(400)
+  active           Boolean                @default(true)
+  updatedAt        DateTime               @updatedAt @map("updated_at")
+  manufacturers    V2HardwareUnit[]       @relation("HardwareManufacturer")
+  suppliers        V2HardwareUnit[]       @relation("HardwareSupplier")
+
+  @@map("v2_hardware_partners")
+}
+
+model V2HardwareQuoteSnapshot {
+  week     String @db.Char(10)
+  source   String @db.VarChar(48)
+  evidence String @db.Char(64)
+  payload  Json
+
+  revision String @default("legacy") @db.VarChar(40)
+
+  @@id([week, source, revision])
+  @@map("v2_hardware_quote_snapshots")
 }

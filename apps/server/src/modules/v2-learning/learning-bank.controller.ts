@@ -13,8 +13,19 @@ import {
   Patch,
   Post,
   Query,
+  Res,
+  UploadedFile,
+  UseInterceptors,
   UseGuards
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
+import {
+  LearningMediaService,
+  type LearningUpload,
+  mediaList,
+  expiresTomorrow
+} from './learning-media.service';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Prisma } from '@prisma/client';
 import type { CurrentUser } from '@bluecat/shared';
@@ -74,7 +85,23 @@ function rethrowWriteError(error: unknown): never {
 @UseGuards(JwtAuthGuard, LearningBankAdminGuard)
 @Controller('v2/learning-bank')
 export class LearningBankController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private mediaService: LearningMediaService
+  ) {}
+  @Post('media')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 18 * 1024 * 1024, files: 1, fields: 0 }
+    })
+  )
+  upload(@UploadedFile() file: LearningUpload) {
+    return this.mediaService.upload(file);
+  }
+  @Get('media/:id')
+  download(@Param('id') id: string, @Res() res: Response) {
+    return this.mediaService.send(id, res, true);
+  }
 
   @Get('catalog')
   async catalog() {
@@ -83,7 +110,7 @@ export class LearningBankController {
         orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }]
       }),
       this.prisma.v2LearningMaterial.findMany({
-        select: materialSummary,
+        select: { ...materialSummary, media: { select: { kind: true } } },
         orderBy: [{ categoryCode: 'asc' }, { title: 'asc' }]
       }),
       this.prisma.v2LearningSettings.findUniqueOrThrow({
@@ -152,6 +179,7 @@ export class LearningBankController {
   @Get('materials/:code')
   async material(@Param('code') code: string) {
     const material = await this.prisma.v2LearningMaterial.findUnique({
+      include: { media: mediaList },
       where: { code }
     });
     if (!material) throw new NotFoundException('学习资料不存在');
@@ -202,16 +230,58 @@ export class LearningBankController {
   }
 
   private async saveMaterial(dto: SaveLearningMaterialDto, code?: string) {
-    const data = { ...dto, sourceVersion: dto.sourceVersion || null };
+    const { media, ...fields } = dto;
+    const data = { ...fields, sourceVersion: dto.sourceVersion || null };
+    const paragraphs = dto.body.split(/\n\s*\n/).length;
+    if (
+      media &&
+      (new Set(media.map((x) => x.id)).size !== media.length ||
+        media.some((x) => x.afterParagraph > paragraphs))
+    )
+      throw new BadRequestException('请检查附件是否重复或段落位置已变动');
     try {
-      return code
-        ? await this.prisma.v2LearningMaterial.update({
-            where: { code },
-            data
-          })
-        : await this.prisma.v2LearningMaterial.create({
-            data: { ...data, code: randomUUID() }
+      return await this.prisma.$transaction(async (tx) => {
+        const row = code
+          ? await tx.v2LearningMaterial.update({ where: { code }, data })
+          : await tx.v2LearningMaterial.create({
+              data: { ...data, code: randomUUID() }
+            });
+        if (media) {
+          await tx.v2LearningMedia.updateMany({
+            where: {
+              materialCode: row.code,
+              id: { notIn: media.map((x) => x.id) }
+            },
+            data: { materialCode: null, expiresAt: expiresTomorrow() }
           });
+          for (const [sortOrder, item] of media.entries()) {
+            const { count } = await tx.v2LearningMedia.updateMany({
+              where: {
+                id: item.id,
+                OR: [
+                  { materialCode: row.code },
+                  {
+                    materialCode: null,
+                    expiresAt: { gt: new Date(Date.now() + 60000) }
+                  }
+                ]
+              },
+              data: {
+                materialCode: row.code,
+                sortOrder,
+                caption: item.caption,
+                afterParagraph: item.afterParagraph,
+                expiresAt: null
+              }
+            });
+            if (!count)
+              throw new BadRequestException(
+                '附件已过期或正在其他资料中使用，请重新上传'
+              );
+          }
+        }
+        return row;
+      });
     } catch (error) {
       rethrowWriteError(error);
     }

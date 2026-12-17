@@ -4,6 +4,7 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  Res,
   NotFoundException,
   Param,
   Post,
@@ -13,6 +14,8 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { IsArray, IsInt, IsString, Max, Min } from 'class-validator';
 import type { CurrentUser } from '@bluecat/shared';
 import { Prisma, type V2LearningDailyAttempt } from '@prisma/client';
+import type { Response } from 'express';
+import { LearningMediaService, mediaList } from './learning-media.service';
 import { randomInt } from 'node:crypto';
 import { CurrentUserInfo } from '../../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -78,7 +81,19 @@ function showAttempt(attempt: V2LearningDailyAttempt) {
 @UseGuards(JwtAuthGuard)
 @Controller('v2/employee-learning')
 export class EmployeeLearningController {
-  constructor(private readonly db: PrismaService) {}
+  constructor(
+    private readonly db: PrismaService,
+    private mediaService: LearningMediaService
+  ) {}
+  @Get('media/:id')
+  download(
+    @CurrentUserInfo() user: CurrentUser,
+    @Param('id') id: string,
+    @Res() res: Response
+  ) {
+    employeeId(user);
+    return this.mediaService.send(id, res);
+  }
 
   @Get('materials')
   async materials(@CurrentUserInfo() user: CurrentUser) {
@@ -96,7 +111,8 @@ export class EmployeeLearningController {
             code: true,
             title: true,
             sourceTitle: true,
-            sourceVersion: true
+            sourceVersion: true,
+            media: { select: { kind: true } }
           }
         }
       }
@@ -114,6 +130,7 @@ export class EmployeeLearningController {
       select: {
         title: true,
         body: true,
+        media: mediaList,
         sourceTitle: true,
         sourceVersion: true,
         category: { select: { name: true } }

@@ -12,6 +12,7 @@
         <label>期末残值率（%）<n-input-number v-model:value="residualPercent" :input-props="{ 'aria-label': '期末残值率（%）' }" :min="0" :max="100" :precision="2" :show-button="false" /></label>
         <label>备注<n-input v-model:value="notes" :input-props="{ 'aria-label': '备注' }" :maxlength="400" /></label>
       </div>
+      <v2-hardware-partner-fields :partners="partners" v-model:manufacturer-id="manufacturerId" v-model:supplier-id="supplierId" />
       <section class="reference-fields">
         <n-checkbox v-model:checked="hasReference">记录市场参考价</n-checkbox>
         <div v-if="hasReference" class="unit-grid">
@@ -36,12 +37,15 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { NInputNumber } from 'naive-ui';
-import { HARDWARE_REFERENCE_KINDS, type HardwareReferenceKind, type HardwareUnitView } from '@bluecat/shared';
+import { HARDWARE_REFERENCE_KINDS, type HardwarePartner, type HardwareReferenceKind, type HardwareUnitView } from '@bluecat/shared';
 import { NSelect } from '@/components/Select';
+import V2HardwarePartnerFields from './V2HardwarePartnerFields.vue';
 import { updateHardwareUnit } from '@/api/v2-hardware-library';
 
-const props = defineProps<{ unit: HardwareUnitView; today: string }>();
+const props = defineProps<{ unit: HardwareUnitView; today: string; partners: HardwarePartner[] }>();
 const emit = defineEmits<{ close: []; saved: [unit: HardwareUnitView] }>();
+const manufacturerId = ref(props.unit.manufacturerId ?? null);
+const supplierId = ref(props.unit.supplierId ?? null);
 const serialNumber = ref(props.unit.serialNumber ?? '');
 const notes = ref(props.unit.notes ?? '');
 const lifeMonths = ref<number | null>(props.unit.usefulLifeMonths);
@@ -73,6 +77,8 @@ async function save() {
   try {
     const updated = await updateHardwareUnit(props.unit.id, {
       serialNumber: serialNumber.value, notes: notes.value,
+      manufacturerId: manufacturerId.value !== (props.unit.manufacturerId ?? null) ? manufacturerId.value : undefined,
+      supplierId: supplierId.value !== (props.unit.supplierId ?? null) ? supplierId.value : undefined,
       usefulLifeMonths: lifeMonths.value, residualPercent: residualPercent.value,
       marketReference: hasReference.value && referenceAmount != null ? {
         amount: referenceAmount, kind: kind.value, source: source.value.trim(), observedOn: observedOn.value,

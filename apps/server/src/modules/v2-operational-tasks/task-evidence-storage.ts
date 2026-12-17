@@ -25,6 +25,8 @@ export class TaskEvidenceObjectStorage {
     image: Uint8Array,
     namespace:
       | 'task-evidence'
+      | 'learning-image'
+      | 'learning-video'
       | 'device-wallpaper'
       | 'device-announcement' = 'task-evidence'
   ): Promise<StoredTaskEvidence> {
@@ -34,7 +36,7 @@ export class TaskEvidenceObjectStorage {
       namespace,
       String(now.getUTCFullYear()),
       String(now.getUTCMonth() + 1).padStart(2, '0'),
-      `${randomUUID()}.jpg`
+      `${randomUUID()}.${namespace === 'learning-video' ? 'mp4' : 'jpg'}`
     ].join('/');
     const checksumSha256 = createHash('sha256').update(image).digest('hex');
     try {
@@ -43,7 +45,8 @@ export class TaskEvidenceObjectStorage {
           Bucket: bucket,
           Key: objectKey,
           Body: image,
-          ContentType: 'image/jpeg',
+          ContentType:
+            namespace === 'learning-video' ? 'video/mp4' : 'image/jpeg',
           ContentLength: image.byteLength,
           Metadata: { sha256: checksumSha256 }
         })
