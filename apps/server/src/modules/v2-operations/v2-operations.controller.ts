@@ -21,6 +21,7 @@ import {
   CreateV2OperatingTargetDto,
   ApplyV2ScheduleCycleDto,
   SavePersonalScheduleDto,
+  ScheduleDatesDto,
   CreateV2ScheduleAssignmentDto,
   CreateV2SchedulePeriodDto,
   UpdateV2ScheduleAssignmentDto,
@@ -157,6 +158,15 @@ export class V2OperationsController {
     @CurrentUserInfo() user: CurrentUser
   ) {
     return this.service.updateAssignment(id, dto, user);
+  }
+  @Put('schedules/:id/selected-dates')
+  @RequirePermissions('schedule:update')
+  scheduleDates(
+    @Param('id') id: string,
+    @Body() dto: ScheduleDatesDto,
+    @CurrentUserInfo() user: CurrentUser
+  ) {
+    return this.service.scheduleDates(id, dto, user);
   }
   @Put('schedules/:id/personal-rule')
   @RequirePermissions('schedule:update')

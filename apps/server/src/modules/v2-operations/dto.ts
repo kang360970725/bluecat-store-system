@@ -1,6 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ValidateNested,
   IsArray,
   IsBoolean,
   IsDateString,
@@ -78,6 +81,29 @@ export class SaveV2StoreShiftDto {
   @Type(() => Number)
   @IsInt()
   sort?: number;
+}
+
+class ScheduleDateDto {
+  @ApiProperty()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  @IsDateString({ strict: true })
+  date!: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() assignmentId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsDateString() updatedAt?: string;
+}
+
+export class ScheduleDatesDto {
+  @ApiProperty() @IsString() employeeId!: string;
+  @ApiProperty() @IsString() positionId!: string;
+  @ApiProperty() @IsBoolean() isRest!: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsString() shiftId?: string;
+  @ApiProperty({ type: [ScheduleDateDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(31)
+  @ValidateNested({ each: true })
+  @Type(() => ScheduleDateDto)
+  days!: ScheduleDateDto[];
 }
 
 export class SavePersonalScheduleDto {

@@ -264,14 +264,14 @@
           />
           <n-input v-else :value="cellEmployeeLabel" disabled />
         </n-form-item>
-        <n-form-item label="安排">
-          <n-select
-            :value="cellForm.shiftValue || null"
-            @update:value="cellForm.shiftValue = $event"
-            placeholder="请选择班次或休息"
-            :options="cellShiftOptions"
-          />
-        </n-form-item>
+        <ScheduleChoices
+          v-if="options"
+          class="cell-choices"
+          :options="options"
+          :show-positions="false"
+          :disabled="saving"
+          v-model:shift="cellForm.shiftValue"
+        />
         <n-form-item label="备注" :show-feedback="false"
           ><n-input
             v-model:value="cellForm.note"
@@ -643,6 +643,7 @@ import {
   type V2ScheduleDetail,
   type V2ScheduleOptions
 } from '@/api/v2-operations';
+import ScheduleChoices from './ScheduleChoices.vue';
 import PersonalScheduleBoard from './PersonalScheduleBoard.vue';
 import PositionScheduleBoard from './PositionScheduleBoard.vue';
 import { storeDisplayName } from '@/utils/store-display';
@@ -828,10 +829,6 @@ const shiftOptions = computed(
       value: item.id
     })) ?? []
 );
-const cellShiftOptions = computed(() => [
-  { label: '休息', value: 'REST' },
-  ...shiftOptions.value
-]);
 const employmentOptions = computed(() =>
   employments.value.map((item) => ({
     label: `${item.employee.name} · ${item.position.name}`,
@@ -1009,7 +1006,11 @@ function adjustAssignment(item: Assignment) {
   openCell(e, selectedDate.value);
   if (item.overtime && cellOpen.value) openOvertime();
 }
-function openCell(employment: Employment, date: string) {
+function openCell(
+  employment: Employment,
+  date: string,
+  selection?: { positionId: string; shiftValue: string }
+) {
   if (schedule.value?.status === 'LOCKED') return;
   const current = cellFor(employment.employee.id, date);
   if (current?.lockedAt) return;
@@ -1019,9 +1020,12 @@ function openCell(employment: Employment, date: string) {
     assignmentId: current?.id ?? '',
     employmentId: employment.id,
     employeeId: employment.employee.id,
-    positionId: current?.position.id ?? employment.position.id,
+    positionId:
+      selection?.positionId ?? current?.position.id ?? employment.position.id,
     workDate: date,
-    shiftValue: current?.isRest ? 'REST' : (current?.shift?.id ?? ''),
+    shiftValue:
+      selection?.shiftValue ??
+      (current?.isRest ? 'REST' : (current?.shift?.id ?? '')),
     note: current?.note ?? '',
     isRest: Boolean(current?.isRest)
   });
@@ -1316,6 +1320,9 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.cell-choices {
+  margin-bottom: 16px;
+}
 .schedule-error {
   color: #b42318;
   margin-bottom: 8px;

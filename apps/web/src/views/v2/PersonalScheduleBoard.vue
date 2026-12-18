@@ -54,7 +54,11 @@
             period.status === 'LOCKED' ||
             !!day.assignment?.lockedAt
           "
-          @click="emit('edit', item.job, day.date)"
+          @click="
+            period.status === 'DRAFT'
+              ? open(item, day.date)
+              : emit('edit', item.job, day.date)
+          "
         >
           <small>{{ shortDate(day.date) }}</small>
           <b>{{
@@ -90,128 +94,227 @@
       content-style="overflow-y:auto;max-height:calc(100dvh - 210px)"
     >
       <div v-if="selected" class="cycle-form">
-        <div class="templates">
+        <div class="mode" role="group" aria-label="排班方式">
           <button
-            v-for="t in templates"
-            :key="t.name"
-            :aria-pressed="preset === t.name"
+            :aria-pressed="mode === 'dates'"
             :disabled="saving"
-            @click="apply(t)"
+            @click="switchMode('dates')"
           >
-            {{ t.name }}
+            按班次
+          </button>
+          <button
+            :aria-pressed="mode === 'cycle'"
+            :disabled="saving"
+            @click="switchMode('cycle')"
+          >
+            按周期
           </button>
         </div>
-        <div class="setup">
-          <label
-            >统一设置岗位<n-select
-              :value="basePosition"
-              :options="positions"
-              :disabled="saving"
-              @update:value="setPosition"
-          /></label>
-          <label
-            >统一设置班次<n-select
-              :value="baseShift"
-              :options="shifts"
-              placeholder="选择班次"
-              :disabled="saving"
-              @update:value="setShift"
-          /></label>
-        </div>
-        <div class="row-head">
-          <strong>循环 {{ steps.length }} 天</strong>
-          <div class="inline">
-            首日从<n-select
-              class="phase"
-              v-model:value="phase"
-              :options="phases"
-              :disabled="saving"
-            />开始
-          </div>
-        </div>
-        <span class="muted">每天可单独换岗、换班或设为休息</span>
-        <div class="steps">
-          <div v-for="(step, i) in steps" :key="i" class="step">
-            <span>第 {{ i + 1 }} 天</span>
-            <n-select
-              v-if="step.shiftId !== null"
-              :value="step.positionId || null"
-              :options="positions"
-              placeholder="岗位"
-              :disabled="saving"
-              @update:value="
-                step.positionId = $event;
-                preset = '';
-              "
-            />
-            <span v-else class="muted">休息</span>
-            <n-select
-              :value="step.shiftId === null ? 'REST' : step.shiftId || null"
-              :options="shiftChoices"
-              placeholder="班次"
-              :disabled="saving"
-              @update:value="
-                step.shiftId = $event === 'REST' ? null : $event;
-                preset = '';
-              "
-            />
+        <template v-if="mode === 'dates'">
+          <ScheduleChoices
+            :options="options"
+            :disabled="saving"
+            v-model:position="datePosition"
+            v-model:shift="dateShift"
+          />
+          <div class="date-panel">
+            <div class="row-head">
+              <strong>{{ dateHeading }}</strong>
+              <span class="muted">已选 {{ chosen.size }} 天</span>
+            </div>
+            <div class="shortcuts">
+              <button
+                :disabled="saving || !anchorDate"
+                @click="selectDates('weekday')"
+              >
+                每周{{ weekdayLabel }}
+              </button>
+              <button
+                :disabled="saving || !emptyCount"
+                @click="selectDates('empty')"
+              >
+                未排的 {{ emptyCount }} 天
+              </button>
+              <button
+                :disabled="saving || !chosen.size"
+                @click="chosen.clear()"
+              >
+                清空选择
+              </button>
+            </div>
+            <div class="calendar">
+              <small v-for="w in weekdays" :key="w">{{ w }}</small>
+              <button
+                v-for="(day, i) in selected.days"
+                :key="day.date"
+                :style="
+                  i === 0 ? { gridColumnStart: weekday(day.date) + 1 } : {}
+                "
+                :disabled="saving || !!day.assignment?.lockedAt"
+                :aria-pressed="chosen.has(day.date)"
+                :aria-label="day.date + ' ' + dayLabel(day)"
+                @click="toggleDate(day.date)"
+              >
+                <b>{{ day.date.slice(8, 10) }}</b>
+                <small>{{ dayLabel(day) }}</small>
+              </button>
+            </div>
+            <p class="muted">可点选多天。蓝色日期预览新班次，后续循环不变。</p>
             <button
-              class="remove"
-              :aria-label="'移除第' + (i + 1) + '天'"
-              :disabled="steps.length === 1 || saving"
-              @click="remove(i)"
+              v-if="picked.length === 1"
+              class="expand"
+              :disabled="saving"
+              @click="openDetail"
             >
-              ×
+              单日详情、备注与加班 →
             </button>
           </div>
-        </div>
-        <div class="inline">
-          <n-button
-            secondary
-            :disabled="steps.length >= 31 || saving"
-            @click="add(false)"
-            >＋ 工作日</n-button
+        </template>
+        <template v-else>
+          <div class="templates">
+            <button
+              v-for="t in templates"
+              :key="t.name"
+              :aria-pressed="preset === t.name"
+              :disabled="saving"
+              @click="apply(t)"
+            >
+              {{ t.name }}
+            </button>
+          </div>
+          <div class="row-head">
+            <strong>{{ steps.length }} 天循环</strong>
+            <div class="inline">
+              首日从<n-select
+                class="phase"
+                v-model:value="phase"
+                :options="phases"
+                :disabled="saving"
+              />开始
+            </div>
+          </div>
+          <div
+            class="cycle-days"
+            :class="{ four: steps.length === 4 }"
+            role="group"
+            aria-label="选择循环日"
           >
-          <n-button
-            secondary
-            :disabled="steps.length >= 31 || saving"
-            @click="add(true)"
-            >＋ 休息日</n-button
-          >
-        </div>
-        <div class="preview">
-          <strong
-            >本期预览 · 上 {{ previewWork }} 天，休
-            {{ preview.length - previewWork }} 天</strong
-          >
-          <div class="strip">
-            <span
-              v-for="d in preview.slice(0, 7)"
-              :key="d.date"
-              :class="d.off ? 'off' : 'filled'"
-              ><small>{{ shortDate(d.date) }}</small
-              ><b>{{ d.name }}</b
-              ><small>{{ d.shift }}</small></span
+            <button
+              v-for="(step, i) in steps"
+              :key="i"
+              :aria-pressed="activeDay === i"
+              :disabled="saving"
+              @click="activeDay = i"
+            >
+              <small>第 {{ i + 1 }} 天</small>
+              <strong>{{
+                step.shiftId === null ? '休息' : positionName(step.positionId)
+              }}</strong>
+              <small v-if="step.shiftId !== null">{{
+                shiftName(step.shiftId)
+              }}</small>
+            </button>
+          </div>
+          <div class="row-head">
+            <strong>编辑第 {{ activeDay + 1 }} 天</strong>
+            <button
+              class="text-action"
+              :disabled="saving || steps.length === 1"
+              @click="remove(activeDay)"
+            >
+              移除这天
+            </button>
+          </div>
+          <ScheduleChoices
+            :options="options"
+            :disabled="saving"
+            :position="activeStep.positionId"
+            :shift="activeStep.shiftId ?? 'REST'"
+            @update:position="changePosition"
+            @update:shift="changeShift"
+          />
+          <div class="shortcuts cycle-actions">
+            <button
+              :disabled="saving || !activeStep.positionId"
+              @click="setPosition(activeStep.positionId)"
+            >
+              工作日同岗位
+            </button>
+            <button
+              :disabled="saving || !activeStep.shiftId"
+              @click="activeStep.shiftId && setShift(activeStep.shiftId)"
+            >
+              工作日同班次
+            </button>
+            <button
+              :disabled="saving || steps.length >= 31"
+              @click="add(false)"
+            >
+              ＋ 工作日
+            </button>
+            <button :disabled="saving || steps.length >= 31" @click="add(true)">
+              ＋ 休息日
+            </button>
+          </div>
+          <div class="preview">
+            <strong
+              >本期预览 · 上 {{ previewWork }} 天，休
+              {{ preview.length - previewWork }} 天</strong
+            >
+            <div class="strip">
+              <span
+                v-for="d in preview.slice(0, 7)"
+                :key="d.date"
+                :class="d.off ? 'off' : 'filled'"
+                ><small>{{ shortDate(d.date) }}</small
+                ><b>{{ d.name }}</b
+                ><small>{{ d.shift }}</small></span
+              >
+            </div>
+            <p>
+              从
+              {{ selected.days[0]?.date }}
+              起按天循环，跨月接着排。只更新本人的草稿，遇到后续新规则即停止。
+            </p>
+            <n-checkbox
+              v-if="manualCount"
+              v-model:checked="replaceManual"
+              :disabled="saving"
+              >覆盖本期已有的 {{ manualCount }} 天手动或批量安排</n-checkbox
             >
           </div>
-          <p>
-            从
-            {{ selected.days[0]?.date }}
-            起按天循环，跨月接着排。只更新本人的草稿，遇到后续新规则即停止。
-          </p>
-          <n-checkbox
-            v-if="manualCount"
-            v-model:checked="replaceManual"
-            :disabled="saving"
-            >覆盖本期已有的 {{ manualCount }} 天手动或批量安排</n-checkbox
-          >
-        </div>
+        </template>
       </div>
       <template #footer>
+        <div v-if="mode === 'dates'" class="result" aria-live="polite">
+          <span>{{
+            dateShift === 'REST'
+              ? '休息'
+              : positionName(datePosition) + ' · ' + shiftName(dateShift)
+          }}</span>
+          <span
+            >新增 {{ added }} 天 · 修改 {{ changed.length - added }} 天</span
+          >
+        </div>
+        <div v-else-if="selected" class="result">
+          <span>{{ selected.days[0]?.date }} 起跨月循环</span>
+          <span v-if="manualCount"
+            >{{ replaceManual ? '覆盖本期' : '保留' }}
+            {{ manualCount }} 天原安排</span
+          >
+        </div>
         <p v-if="error" role="alert" class="warning">{{ error }}</p>
         <n-space justify="end"
           ><n-button :disabled="saving" @click="visible = false">取消</n-button>
-          <n-button type="primary" :loading="saving" @click="save"
+          <n-button
+            v-if="mode === 'dates'"
+            type="primary"
+            :loading="saving"
+            :disabled="!changed.length || !dateShift || !datePosition"
+            @click="saveDates"
+            >保存 {{ changed.length }} 天</n-button
+          >
+          <n-button v-else type="primary" :loading="saving" @click="save"
             >应用个人排班</n-button
           ></n-space
         >
@@ -222,9 +325,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useMessage } from 'naive-ui';
+import ScheduleChoices from './ScheduleChoices.vue';
 import { NSelect } from '@/components/Select';
 import {
   savePersonalSchedule,
+  saveScheduleDates,
   type V2ScheduleDetail,
   type V2ScheduleOptions,
   type PersonalScheduleDay
@@ -238,7 +343,14 @@ const props = defineProps<{
   dates: string[];
   editable: boolean;
 }>();
-const emit = defineEmits<{ saved: []; edit: [job: Job, date: string] }>();
+const emit = defineEmits<{
+  saved: [];
+  edit: [
+    job: Job,
+    date: string,
+    selection?: { positionId: string; shiftValue: string }
+  ];
+}>();
 const message = useMessage();
 const expanded = ref(new Set<string>());
 function toggleMonth(id: string) {
@@ -302,19 +414,9 @@ const positions = computed(() =>
 const shifts = computed(() =>
   props.options.shifts.map((s) => ({
     value: s.id,
-    label:
-      s.name +
-      ' ' +
-      s.startsAt +
-      '–' +
-      (s.spansNextDay ? '次日' : '') +
-      s.endsAt
+    label: s.name
   }))
 );
-const shiftChoices = computed(() => [
-  { label: '休息', value: 'REST' },
-  ...shifts.value
-]);
 const phases = computed(() =>
   steps.value.map((_, i) => ({ label: '第 ' + (i + 1) + ' 天', value: i }))
 );
@@ -343,6 +445,7 @@ function apply(t: (typeof templates)[number]) {
   const night = props.options.shifts.find((s) =>
     /night|晚|夜/i.test(s.code + s.name)
   )?.id;
+  activeDay.value = 0;
   preset.value = t.name;
   phase.value = 0;
   steps.value = Array.from({ length: t.work + t.rest }, (_, i) => ({
@@ -355,7 +458,9 @@ function apply(t: (typeof templates)[number]) {
           : (baseShift.value ?? '')
   }));
 }
-function open(item: (typeof people.value)[number]) {
+function open(item: (typeof people.value)[number], date?: string) {
+  activeDay.value = 0;
+  mode.value = date ? 'dates' : 'cycle';
   selected.value = item;
   error.value = '';
   replaceManual.value = false;
@@ -389,7 +494,140 @@ function open(item: (typeof people.value)[number]) {
           86400000
       ) % steps.value.length;
   } else apply(templates[0]);
+  const start =
+    item.days.find((d) => d.date === date) ??
+    item.days.find((d) => !d.assignment) ??
+    item.days.find((d) => !d.assignment?.lockedAt);
+  anchorDate.value = start?.date ?? '';
+  chosen.value = new Set(date ? [date] : []);
+  datePosition.value =
+    positions.value.find((p) => p.value === start?.assignment?.position.id)
+      ?.value ?? basePosition.value;
+  dateShift.value = start?.assignment?.isRest
+    ? 'REST'
+    : (shifts.value.find((s) => s.value === start?.assignment?.shift?.id)
+        ?.value ?? '');
   visible.value = true;
+}
+const activeDay = ref(0);
+const activeStep = computed(() => steps.value[activeDay.value]);
+function changePosition(id: string) {
+  activeStep.value.positionId = id;
+  basePosition.value = id;
+}
+function changeShift(id: string) {
+  activeStep.value.shiftId = id === 'REST' ? null : id;
+  if (id !== 'REST') baseShift.value = id;
+  preset.value = '';
+}
+function positionName(id: string) {
+  return positions.value.find((p) => p.value === id)?.label ?? '待选岗位';
+}
+function shiftName(id: string) {
+  return props.options.shifts.find((s) => s.id === id)?.name ?? '待选班次';
+}
+
+type Day = (typeof people.value)[number]['days'][number];
+const mode = ref<'cycle' | 'dates'>('cycle');
+const chosen = ref(new Set<string>());
+const anchorDate = ref('');
+const datePosition = ref('');
+const dateShift = ref('');
+const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
+const weekday = (date: string) => (new Date(date).getUTCDay() + 6) % 7;
+const weekdayLabel = computed(() => weekdays[weekday(anchorDate.value)]);
+const dateHeading = computed(() => {
+  const start = props.period.startsOn.slice(0, 7),
+    end = props.period.endsOn.slice(0, 7);
+  return start === end
+    ? start.replace('-', ' 年 ') + ' 月'
+    : start + ' 至 ' + end;
+});
+const emptyCount = computed(
+  () => selected.value?.days.filter((d) => !d.assignment).length ?? 0
+);
+const picked = computed(
+  () => selected.value?.days.filter((d) => chosen.value.has(d.date)) ?? []
+);
+const changed = computed(() =>
+  picked.value.filter(({ assignment: a }) => {
+    if (!dateShift.value || !datePosition.value) return false;
+    if (!a) return true;
+    if (dateShift.value === 'REST') return !a.isRest;
+    return (
+      a.position.id !== datePosition.value || a.shift?.id !== dateShift.value
+    );
+  })
+);
+const added = computed(() => changed.value.filter((d) => !d.assignment).length);
+function dayLabel(d: Day) {
+  if (d.assignment?.lockedAt) return '锁定';
+  if (chosen.value.has(d.date) && dateShift.value)
+    return dateShift.value === 'REST' ? '休息' : shiftName(dateShift.value);
+  if (d.assignment?.isRest) return '休息';
+  return d.assignment?.shift?.name ?? '未排';
+}
+function switchMode(next: 'cycle' | 'dates') {
+  if (mode.value === next) return;
+  mode.value = next;
+  error.value = '';
+}
+function toggleDate(date: string) {
+  if (chosen.value.has(date)) {
+    chosen.value.delete(date);
+    if (chosen.value.size && anchorDate.value === date)
+      anchorDate.value = [...chosen.value].at(-1) ?? date;
+  } else {
+    chosen.value.add(date);
+    anchorDate.value = date;
+  }
+}
+function selectDates(type: 'weekday' | 'empty') {
+  chosen.value = new Set(
+    selected.value?.days
+      .filter(
+        (d) =>
+          !d.assignment?.lockedAt &&
+          (type === 'empty'
+            ? !d.assignment
+            : weekday(d.date) === weekday(anchorDate.value))
+      )
+      .map((d) => d.date)
+  );
+}
+function openDetail() {
+  if (!selected.value || picked.value.length !== 1) return;
+  visible.value = false;
+  emit('edit', selected.value.job, picked.value[0].date, {
+    positionId: datePosition.value,
+    shiftValue: dateShift.value
+  });
+}
+async function saveDates() {
+  if (!selected.value || !changed.value.length || saving.value) return;
+  saving.value = true;
+  error.value = '';
+  try {
+    const isRest = dateShift.value === 'REST';
+    const result = await saveScheduleDates(props.period.id, {
+      employeeId: selected.value.job.employee.id,
+      positionId: datePosition.value,
+      shiftId: isRest ? undefined : dateShift.value,
+      isRest,
+      days: changed.value.map(({ date, assignment }) => ({
+        date,
+        assignmentId: assignment?.id,
+        updatedAt: assignment?.updatedAt
+      }))
+    });
+    visible.value = false;
+    message.success('已保存 ' + result.changed + ' 天，后续循环不变');
+    emit('saved');
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '保存失败，请重试';
+  } finally {
+    saving.value = false;
+  }
 }
 function setPosition(id: string) {
   basePosition.value = id;
@@ -404,6 +642,7 @@ function setShift(id: string) {
 }
 function remove(i: number) {
   steps.value.splice(i, 1);
+  activeDay.value = Math.min(i, steps.value.length - 1);
   phase.value = Math.min(phase.value, steps.value.length - 1);
   preset.value = '';
 }
@@ -412,6 +651,7 @@ function add(rest: boolean) {
     positionId: basePosition.value,
     shiftId: rest ? null : (baseShift.value ?? '')
   });
+  activeDay.value = steps.value.length - 1;
   preset.value = '';
 }
 const preview = computed(
@@ -586,40 +826,105 @@ button:focus-visible {
   color: #1d4ed8;
   font-weight: 600;
 }
-.setup {
+.mode,
+.cycle-days,
+.calendar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
-  gap: 10px;
-}
-.setup label {
-  display: grid;
-  min-width: 0;
   gap: 6px;
+}
+.mode {
+  grid-template-columns: 1fr 1fr;
+  background: #f1f5f9;
+  border-radius: 11px;
+  padding: 4px;
+}
+.mode button {
+  min-height: 38px;
+  border-radius: 8px;
+  color: #52647c;
+}
+.mode button[aria-pressed='true'] {
+  background: white;
+  color: #1d4ed8;
+  font-weight: 600;
+  box-shadow: 0 1px 3px #0f172a18;
+}
+.cycle-days {
+  grid-template-columns: repeat(auto-fit, minmax(min(76px, 100%), 1fr));
+}
+.cycle-days button,
+.calendar button {
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  border-radius: 9px;
+  padding: 6px 2px;
+  color: #334155;
+  background: #f4f7fb;
+  min-width: 0;
+  min-height: 50px;
+}
+.cycle-days small,
+.calendar small {
+  font-size: 12px;
+}
+.cycle-days button[aria-pressed='true'],
+.calendar button[aria-pressed='true'] {
+  background: #2563eb;
+  color: white;
+}
+.date-panel {
+  display: grid;
+  gap: 8px;
+}
+.calendar {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.calendar > small {
+  color: #52647c;
+}
+.calendar button small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.date-panel p {
+  margin: 0;
+}
+.shortcuts,
+.result {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.shortcuts button,
+.text-action {
+  color: #1d4ed8;
+  min-height: 36px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  font-size: 13px;
+  background: #eff6ff;
+}
+.text-action {
+  color: #52647c;
+  background: transparent;
+}
+.result {
+  justify-content: space-between;
+  color: #334155;
+  font-size: 13px;
+  margin-bottom: 10px;
+  overflow-wrap: anywhere;
+}
+button:disabled {
+  opacity: 0.6;
 }
 .inline .phase {
   width: 104px;
-}
-.steps {
-  display: grid;
-  gap: 8px;
-}
-.step {
-  display: grid;
-  grid-template-columns: 58px minmax(0, 1fr) minmax(0, 1.5fr) 38px;
-  gap: 8px;
-  align-items: center;
-}
-.step > span {
-  color: var(--bc-muted);
-  font-size: 13px;
-}
-.remove {
-  height: 40px;
-  color: #52647c;
-  font-size: 20px;
-}
-.remove:disabled {
-  opacity: 0.3;
 }
 .preview {
   border-top: 1px solid var(--bc-border);
@@ -666,21 +971,29 @@ button:focus-visible {
     padding: 6px;
     min-height: 44px;
   }
-  .setup {
-    grid-template-columns: 1fr;
-  }
-  .step {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) 34px;
+  .cycle-days.four {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 4px;
   }
-  .step > span:first-child {
-    grid-column: 1/-1;
+  .calendar {
+    gap: 3px;
   }
-  .step :deep(.n-select) {
-    min-width: 0;
+  .calendar button {
+    min-height: 45px;
+    padding: 4px 1px;
   }
-  .remove {
-    min-height: 44px;
+  .calendar button small {
+    font-size: 11px;
+  }
+  .cycle-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .shortcuts button {
+    padding: 5px 7px;
+  }
+  .cycle-form {
+    gap: 12px;
   }
   .row-head {
     gap: 6px;

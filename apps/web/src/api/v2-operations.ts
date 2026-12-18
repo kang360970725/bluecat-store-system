@@ -95,6 +95,21 @@ export type PersonalScheduleRule = {
   cycle: PersonalScheduleDay[];
   problem: string | null;
 };
+export const saveScheduleDates = (
+  id: string,
+  body: {
+    employeeId: string;
+    positionId: string;
+    shiftId?: string;
+    isRest: boolean;
+    days: Array<{ date: string; assignmentId?: string; updatedAt?: string }>;
+  }
+) =>
+  request<{ changed: number }>(
+    `/v2/operations/schedules/${encodeURIComponent(id)}/selected-dates`,
+    { method: 'PUT', body: JSON.stringify(body) }
+  );
+
 export const savePersonalSchedule = (
   id: string,
   body: {
@@ -121,6 +136,7 @@ export type V2ScheduleDetail = {
   assignments: Array<{
     id: string;
     workDate: string;
+    updatedAt: string;
     personalRuleId?: number | null;
     lockedAt?: string | null;
     note?: string | null;

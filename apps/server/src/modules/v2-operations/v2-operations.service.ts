@@ -43,6 +43,7 @@ import {
   CreateV2ShiftTemplateDto,
   ApplyV2ScheduleCycleDto,
   SavePersonalScheduleDto,
+  ScheduleDatesDto,
   GenerateV2TargetAllocationsDto,
   SaveV2WecomWebhookDto,
   SaveV2StoreShiftDto,
@@ -3132,6 +3133,80 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
         createdBy: user.id,
         updatedBy: user.id
       }
+    });
+  }
+
+  async scheduleDates(id: string, dto: ScheduleDatesDto, user: CurrentUser) {
+    const dates = dto.days.map((item) => item.date);
+    if (
+      !dates.length ||
+      dates.length > 31 ||
+      new Set(dates).size !== dates.length
+    )
+      throw new BadRequestException('请选择 1 至 31 个不重复的日期');
+    if (dto.isRest ? dto.shiftId !== undefined : !dto.shiftId)
+      throw new BadRequestException('请选择一个班次或休息');
+    return this.writeSchedule(async (tx) => {
+      const period = await tx.v2SchedulePeriod.findUnique({ where: { id } });
+      if (!period || period.status !== 'DRAFT')
+        throw new BadRequestException('仅草稿可以按日期批量排班');
+      this.assertScheduleStore(user, period.storeId);
+      const existing = await tx.v2ScheduleAssignment.findMany({
+        where: {
+          periodId: id,
+          employeeId: dto.employeeId,
+          workDate: { in: dates.map((date) => new Date(date)) },
+          overtime: false
+        },
+        select: { id: true, workDate: true, updatedAt: true, note: true }
+      });
+      const byDate = new Map(
+        existing.map((row) => [row.workDate.toISOString().slice(0, 10), row])
+      );
+      if (byDate.size !== existing.length)
+        throw new ConflictException('同一天有多条排班，请先单独核对');
+      const change = {
+        positionId: dto.positionId,
+        shiftId: dto.shiftId,
+        isRest: dto.isRest
+      };
+      for (const day of dto.days) {
+        const current = byDate.get(day.date);
+        if (
+          day.assignmentId !== current?.id ||
+          day.updatedAt !== current?.updatedAt.toISOString()
+        )
+          throw new ConflictException(day.date + ' 排班已变化，请刷新后重试');
+        try {
+          if (current) {
+            await this.adjustInStore(
+              tx,
+              current.id,
+              {
+                ...change,
+                note: current.note ?? undefined
+              },
+              user
+            );
+          } else {
+            await this.assignInStore(
+              tx,
+              {
+                ...change,
+                periodId: id,
+                employeeId: dto.employeeId,
+                workDate: day.date
+              },
+              user
+            );
+          }
+        } catch (error) {
+          if (error instanceof BadRequestException)
+            throw new BadRequestException(day.date + ' ' + error.message);
+          throw error;
+        }
+      }
+      return { changed: dates.length };
     });
   }
 
