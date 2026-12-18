@@ -10,7 +10,7 @@
         </p>
       </div>
       <n-space v-if="schedule && options && !loadError && !loading">
-        <n-button v-if="canManage" @click="shiftOpen = true">班次设置</n-button>
+        <n-button v-if="canManage" @click="openShifts">班次设置</n-button>
         <n-button v-if="canManage" @click="successionOpen = true"
           >工作继承</n-button
         >
@@ -120,6 +120,7 @@
           :dates="allDates"
           :editable="canManage && !loading && !saving"
           @saved="load"
+          @settings="openShifts"
           @edit="openCell"
         />
         <PositionScheduleBoard
@@ -428,10 +429,10 @@
           />
         </n-form-item>
         <template v-if="batchMode === 'ROTATION'">
-          <n-form-item label="白班（12 小时）"
+          <n-form-item label="白班"
             ><n-select v-model:value="dayShiftId" :options="shiftOptions"
           /></n-form-item>
-          <n-form-item label="夜班（12 小时，跨日）"
+          <n-form-item label="晚班 / 夜班"
             ><n-select v-model:value="nightShiftId" :options="shiftOptions"
           /></n-form-item>
         </template>
@@ -461,12 +462,74 @@
       v-model:show="shiftOpen"
       preset="card"
       title="本店班次设置"
-      class="wide-modal"
+      class="bc-modal-md"
+      :mask-closable="false"
+      :closable="!saving"
+      :close-on-esc="!saving"
+      content-style="overflow-y:auto;max-height:calc(100dvh - 196px)"
     >
-      <n-alert type="info" :bordered="false">
-        吧员、机动岗建议设置 10 小时班次，客服建议设置 8
-        小时班次；具体上班时间由本店高峰期决定。
-      </n-alert>
+      <div ref="shiftEditor" class="shift-editor">
+        <n-space size="small">
+          <n-button
+            :disabled="saving"
+            secondary
+            size="small"
+            @click="newShift('白班')"
+            >＋ 白班</n-button
+          >
+          <n-button
+            :disabled="saving"
+            secondary
+            size="small"
+            @click="newShift('晚班')"
+            >＋ 晚班</n-button
+          >
+          <n-button
+            :disabled="saving"
+            secondary
+            size="small"
+            @click="newShift('')"
+            >自定义</n-button
+          >
+        </n-space>
+        <label
+          >{{ shiftForm.id ? '修改班次' : '新增班次' }}
+          <n-input
+            v-model:value="shiftForm.name"
+            :disabled="saving"
+            maxlength="60"
+            placeholder="如 白班、晚班、周末晚班"
+          />
+        </label>
+        <div class="shift-form-grid">
+          <label
+            >开始时间<input
+              type="time"
+              v-model="shiftForm.startsAt"
+              :disabled="saving"
+          /></label>
+          <label
+            >结束时间<input
+              type="time"
+              v-model="shiftForm.endsAt"
+              :disabled="saving"
+          /></label>
+        </div>
+        <div class="timing" aria-live="polite">{{ timePreview }}</div>
+        <details>
+          <summary>班次编码 · {{ shiftForm.code || '自动生成' }}</summary>
+          <n-input
+            v-model:value="shiftForm.code"
+            :disabled="!!shiftForm.id || saving"
+            maxlength="40"
+            placeholder="可选，留空自动生成"
+          />
+        </details>
+        <small v-if="shiftForm.id"
+          >已排班次保留原时间。修改后，请为引用旧班次的个人循环重新选班。</small
+        >
+        <strong>本店可选班次</strong>
+      </div>
       <div class="shift-list">
         <div
           v-for="shift in options?.shifts || []"
@@ -474,67 +537,48 @@
           class="shift-item"
         >
           <span
-            ><strong>{{ shift.name }}</strong
-            ><small
+            ><strong>{{ shift.name }}</strong>
+            <small
               >{{ shift.startsAt }} — {{ shift.spansNextDay ? '次日 ' : ''
               }}{{ shift.endsAt }}</small
-            ></span
-          >
-          <n-space
-            ><n-button size="tiny" @click="editShift(shift)">修改</n-button
-            ><n-popconfirm @positive-click="disableShift(shift.id)"
-              ><template #trigger
-                ><n-button size="tiny" type="error" secondary
+            >
+          </span>
+          <n-space size="small">
+            <n-button size="small" :disabled="saving" @click="editShift(shift)"
+              >修改</n-button
+            >
+            <n-popconfirm @positive-click="disableShift(shift.id)">
+              <template #trigger
+                ><n-button
+                  size="small"
+                  type="error"
+                  :disabled="saving"
+                  secondary
                   >停用</n-button
                 ></template
-              >停用后不再用于新排班，历史排班仍保留。</n-popconfirm
-            ></n-space
-          >
+              >
+              停用后不再用于新排班，历史排班仍保留。使用此班次的个人循环需重新选班。
+            </n-popconfirm>
+          </n-space>
         </div>
       </div>
-      <n-divider />
-      <n-form label-placement="top">
-        <div class="shift-form-grid">
-          <n-form-item label="班次名称"
-            ><n-input
-              v-model:value="shiftForm.name"
-              placeholder="如：客服高峰班"
-          /></n-form-item>
-          <n-form-item label="班次编码"
-            ><n-input
-              v-model:value="shiftForm.code"
-              :disabled="!!shiftForm.id"
-              placeholder="如：CS_PEAK"
-          /></n-form-item>
-          <n-form-item label="开始时间"
-            ><n-time-picker
-              v-model:formatted-value="shiftForm.startsAt"
-              value-format="HH:mm"
-              format="HH:mm"
-          /></n-form-item>
-          <n-form-item label="结束时间"
-            ><n-time-picker
-              v-model:formatted-value="shiftForm.endsAt"
-              value-format="HH:mm"
-              format="HH:mm"
-          /></n-form-item>
-        </div>
-        <n-checkbox v-model:checked="shiftForm.spansNextDay"
-          >结束时间在次日</n-checkbox
-        >
-      </n-form>
-      <template #footer
-        ><n-space justify="space-between"
-          ><n-button @click="resetShiftForm">清空</n-button
-          ><n-button
+      <template #footer>
+        <p v-if="shiftError" class="schedule-error" role="alert">
+          {{ shiftError }}
+        </p>
+        <n-space justify="end">
+          <n-button :disabled="saving" @click="shiftOpen = false"
+            >返回排班</n-button
+          >
+          <n-button
             type="primary"
             :loading="saving"
             :disabled="shiftDisabled"
             @click="saveShift"
             >保存班次</n-button
-          ></n-space
-        ></template
-      >
+          >
+        </n-space>
+      </template>
     </n-modal>
 
     <n-modal
@@ -614,13 +658,11 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
-  NCheckbox,
   NDivider,
   NInput,
   NPopconfirm,
   NRadioButton,
   NRadioGroup,
-  NTimePicker,
   useDialog,
   useMessage
 } from 'naive-ui';
@@ -696,20 +738,36 @@ const overtimeForm = reactive({
   shiftId: '',
   note: ''
 });
-const shiftForm = reactive<{
-  id: string;
-  name: string;
-  code: string;
-  startsAt: string | null;
-  endsAt: string | null;
-  spansNextDay: boolean;
-}>({
+const shiftEditor = ref<HTMLElement>();
+const shiftError = ref('');
+const shiftForm = reactive({
   id: '',
   name: '',
   code: '',
-  startsAt: null,
-  endsAt: null,
-  spansNextDay: false
+  startsAt: '',
+  endsAt: ''
+});
+const overnight = computed(
+  () => !!shiftForm.endsAt && shiftForm.endsAt < shiftForm.startsAt
+);
+const timePreview = computed(() => {
+  const { startsAt, endsAt } = shiftForm;
+  if (!startsAt || !endsAt) return '自选起止时间，跨夜自动标为次日';
+  if (startsAt === endsAt) return '开始和结束时间不能相同';
+  const minutes = (value: string) =>
+    Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
+  const duration = (minutes(endsAt) - minutes(startsAt) + 1440) % 1440;
+  const hours = Math.floor(duration / 60),
+    rest = duration % 60;
+  return (
+    startsAt +
+    ' – ' +
+    (overnight.value ? '次日 ' : '') +
+    endsAt +
+    ' · ' +
+    (hours ? hours + ' 小时' : '') +
+    (rest ? ' ' + rest + ' 分钟' : '')
+  );
 });
 const successionForm = reactive({
   predecessorEmployeeId: '',
@@ -881,7 +939,6 @@ const batchDisabled = computed(
 const shiftDisabled = computed(
   () =>
     !shiftForm.name.trim() ||
-    !shiftForm.code.trim() ||
     !shiftForm.startsAt ||
     !shiftForm.endsAt ||
     shiftForm.startsAt === shiftForm.endsAt
@@ -959,9 +1016,12 @@ async function load() {
     const night = options.value.shifts.find((item) =>
       /night|夜|晚/i.test(`${item.code}${item.name}`)
     );
-    dayShiftId.value ||= day?.id ?? null;
-    nightShiftId.value ||= night?.id ?? null;
-    singleShiftId.value ||= options.value.shifts[0]?.id ?? null;
+    const valid = (id: string | null) =>
+      options.value?.shifts.some((s) => s.id === id);
+    if (!valid(dayShiftId.value)) dayShiftId.value = day?.id ?? null;
+    if (!valid(nightShiftId.value)) nightShiftId.value = night?.id ?? null;
+    if (!valid(singleShiftId.value))
+      singleShiftId.value = options.value.shifts[0]?.id ?? null;
     successionForm.effectiveFrom ||= schedule.value.startsOn.slice(0, 10);
   } catch (e) {
     loadError.value = e instanceof Error ? e.message : '读取排班失败，请重试';
@@ -1235,43 +1295,72 @@ async function removeSuccession(id: string) {
   message.success('工作继承已删除');
 }
 
-function resetShiftForm() {
+function openShifts() {
+  newShift('');
+  shiftOpen.value = true;
+}
+function newShift(label: string) {
+  shiftError.value = '';
+  let name = label,
+    n = 2;
+  while (label && options.value?.shifts.some((s) => s.name === name))
+    name = label + ' ' + n++;
   Object.assign(shiftForm, {
     id: '',
-    name: '',
+    name,
     code: '',
-    startsAt: null,
-    endsAt: null,
-    spansNextDay: false
+    startsAt: '',
+    endsAt: ''
   });
 }
 function editShift(shift: V2ScheduleOptions['shifts'][number]) {
-  Object.assign(shiftForm, {
-    id: shift.id,
-    name: shift.name,
-    code: shift.code,
-    startsAt: shift.startsAt,
-    endsAt: shift.endsAt,
-    spansNextDay: shift.spansNextDay
-  });
+  const { id, name, code, startsAt, endsAt } = shift;
+  shiftError.value = '';
+  Object.assign(shiftForm, { id, name, code, startsAt, endsAt });
+  shiftEditor.value?.parentElement?.scrollTo({ top: 0 });
 }
 async function saveShift() {
-  if (!schedule.value || shiftDisabled.value) return;
+  if (saving.value || !schedule.value || shiftDisabled.value) return;
+  shiftError.value = '';
+  const code =
+    shiftForm.code.trim().toUpperCase() ||
+    'SHIFT_' + Date.now().toString(36).toUpperCase();
+  if (
+    options.value?.shifts.some((s) => s.code === code && s.id !== shiftForm.id)
+  ) {
+    shiftError.value = '班次编码已被使用，请更换或留空自动生成';
+    return;
+  }
   saving.value = true;
   try {
-    await saveV2StoreShift(schedule.value.storeId, { ...shiftForm });
-    resetShiftForm();
+    await saveV2StoreShift(schedule.value.storeId, {
+      ...shiftForm,
+      code,
+      spansNextDay: overnight.value
+    });
+    newShift('');
     await load();
     message.success('班次已保存');
+  } catch (e) {
+    shiftError.value = e instanceof Error ? e.message : '班次保存失败，请重试';
   } finally {
     saving.value = false;
   }
 }
 async function disableShift(id: string) {
-  if (!schedule.value) return;
-  await deleteV2StoreShift(schedule.value.storeId, id);
-  await load();
-  message.success('班次已停用');
+  if (!schedule.value || saving.value) return;
+  shiftError.value = '';
+  saving.value = true;
+  try {
+    await deleteV2StoreShift(schedule.value.storeId, id);
+    if (shiftForm.id === id) newShift('');
+    await load();
+    message.success('班次已停用');
+  } catch (e) {
+    shiftError.value = e instanceof Error ? e.message : '停用失败，请重试';
+  } finally {
+    saving.value = false;
+  }
 }
 async function ensureDefaultShifts() {
   if (!schedule.value || options.value?.shifts.length) return;
@@ -1550,6 +1639,44 @@ onMounted(async () => {
   border: 1px solid #d8dee7;
   background: #fff;
 }
+.shift-editor {
+  display: grid;
+  gap: 12px;
+}
+.shift-editor label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+}
+.shift-editor summary,
+.shift-editor small {
+  font-size: 13px;
+  color: #52647c;
+  overflow-wrap: anywhere;
+}
+.shift-editor summary {
+  cursor: pointer;
+}
+.shift-editor .timing {
+  font-size: 14px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  padding: 10px 12px;
+  border-radius: 10px;
+}
+.shift-editor input[type='time'] {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--bc-border);
+  border-radius: 10px;
+  min-height: 42px;
+  padding: 6px 10px;
+  background: white;
+  color: var(--bc-text);
+  font-size: 16px;
+}
 .shift-list {
   display: grid;
   gap: 9px;
@@ -1559,6 +1686,8 @@ onMounted(async () => {
 }
 .shift-item {
   display: flex;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -1575,7 +1704,7 @@ onMounted(async () => {
 }
 .shift-form-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 16px;
 }
 .succession-list {
@@ -1636,7 +1765,7 @@ onMounted(async () => {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .shift-form-grid {
-    grid-template-columns: 1fr;
+    gap: 8px;
   }
 }
 </style>
