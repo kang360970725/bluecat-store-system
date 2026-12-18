@@ -17,7 +17,17 @@
       </div>
     </div>
     <div>
-      <div class="label">班次</div>
+      <div class="label">
+        班次<button
+          v-if="showPositions"
+          type="button"
+          class="manage"
+          :disabled="disabled"
+          @click="emit('settings')"
+        >
+          班次设置
+        </button>
+      </div>
       <div
         class="shifts"
         :class="{ pair: options.shifts.length === 2 }"
@@ -30,6 +40,9 @@
           type="button"
           :disabled="disabled"
           :aria-pressed="shift === s.id"
+          :class="{
+            night: s.spansNextDay || /晚|夜|night/i.test(s.name + s.code)
+          }"
           @click="emit('update:shift', s.id)"
         >
           <strong>{{ s.name }}</strong>
@@ -67,6 +80,7 @@ withDefaults(
   { showPositions: true }
 );
 const emit = defineEmits<{
+  settings: [];
   'update:position': [id: string];
   'update:shift': [id: string];
 }>();
@@ -83,6 +97,19 @@ const emit = defineEmits<{
   margin-bottom: 6px;
   font-size: 13px;
   font-weight: 600;
+}
+.label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.label .manage {
+  min-height: 32px;
+  border: 0;
+  background: transparent;
+  padding: 4px 0 4px 12px;
+  color: var(--bc-primary);
+  font-size: 13px;
 }
 .positions {
   display: flex;
@@ -137,6 +164,12 @@ button[aria-pressed='true'] {
   background: #eff6ff;
   box-shadow: inset 0 0 0 1px var(--bc-primary);
   font-weight: 600;
+}
+.night[aria-pressed='true'] {
+  background: #f4f1ff;
+  color: #473688;
+  border-color: #51449b;
+  box-shadow: inset 0 0 0 1px #51449b;
 }
 .rest[aria-pressed='true'] {
   background: #ecfdf5;

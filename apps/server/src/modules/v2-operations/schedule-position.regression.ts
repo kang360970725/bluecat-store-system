@@ -36,6 +36,11 @@ async function run() {
     overtime: false,
     _count: { attendanceCorrections: 0, attendancePunches: 0 }
   };
+  const writes: Array<{
+    positionId: string;
+    shiftId: string | null;
+    isRest: boolean;
+  }> = [];
   let conflict = false;
   let hasRegular = false;
   const tx = {
@@ -46,10 +51,13 @@ async function run() {
         assert.equal(where.storeId, period.storeId);
         assert.equal(where.positionId, undefined);
         assert.deepEqual(where.employee, { status: 'ACTIVE', deletedAt: null });
-        assert.deepEqual(where.startedOn, { lte: day });
+        const effectiveDay = (where.startedOn as { lte: Date }).lte;
+        assert.ok(
+          effectiveDay >= period.startsOn && effectiveDay <= period.endsOn
+        );
         assert.deepEqual(where.OR, [
           { endedOn: null },
-          { endedOn: { gte: day } }
+          { endedOn: { gte: effectiveDay } }
         ]);
         return where.employeeId === input.employeeId
           ? { id: 'cashier-employment' }
@@ -79,11 +87,15 @@ async function run() {
             ? [{ overtime: true, isRest: false }]
             : [],
       findFirst: async () => (conflict ? { id: 'ot' } : null),
-      create: async ({ data }: { data: unknown }) => data,
+      create: async ({ data }: { data: (typeof writes)[number] }) => {
+        writes.push(data);
+        return data;
+      },
       update: async ({ data }: { data: unknown }) => data
     }
   };
   const db = {
+    v2StoreShift: { create: async ({ data }: { data: unknown }) => data },
     $transaction: (
       work: (client: typeof tx) => Promise<unknown>,
       options: { isolationLevel: string }
@@ -137,6 +149,74 @@ async function run() {
     svc.scheduleDates(period.id, quick, { ...user, accessibleStoreIds: [] }),
     /无权/
   );
+  const mixed = {
+    employeeId: input.employeeId,
+    days: [
+      {
+        date: input.workDate,
+        positionId: 'cashier',
+        shiftId: 'day',
+        isRest: false
+      },
+      {
+        date: '2026-12-19',
+        positionId: 'floor',
+        shiftId: 'late',
+        isRest: false
+      },
+      { date: '2026-12-20', positionId: 'floor', isRest: true }
+    ]
+  };
+  period.endsOn = new Date('2026-12-20');
+  writes.length = 0;
+  assert.deepEqual(await svc.scheduleDates(period.id, mixed, user), {
+    changed: 3
+  });
+  assert.deepEqual(
+    writes.map((r) => [r.positionId, r.shiftId, r.isRest]),
+    [
+      ['cashier', 'day', false],
+      ['floor', 'late', false],
+      ['floor', null, true]
+    ]
+  );
+  await assert.rejects(
+    svc.scheduleDates(period.id, { ...quick, days: mixed.days }, user),
+    /混用/
+  );
+  await assert.rejects(
+    svc.scheduleDates(
+      period.id,
+      { ...mixed, days: [{ ...mixed.days[0], isRest: true }] },
+      user
+    ),
+    /班次或休息/
+  );
+  const shift = {
+    name: '晚班',
+    code: 'LATE',
+    startsAt: '18:30',
+    endsAt: '02:15'
+  };
+  assert.equal(
+    (await svc.saveStoreShift('shop', shift, user)).spansNextDay,
+    true
+  );
+  assert.equal(
+    (
+      await svc.saveStoreShift(
+        'shop',
+        { ...shift, startsAt: '12:00', endsAt: '20:30' },
+        user
+      )
+    ).spansNextDay,
+    false
+  );
+  await assert.rejects(
+    svc.saveStoreShift('shop', { ...shift, endsAt: shift.startsAt }, user),
+    /不能相同/
+  );
+  period.endsOn = day;
   hasRegular = true;
   await assert.rejects(svc.scheduleDates(period.id, quick, user), /变化/);
   const snapshot = {

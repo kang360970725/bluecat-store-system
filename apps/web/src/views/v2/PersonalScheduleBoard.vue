@@ -114,32 +114,35 @@
           <ScheduleChoices
             :options="options"
             :disabled="saving"
-            v-model:position="datePosition"
-            v-model:shift="dateShift"
+            :position="datePosition"
+            @update:position="pickPosition"
+            :shift="dateShift"
+            @update:shift="pickShift"
+            @settings="emit('settings')"
           />
           <div class="date-panel">
             <div class="row-head">
               <strong>{{ dateHeading }}</strong>
-              <span class="muted">已选 {{ chosen.size }} 天</span>
+              <span class="muted">{{ dateHint }}</span>
             </div>
             <div class="shortcuts">
               <button
-                :disabled="saving || !anchorDate"
+                :disabled="saving || !anchorDate || !canPaint"
                 @click="selectDates('weekday')"
               >
                 每周{{ weekdayLabel }}
               </button>
               <button
-                :disabled="saving || !emptyCount"
+                :disabled="saving || !emptyCount || !canPaint"
                 @click="selectDates('empty')"
               >
                 未排的 {{ emptyCount }} 天
               </button>
-              <button
-                :disabled="saving || !chosen.size"
-                @click="chosen.clear()"
-              >
-                清空选择
+              <button :disabled="saving || !history.length" @click="undo">
+                撤销
+              </button>
+              <button :disabled="saving || !picked.length" @click="clearPlan">
+                清空
               </button>
             </div>
             <div class="calendar">
@@ -151,15 +154,21 @@
                   i === 0 ? { gridColumnStart: weekday(day.date) + 1 } : {}
                 "
                 :disabled="saving || !!day.assignment?.lockedAt"
-                :aria-pressed="chosen.has(day.date)"
-                :aria-label="day.date + ' ' + dayLabel(day)"
+                :aria-pressed="!!plan[day.date] || pending.has(day.date)"
+                :class="dayClass(day)"
+                :title="dayDescription(day)"
+                :aria-label="dayDescription(day)"
                 @click="toggleDate(day.date)"
               >
                 <b>{{ day.date.slice(8, 10) }}</b>
                 <small>{{ dayLabel(day) }}</small>
+                <small
+                  v-if="plan[day.date] && plan[day.date].shiftValue !== 'REST'"
+                  >{{ positionName(plan[day.date].positionId) }}</small
+                >
               </button>
             </div>
-            <p class="muted">可点选多天。蓝色日期预览新班次，后续循环不变。</p>
+            <p class="muted">换班后点日期改班，再点同一日期恢复原安排。</p>
             <button
               v-if="picked.length === 1"
               class="expand"
@@ -232,6 +241,7 @@
             :shift="activeStep.shiftId ?? 'REST'"
             @update:position="changePosition"
             @update:shift="changeShift"
+            @settings="emit('settings')"
           />
           <div class="shortcuts cycle-actions">
             <button
@@ -287,12 +297,8 @@
       </div>
       <template #footer>
         <div v-if="mode === 'dates'" class="result" aria-live="polite">
-          <span>{{
-            dateShift === 'REST'
-              ? '休息'
-              : positionName(datePosition) + ' · ' + shiftName(dateShift)
-          }}</span>
-          <span
+          <span>{{ changeSummary || '仅修改本期选中的日期' }}</span>
+          <span v-if="changed.length"
             >新增 {{ added }} 天 · 修改 {{ changed.length - added }} 天</span
           >
         </div>
@@ -310,7 +316,7 @@
             v-if="mode === 'dates'"
             type="primary"
             :loading="saving"
-            :disabled="!changed.length || !dateShift || !datePosition"
+            :disabled="!changed.length"
             @click="saveDates"
             >保存 {{ changed.length }} 天</n-button
           >
@@ -325,6 +331,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useMessage } from 'naive-ui';
+import { paintDates, dateChanges, type DatePlan } from './schedule-date-plan';
 import ScheduleChoices from './ScheduleChoices.vue';
 import { NSelect } from '@/components/Select';
 import {
@@ -345,6 +352,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   saved: [];
+  settings: [];
   edit: [
     job: Job,
     date: string,
@@ -499,14 +507,13 @@ function open(item: (typeof people.value)[number], date?: string) {
     item.days.find((d) => !d.assignment) ??
     item.days.find((d) => !d.assignment?.lockedAt);
   anchorDate.value = start?.date ?? '';
-  chosen.value = new Set(date ? [date] : []);
+  pending.value = new Set(date ? [date] : []);
+  plan.value = {};
+  history.value = [];
   datePosition.value =
     positions.value.find((p) => p.value === start?.assignment?.position.id)
       ?.value ?? basePosition.value;
-  dateShift.value = start?.assignment?.isRest
-    ? 'REST'
-    : (shifts.value.find((s) => s.value === start?.assignment?.shift?.id)
-        ?.value ?? '');
+  dateShift.value = '';
   visible.value = true;
 }
 const activeDay = ref(0);
@@ -529,7 +536,9 @@ function shiftName(id: string) {
 
 type Day = (typeof people.value)[number]['days'][number];
 const mode = ref<'cycle' | 'dates'>('cycle');
-const chosen = ref(new Set<string>());
+const plan = ref<DatePlan>({});
+const pending = ref(new Set<string>());
+const history = ref<DatePlan[]>([]);
 const anchorDate = ref('');
 const datePosition = ref('');
 const dateShift = ref('');
@@ -543,82 +552,176 @@ const dateHeading = computed(() => {
     ? start.replace('-', ' 年 ') + ' 月'
     : start + ' 至 ' + end;
 });
+const canPaint = computed(
+  () =>
+    positions.value.some((p) => p.value === datePosition.value) &&
+    (dateShift.value === 'REST' ||
+      shifts.value.some((s) => s.value === dateShift.value))
+);
+const dateHint = computed(() => {
+  if (!datePosition.value) return '请先选岗位';
+  if (!canPaint.value)
+    return pending.value.size === 1
+      ? '为 ' + [...pending.value][0].slice(8) + ' 日选班次'
+      : pending.value.size
+        ? '为已选 ' + pending.value.size + ' 天选班次'
+        : '请先选班次';
+  return (
+    (dateShift.value === 'REST' ? '休息' : shiftName(dateShift.value)) +
+    ' · 点日期安排'
+  );
+});
 const emptyCount = computed(
-  () => selected.value?.days.filter((d) => !d.assignment).length ?? 0
+  () =>
+    selected.value?.days.filter((d) => !d.assignment && !plan.value[d.date])
+      .length ?? 0
 );
 const picked = computed(
-  () => selected.value?.days.filter((d) => chosen.value.has(d.date)) ?? []
+  () =>
+    selected.value?.days.filter(
+      (d) => plan.value[d.date] || pending.value.has(d.date)
+    ) ?? []
 );
 const changed = computed(() =>
-  picked.value.filter(({ assignment: a }) => {
-    if (!dateShift.value || !datePosition.value) return false;
-    if (!a) return true;
-    if (dateShift.value === 'REST') return !a.isRest;
-    return (
-      a.position.id !== datePosition.value || a.shift?.id !== dateShift.value
-    );
-  })
+  dateChanges(selected.value?.days ?? [], plan.value)
 );
-const added = computed(() => changed.value.filter((d) => !d.assignment).length);
+const added = computed(
+  () => changed.value.filter((d) => !d.assignmentId).length
+);
+const changeSummary = computed(() => {
+  const counts = new Map<string, number>();
+  for (const day of changed.value) {
+    const name = day.isRest ? '休息' : shiftName(day.shiftId ?? '');
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return [...counts]
+    .map(([name, count]) => name + ' ' + count + ' 天')
+    .join(' · ');
+});
 function dayLabel(d: Day) {
   if (d.assignment?.lockedAt) return '锁定';
-  if (chosen.value.has(d.date) && dateShift.value)
-    return dateShift.value === 'REST' ? '休息' : shiftName(dateShift.value);
+  const entry = plan.value[d.date];
+  if (entry)
+    return entry.shiftValue === 'REST' ? '休息' : shiftName(entry.shiftValue);
   if (d.assignment?.isRest) return '休息';
   return d.assignment?.shift?.name ?? '未排';
+}
+function dayClass(d: Day) {
+  const choice = plan.value[d.date];
+  if (!choice) return pending.value.has(d.date) ? 'pending' : '';
+  if (choice.shiftValue === 'REST') return 'rest';
+  const shift = props.options.shifts.find((s) => s.id === choice.shiftValue);
+  return !shift
+    ? 'invalid'
+    : shift.spansNextDay || /晚|夜|night/i.test(shift.name + shift.code)
+      ? 'night'
+      : 'day';
+}
+function dayDescription(d: Day) {
+  const entry = plan.value[d.date];
+  const shift = entry
+    ? props.options.shifts.find((s) => s.id === entry.shiftValue)
+    : d.assignment?.shift;
+  const position = entry
+    ? positionName(entry.positionId)
+    : d.assignment?.position.name;
+  return [
+    d.date,
+    dayLabel(d),
+    shift && position,
+    shift &&
+      shift.startsAt + '–' + (shift.spansNextDay ? '次日' : '') + shift.endsAt
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 function switchMode(next: 'cycle' | 'dates') {
   if (mode.value === next) return;
   mode.value = next;
   error.value = '';
 }
-function toggleDate(date: string) {
-  if (chosen.value.has(date)) {
-    chosen.value.delete(date);
-    if (chosen.value.size && anchorDate.value === date)
-      anchorDate.value = [...chosen.value].at(-1) ?? date;
-  } else {
-    chosen.value.add(date);
-    anchorDate.value = date;
+function remember(next: DatePlan) {
+  history.value.push(plan.value);
+  if (history.value.length > 50) history.value.shift();
+  plan.value = next;
+  error.value = '';
+}
+function undo() {
+  const previous = history.value.pop();
+  if (previous) plan.value = previous;
+  pending.value.clear();
+  error.value = '';
+}
+function clearPlan() {
+  if (Object.keys(plan.value).length) remember({});
+  pending.value.clear();
+}
+function paint(dates: string[], fillOnly = false) {
+  if (!canPaint.value || !dates.length) return;
+  remember(
+    paintDates(
+      plan.value,
+      dates,
+      { positionId: datePosition.value, shiftValue: dateShift.value },
+      fillOnly
+    )
+  );
+}
+function pickPosition(id: string) {
+  datePosition.value = id;
+  if (pending.value.size && canPaint.value) pickShift(dateShift.value);
+}
+function pickShift(id: string) {
+  dateShift.value = id;
+  if (canPaint.value && pending.value.size) {
+    paint([...pending.value]);
+    pending.value.clear();
   }
 }
+function toggleDate(date: string) {
+  anchorDate.value = date;
+  if (!canPaint.value) {
+    if (pending.value.has(date)) pending.value.delete(date);
+    else pending.value.add(date);
+    return;
+  }
+  paint([date]);
+}
 function selectDates(type: 'weekday' | 'empty') {
-  chosen.value = new Set(
+  const dates =
     selected.value?.days
       .filter(
         (d) =>
           !d.assignment?.lockedAt &&
+          !plan.value[d.date] &&
           (type === 'empty'
             ? !d.assignment
             : weekday(d.date) === weekday(anchorDate.value))
       )
-      .map((d) => d.date)
-  );
+      .map((d) => d.date) ?? [];
+  if (!dates.length)
+    return message.info('这些日期都已安排，点具体日期可以改班');
+  paint(dates, true);
 }
 function openDetail() {
   if (!selected.value || picked.value.length !== 1) return;
+  const date = picked.value[0].date;
   visible.value = false;
-  emit('edit', selected.value.job, picked.value[0].date, {
-    positionId: datePosition.value,
-    shiftValue: dateShift.value
-  });
+  emit('edit', selected.value.job, date, plan.value[date]);
 }
 async function saveDates() {
   if (!selected.value || !changed.value.length || saving.value) return;
+  const invalid = changed.value.find(
+    (d) => !d.isRest && !shifts.value.some((s) => s.value === d.shiftId)
+  );
+  if (invalid)
+    return (error.value = invalid.date + ' 的班次已更改，请重新选班');
   saving.value = true;
   error.value = '';
   try {
-    const isRest = dateShift.value === 'REST';
     const result = await saveScheduleDates(props.period.id, {
       employeeId: selected.value.job.employee.id,
-      positionId: datePosition.value,
-      shiftId: isRest ? undefined : dateShift.value,
-      isRest,
-      days: changed.value.map(({ date, assignment }) => ({
-        date,
-        assignmentId: assignment?.id,
-        updatedAt: assignment?.updatedAt
-      }))
+      days: changed.value
     });
     visible.value = false;
     message.success('已保存 ' + result.changed + ' 天，后续循环不变');
@@ -688,7 +791,13 @@ async function save() {
   const cycle = steps.value.map((d) =>
     d.shiftId === null ? { ...d, positionId: first.positionId } : d
   );
-  if (cycle.some((d) => !d.positionId || d.shiftId === ''))
+  if (
+    cycle.some(
+      (d) =>
+        !d.positionId ||
+        (d.shiftId !== null && !shifts.value.some((s) => s.value === d.shiftId))
+    )
+  )
     return (error.value = '请补全每天的岗位和班次');
   saving.value = true;
   try {
@@ -890,6 +999,27 @@ button:focus-visible {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.calendar button.pending {
+  background: #eff6ff;
+  color: #1d4ed8;
+  box-shadow: inset 0 0 0 2px var(--bc-primary);
+}
+.calendar button.night {
+  background: #51449b;
+  color: white;
+}
+.calendar button.rest {
+  background: #11755a;
+  color: white;
+}
+.calendar button.invalid {
+  background: #9a3412;
+  color: white;
+}
+.result {
+  max-height: 12dvh;
+  overflow: auto;
+}
 .date-panel p {
   margin: 0;
 }
@@ -975,6 +1105,9 @@ button:disabled {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 4px;
   }
+  .date-panel {
+    gap: 6px;
+  }
   .calendar {
     gap: 3px;
   }
@@ -983,6 +1116,7 @@ button:disabled {
     padding: 4px 1px;
   }
   .calendar button small {
+    line-height: 1.3;
     font-size: 11px;
   }
   .cycle-actions {
@@ -993,7 +1127,7 @@ button:disabled {
     padding: 5px 7px;
   }
   .cycle-form {
-    gap: 12px;
+    gap: 9px;
   }
   .row-head {
     gap: 6px;

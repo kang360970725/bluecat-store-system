@@ -2756,12 +2756,14 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
     this.assertScheduleStore(user, storeId);
     if (dto.startsAt === dto.endsAt)
       throw new BadRequestException('班次开始和结束时间不能相同');
+    if (!dto.name.trim() || !dto.code.trim())
+      throw new BadRequestException('请填写班次名称和编码');
     const data = {
       name: dto.name.trim(),
       code: dto.code.trim().toUpperCase(),
       startsAt: dto.startsAt,
       endsAt: dto.endsAt,
-      spansNextDay: Boolean(dto.spansNextDay),
+      spansNextDay: dto.endsAt < dto.startsAt,
       sort: dto.sort ?? 0,
       enabled: true,
       deletedAt: null
@@ -3144,8 +3146,27 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
       new Set(dates).size !== dates.length
     )
       throw new BadRequestException('请选择 1 至 31 个不重复的日期');
-    if (dto.isRest ? dto.shiftId !== undefined : !dto.shiftId)
-      throw new BadRequestException('请选择一个班次或休息');
+    // Older clients send one selection for the whole request. Never mix
+    // that shape with per-date choices, especially for a rest day.
+    const hasChoice = (
+      item: Pick<ScheduleDatesDto, 'positionId' | 'shiftId' | 'isRest'>
+    ) =>
+      item.positionId !== undefined ||
+      item.shiftId !== undefined ||
+      item.isRest !== undefined;
+    const shared = hasChoice(dto);
+    const changes = dto.days.map((day) => {
+      if (shared && hasChoice(day))
+        throw new BadRequestException('请勿混用统一班次和逐日班次');
+      const { positionId, shiftId, isRest } = shared ? dto : day;
+      if (
+        !positionId ||
+        typeof isRest !== 'boolean' ||
+        (isRest ? shiftId !== undefined : !shiftId)
+      )
+        throw new BadRequestException(day.date + ' 请选择岗位以及班次或休息');
+      return { day, change: { positionId, shiftId, isRest } };
+    });
     return this.writeSchedule(async (tx) => {
       const period = await tx.v2SchedulePeriod.findUnique({ where: { id } });
       if (!period || period.status !== 'DRAFT')
@@ -3165,12 +3186,7 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
       );
       if (byDate.size !== existing.length)
         throw new ConflictException('同一天有多条排班，请先单独核对');
-      const change = {
-        positionId: dto.positionId,
-        shiftId: dto.shiftId,
-        isRest: dto.isRest
-      };
-      for (const day of dto.days) {
+      for (const { day, change } of changes) {
         const current = byDate.get(day.date);
         if (
           day.assignmentId !== current?.id ||

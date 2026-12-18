@@ -83,7 +83,13 @@ export class SaveV2StoreShiftDto {
   sort?: number;
 }
 
-class ScheduleDateDto {
+class ScheduleChoiceDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() positionId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() isRest?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsString() shiftId?: string;
+}
+
+class ScheduleDateDto extends ScheduleChoiceDto {
   @ApiProperty()
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
   @IsDateString({ strict: true })
@@ -92,11 +98,8 @@ class ScheduleDateDto {
   @ApiPropertyOptional() @IsOptional() @IsDateString() updatedAt?: string;
 }
 
-export class ScheduleDatesDto {
+export class ScheduleDatesDto extends ScheduleChoiceDto {
   @ApiProperty() @IsString() employeeId!: string;
-  @ApiProperty() @IsString() positionId!: string;
-  @ApiProperty() @IsBoolean() isRest!: boolean;
-  @ApiPropertyOptional() @IsOptional() @IsString() shiftId?: string;
   @ApiProperty({ type: [ScheduleDateDto] })
   @IsArray()
   @ArrayMinSize(1)

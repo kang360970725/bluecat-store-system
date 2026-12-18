@@ -99,10 +99,14 @@ export const saveScheduleDates = (
   id: string,
   body: {
     employeeId: string;
-    positionId: string;
-    shiftId?: string;
-    isRest: boolean;
-    days: Array<{ date: string; assignmentId?: string; updatedAt?: string }>;
+    days: Array<{
+      date: string;
+      assignmentId?: string;
+      updatedAt?: string;
+      positionId: string;
+      shiftId?: string;
+      isRest: boolean;
+    }>;
   }
 ) =>
   request<{ changed: number }>(
