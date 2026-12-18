@@ -51,6 +51,7 @@ This is the current business-rule register. New decisions are appended with a da
 - 2026-12-18 · 权限由角色统一定义。每个门店授权岗位属于一家门店并关联一个角色，账号可绑定多个岗位。同店权限取并集，跨店分别生效。授权岗位不创建人事任职，不改变排班、考勤归属、计薪、门店成本或任务执行人池。上文共享岗位模板指人事和薪资模板。
 - 2026-12-18 · 新增门店授权岗位支持一次应用到全部门店。各店保留独立的岗位记录和账号绑定。
 - 兼容过渡：存量账号保留原登录资料和原授权来源。旧的账号直接角色模式和人事任职派生模式仅用于未切换账号。首次保存岗位绑定后，原角色和原门店范围不再参与计算，清空岗位也不会恢复旧授权。单独启停或重置密码不切换授权来源。超级管理员不通过门店岗位授予。
+- 2026-12-18 · 恢复原有授权岗位并补齐至全部未删除、未闭店的现有门店。吧员、外场、客服、收银、机动岗、前台、门店伙伴沿用「门店员工」角色，店长职能岗沿用「门店店长」角色。岗位通用只表示各店均可选择，同名岗位不共享账号绑定。此次只按原管理门店恢复单独确认的店长绑定。
 - 未切换的关联账号继续按旧规则解析任职及管理门店，保留明确指定的门店范围。超级管理员原有全店权限保留。
 - Store managers can view the ranking of all non-closed stores in Store Center. The top summary covers only their authorized stores. Super administrators see the full-store summary. Store workspaces and detailed APIs remain subject to authorized store scope.
 - Store managers may view, add, transfer, and terminate employees only within authorized stores.
