@@ -105,7 +105,9 @@ export class V2BridgeSnapshotSyncService
       reportDate,
       `v2-shifts:${reportDate}:${this.bucket(this.interval('app.bluecatV2ShiftSyncIntervalMinutes', 5))}`
     );
-    return this.operations.syncCollectorShifts(this.day(-2), reportDate);
+    const shifts = await this.operations.syncCollectorShifts(this.day(-2), reportDate);
+    await this.operations.captureMorningProducts(reportDate);
+    return shifts;
   }
 
   private syncDaily() {

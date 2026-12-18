@@ -1,3 +1,4 @@
+import { fillMissingProducts, pendingProducts } from './handover-products';
 import { brushPolicy, filterReportSource, localBucket, memberRanking, projectBrushReport,
   type OtaArchive, type OtaBucket, type BrushPolicy } from './report-brush';
 import { exceedsPeriodCapacity } from './usage-report-quality';
@@ -166,7 +167,9 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
       select: { payload: true, sourceSummary: true }
     }) : null;
     const policy = await this.reportPolicy(storeId);
-    if (persisted && (persisted.sourceSummary as { brushSignature?: string } | null)?.brushSignature === policy.signature)
+    const saved = persisted?.payload as unknown as DailyReport | undefined;
+    const refreshMissing = saved && pendingProducts(saved);
+    if (persisted && !refreshMissing && (persisted.sourceSummary as { brushSignature?: string } | null)?.brushSignature === policy.signature)
       return { report: persisted.payload as unknown as DailyReport, sourceSummary: persisted.sourceSummary };
     const store = await this.store(storeId);
     const dateAfter = new Date(this.date(date).getTime() + 86_400_000).toISOString().slice(0, 10);
@@ -210,7 +213,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
         select: { id: true, sourceHash: true, operatedAt: true, amount: true, platform: true, externalProductId: true, status: true, productName: true, product: { select: { isBrush: true } } }
       }),
       externalId ? this.usageAnalytics.dailyTraffic(externalId, date).catch(() => null) : null,
-      externalId ? this.dailyProductSales(externalId, salesStart, salesEnd).catch(() => null) : null,
+      externalId ? this.dailyProductSales(externalId, salesStart, salesEnd, !calendar).catch(() => null) : null,
       externalId ? this.memberAttribution(externalId, date, date).catch(() => []) : []
     ]);
     const redemptions = rawRedemptions.map(policy.mark);
@@ -218,9 +221,9 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     const excludedMembers = attribution?.products.reduce((sum, p) =>
       sum + (policy.excludes({ platform: p.platform, externalProductId: p.productId, productName: p.label }) ? p.count : 0), 0) ?? 0;
     const calendarSettlement = settled && isCalendarSettlement(settled.sourcePayload, date, dateAfter) ? settled : null;
-    const { shifts: dailyShifts, hasAmbiguousSales, productReferences } = calendar
-      ? dailyCalendarFacts(from, until, calendarSettlement, redemptions, sales)
-      : dailyReportShiftFacts(shifts, redemptions, sales);
+    const { shifts: dailyShifts, hasAmbiguousSales, productReferences, productChecks } = calendar
+      ? dailyCalendarFacts(from, until, calendarSettlement, redemptions, sales?.rows ?? null)
+      : dailyReportShiftFacts(shifts, redemptions, sales?.rows ?? null);
     const time = (stamp: Date) => stamp.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
     const report: DailyReport = {
       store: this.storeView(store), date, basis, periodStart: from.toISOString(), periodEnd: until.toISOString(), shifts: dailyShifts,
@@ -234,9 +237,17 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
         calendar ? '自然日统计范围为北京时间 00:00 至次日 00:00。' : `交班日范围（北京时间） ${time(from)} 至 ${time(until)}。`,
         ...(!calendar && (!window.start.actual || !window.end.actual)
           ? [`部分实际晨班交班未采到，缺失边界暂用门店设置 ${cutoff}。`] : []),
+        ...(!calendar && window.relabeled ? ['来源班名与交班时段相反，本日报按实际起止时间展示白晚班。'] : []),
+        ...(!calendar && shifts.some(row => +row.shiftEndedAt - +row.shiftStartedAt >= 18 * 3600000)
+          ? ['存在超长连续班次，保留整班金额，未拆分白晚班。'] : []),
         ...(calendar && !calendarSettlement ? ['缺少可核验的零点至零点结算快照。'] : []),
         '到店人次统计自然日内开台记录，到店人数按同一批开台记录中的可识别访客去重。',
         ...(traffic?.hasUnidentifiedVisitors ? ['存在无法识别的上机访客，实际到店人数可能更多。'] : []),
+        ...productChecks.map(check => {
+          const label = calendar ? '全天' : check.label;
+          const amount = check.actual == null ? '' : `，明细 ¥${check.actual.toFixed(2)}，交班 ¥${check.expected.toFixed(2)}`;
+          return `商品明细待核（${label}）${check.reason}${amount}。暂不显示未核实的分类金额。`;
+        }),
         ...(hasAmbiguousSales ? ['部分班次时间重叠，相关核销和商品金额待核对。'] : []),
         ...(attribution
           ? [`新会员覆盖本店自 ${attribution.cohortStart} 起已采集开卡的会员，以自然日内首次上机统计。`,
@@ -247,7 +258,9 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
       ]
     };
     if (persisted) {
-      const frozen = structuredClone(persisted.payload as unknown as DailyReport);
+      const frozen = refreshMissing ? fillMissingProducts(saved!, report) : structuredClone(saved!);
+      if ((persisted.sourceSummary as { brushSignature?: string } | null)?.brushSignature === policy.signature)
+        return { report: frozen, sourceSummary: persisted.sourceSummary };
       for (const shift of frozen.shifts) {
         const same = report.shifts.find(item => item.label === shift.label && item.handedOverAt === shift.handedOverAt);
         shift.amounts[1] = same?.amounts[1] ?? null;
@@ -259,7 +272,8 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     return {
       report,
       sourceSummary: {
-        ruleVersion: 'daily-v4',
+        ruleVersion: 'daily-v5',
+        productChecks, handoverSnapshot: sales?.handoverSnapshot ?? null,
         brushSignature: policy.signature,
         basis,
         settlement: calendarSettlement ? { id: calendarSettlement.id, sourceHash: calendarSettlement.sourceHash } : null,
@@ -277,14 +291,16 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     };
   }
 
-  private async dailyProductSales(externalStoreId: string, start: string, end: string) {
+  private async dailyProductSales(externalStoreId: string, start: string, end: string, handover: boolean) {
     const query = new URLSearchParams({ externalStoreId, start, end });
+    if (handover) query.set('handover', 'true');
     const body = await this.readReportBridge<{
       contractVersion: string;
       rows: DailyProductSale[];
+      handoverSnapshot?: { through: string; sourceHash: string; ruleVersion: string };
       warnings?: string[];
     }>(`products/sales?${query}`);
-    return body.warnings?.length ? null : body.rows;
+    return body.warnings?.length ? null : body;
   }
 
   monthly(storeId: string, month: string | undefined, user: CurrentUser) {
@@ -912,7 +928,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
         });
         if (!store) return;
         const { report, sourceSummary } = await this.dailySnapshot(storeId, date);
-        if (time < '10:00' && report.shifts.some((shift) => !shift.handedOverAt)) return;
+        if (time < '12:00' && pendingProducts(report)) return;
         await this.prisma.v2OperationsReport.upsert({
           where, update: {},
           create: {
