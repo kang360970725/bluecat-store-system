@@ -49,12 +49,12 @@
     >
       该周期已锁定，历史排班和已产生考勤的班次不可修改。
     </n-alert>
-    <n-alert v-else-if="viewMode !== 'POSITION'" type="info" :bordered="false">
+    <n-alert v-else-if="matrixMode" type="info" :bordered="false">
       收银、外场建议每组 3
       人套用「白白夜夜休休」；客服、吧员和机动岗先配置本店班次，再按实际高峰期排班。
     </n-alert>
 
-    <div v-if="viewMode !== 'POSITION'" class="metric-strip schedule-metrics">
+    <div v-if="matrixMode" class="metric-strip schedule-metrics">
       <div>
         <span>排班天数</span><strong>{{ allDates.length }}</strong>
       </div>
@@ -76,9 +76,10 @@
     <n-card :bordered="false" class="schedule-board-card">
       <div class="board-toolbar">
         <n-radio-group v-model:value="viewMode" size="small">
+          <n-radio-button value="PERSON">个人排班</n-radio-button>
           <n-radio-button value="POSITION">岗位排班</n-radio-button>
-          <n-radio-button value="WEEK">周视图</n-radio-button>
-          <n-radio-button value="MONTH">月视图</n-radio-button>
+          <n-radio-button value="WEEK">周表</n-radio-button>
+          <n-radio-button value="MONTH">月表</n-radio-button>
         </n-radio-group>
         <n-space v-if="viewMode === 'WEEK'" align="center">
           <n-button
@@ -98,11 +99,7 @@
         <n-space>
           <n-button size="small" secondary @click="load">刷新</n-button>
           <n-button
-            v-if="
-              canManage &&
-              schedule?.status !== 'LOCKED' &&
-              viewMode !== 'POSITION'
-            "
+            v-if="canManage && schedule?.status !== 'LOCKED' && matrixMode"
             size="small"
             type="primary"
             @click="openAdd"
@@ -115,8 +112,18 @@
         >{{ loadError }} <n-button text @click="load">重试</n-button></n-alert
       >
       <n-spin v-else :show="loading">
+        <PersonalScheduleBoard
+          v-if="viewMode === 'PERSON' && options && schedule"
+          :period="schedule"
+          :options="options"
+          :staff="employeeRows"
+          :dates="allDates"
+          :editable="canManage && !loading && !saving"
+          @saved="load"
+          @edit="openCell"
+        />
         <PositionScheduleBoard
-          v-if="viewMode === 'POSITION' && options && schedule"
+          v-else-if="viewMode === 'POSITION' && options && schedule"
           v-model="selectedDate"
           :dates="allDates"
           :positions="options.positions"
@@ -130,7 +137,7 @@
           @assign="openCell"
           @edit="adjustAssignment"
         />
-        <template v-else-if="viewMode !== 'POSITION'">
+        <template v-else-if="matrixMode">
           <div class="matrix-wrap">
             <table
               class="schedule-matrix"
@@ -157,7 +164,12 @@
                       {{ row.position.name }} · 休
                       {{ employeeRestCount(row.employee.id) }} 天
                       <b
-                        v-if="positionRestTarget(row.position.name)"
+                        v-if="
+                          positionRestTarget(row.position.name) &&
+                          !schedule?.personalRules?.some(
+                            (r) => r.employeeId === row.employee.id
+                          )
+                        "
                         :class="{
                           'rest-alert': employeeRestCount(row.employee.id) !== 4
                         }"
@@ -211,7 +223,7 @@
           <n-empty v-if="!employeeRows.length" description="本店暂无在岗员工" />
         </template>
       </n-spin>
-      <div v-if="viewMode !== 'POSITION'" class="matrix-legend">
+      <div v-if="matrixMode" class="matrix-legend">
         <span><i class="day" />早班 / 白班</span>
         <span><i class="night" />晚班 / 夜班</span>
         <span><i class="custom" />自定义班次</span>
@@ -411,7 +423,7 @@
             v-model:value="batchEmploymentIds"
             multiple
             filterable
-            :options="employmentOptions"
+            :options="batchOptions"
             placeholder="选择需要套用的员工"
           />
         </n-form-item>
@@ -427,7 +439,7 @@
           ><n-select v-model:value="singleShiftId" :options="shiftOptions"
         /></n-form-item>
         <n-alert type="warning" :bordered="false">
-          批量套用会覆盖所选员工在本周期内的普通排班，不会覆盖加班。已有考勤或锁定记录时系统会拒绝操作。
+          批量套用仅用于未设个人规则的员工，会覆盖本周期普通排班，保留加班。已有考勤或锁定记录时系统会拒绝操作。
         </n-alert>
       </n-form>
       <template #footer
@@ -631,6 +643,7 @@ import {
   type V2ScheduleDetail,
   type V2ScheduleOptions
 } from '@/api/v2-operations';
+import PersonalScheduleBoard from './PersonalScheduleBoard.vue';
 import PositionScheduleBoard from './PositionScheduleBoard.vue';
 import { storeDisplayName } from '@/utils/store-display';
 import { useAuthStore } from '@/stores/auth';
@@ -646,7 +659,10 @@ const schedule = ref<V2ScheduleDetail | null>(null);
 const options = ref<V2ScheduleOptions | null>(null);
 const loading = ref(false);
 const saving = ref(false);
-const viewMode = ref<'POSITION' | 'WEEK' | 'MONTH'>('POSITION');
+const viewMode = ref<'PERSON' | 'POSITION' | 'WEEK' | 'MONTH'>('PERSON');
+const matrixMode = computed(
+  () => viewMode.value === 'WEEK' || viewMode.value === 'MONTH'
+);
 const selectedDate = ref('');
 const pickingEmployee = ref(false);
 const batchPositionId = ref<string | null>(null);
@@ -821,6 +837,16 @@ const employmentOptions = computed(() =>
     label: `${item.employee.name} · ${item.position.name}`,
     value: item.id
   }))
+);
+const batchOptions = computed(() =>
+  employmentOptions.value.filter(
+    (o) =>
+      !schedule.value?.personalRules?.some(
+        (r) =>
+          r.employeeId ===
+          employments.value.find((e) => e.id === o.value)?.employee.id
+      )
+  )
 );
 const positionOptions = computed(
   () =>
@@ -1170,7 +1196,7 @@ function copyPrevious() {
   dialog.warning({
     title: '复制上月排班',
     content:
-      '将覆盖当前草稿中的普通排班与休息安排，已排加班不受影响。如有员工变动，请先设置工作继承。',
+      '将覆盖未设个人规则员工的普通排班与休息安排，保留个人规则员工和已排加班。如有员工变动，请先设置工作继承。',
     positiveText: '确认复制',
     negativeText: '取消',
     onPositiveClick: async () => {

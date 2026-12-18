@@ -1381,6 +1381,7 @@ model V2PayrollAuditLog {
 }
 
 model V2Employment {
+  scheduleRules V2PersonalScheduleRule[]
   id         String                @id @default(cuid())
   employeeId String                @map("employee_id")
   employee   V2Employee            @relation(fields: [employeeId], references: [id])
@@ -1788,7 +1789,27 @@ model V2SchedulePeriod {
   @@map("v2_schedule_periods")
 }
 
+// Immutable revisions keep the exact employee cycle used to generate each draft.
+model V2PersonalScheduleRule {
+  id           Int          @id @default(autoincrement())
+  employmentId String       @map("employment_id")
+  employment   V2Employment @relation(fields: [employmentId], references: [id])
+  effectiveOn  DateTime     @map("effective_on") @db.Date
+  anchorOn     DateTime     @map("anchor_on") @db.Date
+  cycle        Json
+  createdBy    String       @map("created_by")
+  createdAt    DateTime     @default(now()) @map("created_at")
+  assignments  V2ScheduleAssignment[]
+
+  @@index([employmentId, effectiveOn, id], map: "v2_personal_rule_employment_date_idx")
+  @@map("v2_personal_schedule_rules")
+}
+
 model V2ScheduleAssignment {
+  personalRuleId Int? @map("personal_rule_id")
+  personalRule V2PersonalScheduleRule? @relation(fields: [personalRuleId], references: [id], onDelete: Restrict)
+  @@index([personalRuleId])
+
   attendancePunches V2AttendancePunch[]
   attendanceCorrections V2AttendanceCorrection[]
   id         String           @id @default(cuid())

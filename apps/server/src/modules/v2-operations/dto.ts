@@ -80,6 +80,16 @@ export class SaveV2StoreShiftDto {
   sort?: number;
 }
 
+export class SavePersonalScheduleDto {
+  @ApiProperty() @IsString() employmentId!: string;
+  @ApiProperty() @IsInt() @Min(0) @Max(30) phase!: number;
+  @ApiProperty() @IsInt() @Min(0) expectedRuleId!: number;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() replaceManual?: boolean;
+  @ApiProperty({ type: [Object] })
+  @IsArray()
+  cycle!: Array<{ positionId: string; shiftId: string | null }>;
+}
+
 export class ApplyV2ScheduleCycleDto {
   @ApiPropertyOptional() @IsOptional() @IsString() positionId?: string;
   @ApiProperty() @IsArray() @IsString({ each: true }) employmentIds!: string[];

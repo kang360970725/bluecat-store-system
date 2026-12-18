@@ -42,6 +42,7 @@ import {
   CreateV2ScorePlanDto,
   CreateV2ShiftTemplateDto,
   ApplyV2ScheduleCycleDto,
+  SavePersonalScheduleDto,
   GenerateV2TargetAllocationsDto,
   SaveV2WecomWebhookDto,
   SaveV2StoreShiftDto,
@@ -55,6 +56,7 @@ import {
   projectMonthlyRevenue,
   roundMetric
 } from './operations-dashboard.metrics';
+import { personalRules, populatePersonalSchedules, savePersonalSchedule } from './personal-schedule';
 import { scheduleCycleValue, sourceOffsetForTargetDay } from './schedule-cycle';
 
 const CAPTURE_MODULES = new Set([
@@ -2810,22 +2812,40 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('排班结束日期不能早于开始日期');
     if ((endsOn.getTime() - startsOn.getTime()) / 86_400_000 + 1 > 31)
       throw new BadRequestException('单个排班周期最长 31 天');
-    const overlap = await this.prisma.v2SchedulePeriod.count({
-      where: {
-        storeId: dto.storeId,
-        startsOn: { lte: endsOn },
-        endsOn: { gte: startsOn }
-      }
+    return this.writeSchedule(async (tx) => {
+      const overlap = await tx.v2SchedulePeriod.count({
+        where: {
+          storeId: dto.storeId,
+          startsOn: { lte: endsOn },
+          endsOn: { gte: startsOn }
+        }
+      });
+      if (overlap) throw new BadRequestException('所选日期与已有排班周期重叠');
+      const period = await tx.v2SchedulePeriod.create({
+        data: {
+          storeId: dto.storeId,
+          startsOn,
+          endsOn,
+          createdBy: user.id,
+          updatedBy: user.id
+        }
+      });
+      await populatePersonalSchedules(tx, period, user.id);
+      return period;
     });
-    if (overlap) throw new BadRequestException('所选日期与已有排班周期重叠');
-    return this.prisma.v2SchedulePeriod.create({
-      data: {
-        storeId: dto.storeId,
-        startsOn,
-        endsOn,
-        createdBy: user.id,
-        updatedBy: user.id
-      }
+  }
+
+  async savePersonalRule(
+    id: string,
+    dto: SavePersonalScheduleDto,
+    user: CurrentUser
+  ) {
+    return this.writeSchedule(async (tx) => {
+      const period = await tx.v2SchedulePeriod.findUnique({ where: { id } });
+      if (!period || period.status !== 'DRAFT')
+        throw new BadRequestException('仅可配置草稿排班');
+      this.assertScheduleStore(user, period.storeId);
+      return savePersonalSchedule(tx, period, dto, user.id);
     });
   }
 
@@ -2848,7 +2868,7 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
     });
     if (!period) throw new NotFoundException('排班周期不存在');
     this.assertScheduleStore(user, period.storeId);
-    return period;
+    return { ...period, personalRules: await personalRules(this.prisma, period) };
   }
 
   async storeScheduleOptions(storeId: string, user: CurrentUser) {
@@ -3156,6 +3176,9 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
           dto.employmentIds.length
         )
           throw new BadRequestException('同一名员工只能选择一次');
+        const personal = await personalRules(tx, period);
+        if (personal.some((r) => employments.some((e) => e.employeeId === r.employeeId)))
+          throw new BadRequestException('选中员工已有个人排班，请在个人排班中调整');
         const positionIds = [
           ...new Set(employments.map((e) => dto.positionId ?? e.positionId))
         ];
@@ -3258,6 +3281,7 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
         if (!target || target.status !== 'DRAFT')
           throw new BadRequestException('仅草稿排班可复制上月安排');
         this.assertScheduleStore(user, target.storeId);
+        const protectedIds = (await personalRules(tx, target)).map((r) => r.employeeId);
         const source = await tx.v2SchedulePeriod.findFirst({
           where: {
             storeId: target.storeId,
@@ -3343,6 +3367,7 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
               const workDate = new Date(
                 target.startsOn.getTime() + dayIndex * 86_400_000
               );
+              if (protectedIds.includes(item.employeeId)) return [];
               const directEmployment = employments.find(
                 (employment) =>
                   employment.employeeId === item.employeeId &&
@@ -3365,6 +3390,7 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
                 missing.add(item.employee.name);
                 return [];
               }
+              if (protectedIds.includes(employment.employeeId)) return [];
               const positionId = directEmployment
                 ? item.positionId
                 : employment.positionId;
@@ -3399,10 +3425,13 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
           throw new BadRequestException(
             `请先为离职员工设置工作继承：${[...missing].join('、')}`
           );
+        if (!rows.length)
+          throw new BadRequestException('没有可复制的安排，个人排班已保留');
         await this.preventOvertimeOverlap(tx, target.id, rows);
         const protectedCount = await tx.v2ScheduleAssignment.count({
           where: {
             periodId: target.id,
+            employeeId: { notIn: protectedIds },
             overtime: false,
             OR: [
               { lockedAt: { not: null } },
@@ -3416,7 +3445,7 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
             '当前排班已有锁定或考勤记录，不能整月覆盖'
           );
         await tx.v2ScheduleAssignment.deleteMany({
-          where: { periodId: target.id, overtime: false }
+          where: { periodId: target.id, overtime: false, employeeId: { notIn: protectedIds } }
         });
         await tx.v2ScheduleAssignment.createMany({ data: rows });
         return { sourcePeriodId: source.id, created: rows.length };
@@ -3509,6 +3538,7 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
       data: {
         shiftId: dto.isRest ? null : dto.shiftId,
         positionId,
+        personalRuleId: null,
         isRest: Boolean(dto.isRest),
         note: dto.note?.trim() || null,
         updatedBy: user.id

@@ -3,7 +3,7 @@
     <div class="schedule-toolbar">
       <div>
         <strong>门店排班</strong>
-        <span>按岗位安排当班员工，也可查看每周和每月班表</span>
+        <span>按员工设置循环，按岗位查看当班人员。创建新月份时自动沿用个人规则。</span>
       </div>
       <n-space>
         <n-date-picker

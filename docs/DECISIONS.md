@@ -172,6 +172,8 @@ This is the current business-rule register. New decisions are appended with a da
 
 ## Store workforce scheduling (2026-11-19)
 
+- 2026-12-18 · 门店按员工单独配置排班。上 4 休 2、上 3 休 1 等模板用于快速填入个人循环。同一岗位可安排多人，允许不同起始轮次和错峰班次。每个工作日可单独指定本店岗位和班次，例如客服、外场、前台、休息循环。没有调整时，后续月份按连续自然日沿用个人循环，月初不重置。单日调班不改变后续轮次。考勤与计薪规则保持不变。
+
 - 2026-12-18 · 店长在门店工作台按岗位查看当日班表，从本店在职且当日任职有效的员工中选人。使用本店有效的排班岗位，普通班次允许临时跨岗。排班仅记录当班岗位，不调整员工人事任职、账号授权、计薪或成本归属。员工无需绑定同名授权岗位。兼岗员工同日仍只能有一条普通安排。
 
 - Workforce scheduling belongs to the store workspace. The default store-manager role receives `schedule:view` and `schedule:update` and manages only an authorized store; a super administrator may manage every store. Operations configuration is not the primary scheduling workspace. Custom roles still receive scheduling access only when those permissions are explicitly assigned.
