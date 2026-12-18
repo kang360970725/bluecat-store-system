@@ -49,13 +49,14 @@
             <span class="menu-icon">☰</span>
           </n-button>
           <div>
-            <div class="page-title" v-if="!isMobile || storeOptions.length < 2">门店运营后台</div>
+            <h1 v-if="mobileAccounts" class="account-title">账号管理</h1>
+            <div class="page-title" v-else-if="!isMobile || storeOptions.length < 2">门店运营后台</div>
             <div class="page-subtitle">经营数据与门店协同中心</div>
           </div>
         </div>
         <n-space align="center" :wrap="false"
           ><n-select
-            v-if="storeOptions.length > 1"
+            v-if="!mobileAccounts && storeOptions.length > 1"
             :value="auth.user?.storeId"
             :options="storeOptions"
             :loading="switchingStore"
@@ -109,6 +110,7 @@ const storeOptions = ref<Array<{ label: string; value: string }>>([]);
 const switchingStore = ref(false);
 const breakpoints = useBreakpoints(breakpointsTailwind);
 const isMobile = breakpoints.smaller('md');
+const mobileAccounts = computed(() => isMobile.value && route.name === 'v2-accounts');
 const { width: viewportWidth } = useWindowSize();
 const routeMenuMap: Record<string, { key: string; parent?: string }> = {
   '/': { key: 'v2-store-center', parent: 'business-group' },
@@ -478,6 +480,7 @@ onMounted(() => void loadStoreOptions());
   gap: 10px;
   min-width: 0;
 }
+.account-title { font-size: 18px; font-weight: 700; }
 .store-switcher {
   width: min(180px, 48vw);
 }

@@ -1,6 +1,6 @@
 <template>
   <div class="page-stack accounts">
-    <div class="section-head">
+    <div v-if="!mobile" class="section-head">
       <div>
         <h1>账号管理</h1>
         <p>账号可兼任多个门店岗位。同店角色权限合并，跨店切换后分别生效。</p>
@@ -15,19 +15,58 @@
         >
       </n-space>
     </div>
-    <n-card :bordered="false">
-      <n-tabs :value="tab" @update:value="changeTab">
-        <n-tab name="accounts">登录账号</n-tab
-        ><n-tab name="posts">门店岗位</n-tab>
-      </n-tabs>
-      <div class="filters">
+    <div v-if="mobile" class="mobile-tools">
+      <div class="mobile-switch">
+        <div class="segments" role="group" aria-label="管理内容">
+          <button
+            :aria-pressed="tab === 'accounts'"
+            @click="changeTab('accounts')"
+          >
+            登录账号
+          </button>
+          <button :aria-pressed="tab === 'posts'" @click="changeTab('posts')">
+            门店岗位
+          </button>
+        </div>
+        <n-button
+          type="primary"
+          :disabled="!data || loading"
+          @click="tab === 'accounts' ? edit('create') : edit('post')"
+        >
+          <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          {{ tab === 'accounts' ? '开通账号' : '新增岗位' }}
+        </n-button>
+      </div>
+      <div class="mobile-search">
         <n-input
           v-model:value="query"
           clearable
           :placeholder="
             tab === 'accounts' ? '搜索姓名、手机号或员工编号' : '搜索岗位或角色'
           "
-        />
+        >
+          <template #prefix
+            ><svg class="glyph" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="10.5" cy="10.5" r="7" />
+              <path d="m16 16 5 5" /></svg
+          ></template>
+        </n-input>
+        <button
+          class="filter-trigger"
+          :class="{ active: store || status }"
+          :aria-expanded="filtersOpen"
+          @click="filtersOpen = !filtersOpen"
+        >
+          <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 7h8m5 0h5M3 17h4m5 0h9" />
+            <circle cx="13.5" cy="7" r="2.5" />
+            <circle cx="9.5" cy="17" r="2.5" /></svg
+          >筛选
+        </button>
+      </div>
+      <div v-if="filtersOpen" class="filter-fields">
         <n-select
           v-model:value="store"
           filterable
@@ -43,12 +82,134 @@
           placeholder="全部状态"
         />
       </div>
+      <div v-else-if="store || status" class="applied">
+        <button v-if="store" @click="store = null">
+          {{ storeName(store) }} ×
+        </button>
+        <button v-if="status" @click="status = null">
+          {{ statusOptions.find((o) => o.value === status)?.label }} ×
+        </button>
+      </div>
+      <div class="list-summary">
+        <span v-if="loading">正在刷新…</span>
+        <span v-else-if="!data">暂无可用数据</span>
+        <span v-else-if="tab === 'accounts'"
+          >共 {{ accounts.length }} 个账号 ·
+          {{ accounts.filter((a) => a.status === 'ACTIVE').length }}
+          个启用</span
+        >
+        <span v-else>共 {{ posts.length }} 个岗位</span>
+        <button :disabled="loading" @click="load">
+          <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20 10a8 8 0 1 0-.7 6M20 4v6h-6" /></svg
+          >刷新
+        </button>
+      </div>
+    </div>
+    <n-card
+      :bordered="false"
+      :content-style="mobile ? 'padding:0' : undefined"
+      class="results"
+    >
+      <template v-if="!mobile">
+        <n-tabs :value="tab" @update:value="changeTab">
+          <n-tab name="accounts">登录账号</n-tab
+          ><n-tab name="posts">门店岗位</n-tab>
+        </n-tabs>
+        <div class="filters">
+          <n-input
+            v-model:value="query"
+            clearable
+            :placeholder="
+              tab === 'accounts'
+                ? '搜索姓名、手机号或员工编号'
+                : '搜索岗位或角色'
+            "
+          />
+          <n-select
+            v-model:value="store"
+            filterable
+            clearable
+            :options="stores"
+            placeholder="全部门店"
+          />
+          <n-select
+            v-if="tab === 'accounts'"
+            v-model:value="status"
+            clearable
+            :options="statusOptions"
+            placeholder="全部状态"
+          />
+        </div>
+      </template>
       <n-alert v-if="error" type="error"
         >{{ error }} <n-button text @click="load">重试</n-button></n-alert
       >
-      <p v-if="loading">正在读取账号和门店岗位…</p>
+      <p v-if="loading && !mobile">正在读取账号和门店岗位…</p>
       <template v-if="data">
-        <template v-if="tab === 'accounts'">
+        <template v-if="mobile">
+          <template v-if="tab === 'accounts'">
+            <button
+              v-for="a in accounts"
+              :key="a.id"
+              class="contact"
+              :disabled="loading"
+              @click="edit('details', a)"
+            >
+              <span aria-hidden="true" class="avatar" :class="avatarTone(a)">{{
+                Array.from(a.displayName)[0]
+              }}</span>
+              <span class="contact-copy">
+                <span class="contact-heading"
+                  ><strong>{{ a.displayName }}</strong>
+                  <span
+                    class="state"
+                    :class="{ live: a.status === 'ACTIVE' }"
+                    >{{ labels[a.status] }}</span
+                  >
+                </span>
+                <span class="phone">{{ a.username }}</span>
+                <span class="assignment">{{ summary(a) }}</span>
+              </span>
+              <svg class="glyph arrow" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m9 6 6 6-6 6" />
+              </svg>
+            </button>
+          </template>
+          <template v-else>
+            <button
+              v-for="p in posts"
+              :key="p.id"
+              class="contact"
+              :disabled="loading"
+              @click="edit('post', undefined, p)"
+            >
+              <span class="avatar" aria-hidden="true"
+                ><svg class="glyph" viewBox="0 0 24 24">
+                  <path
+                    d="M4 10v10h16V10M3 10l2-6h14l2 6a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0Zm6 10v-5h6v5"
+                  /></svg
+              ></span>
+              <span class="contact-copy">
+                <span class="contact-heading"
+                  ><strong>{{ p.name }}</strong
+                  ><span class="state" :class="{ live: usable(p) }">{{
+                    usable(p) ? '启用' : '已失效'
+                  }}</span></span
+                >
+                <span class="phone">{{ storeName(p.storeId) }}</span>
+                <span class="assignment"
+                  >{{ roleName(p.roleId) }} ·
+                  {{ p._count.accounts }} 个账号</span
+                >
+              </span>
+              <svg class="glyph arrow" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m9 6 6 6-6 6" />
+              </svg>
+            </button>
+          </template>
+        </template>
+        <template v-else-if="tab === 'accounts'">
           <div class="hint">
             共 {{ accounts.length }} 个账号 ·
             {{ accounts.filter((a) => a.status === 'ACTIVE').length }} 个启用
@@ -146,18 +307,85 @@
         />
       </template>
     </n-card>
-    <n-modal
-      v-model:show="visible"
-      preset="card"
-      class="bc-modal-md"
-      :title="title"
-      :closable="!saving"
-      :mask-closable="false"
-      :close-on-esc="!saving"
-      content-style="max-height:calc(100dvh - 210px);overflow-y:auto"
-      @after-leave="password = ''"
-    >
-      <n-form label-placement="top" :disabled="saving">
+    <DefineBody>
+      <template v-if="mode === 'details' && selected">
+        <div class="person">
+          <span
+            class="avatar"
+            :class="avatarTone(selected)"
+            aria-hidden="true"
+            >{{ Array.from(selected.displayName)[0] }}</span
+          >
+          <div class="contact-copy">
+            <span class="contact-heading"
+              ><strong>{{ selected.displayName }}</strong
+              ><span
+                class="state"
+                :class="{ live: selected.status === 'ACTIVE' }"
+                >{{ labels[selected.status] }}</span
+              ></span
+            >
+            <span class="phone"
+              >{{ selected.username }} ·
+              {{ selected.employee?.employeeNo || '独立账号' }}</span
+            >
+          </div>
+        </div>
+        <p class="hint">
+          {{
+            selected.mustChangePassword
+              ? '下次登录需改密'
+              : selected.lastLoginAt
+                ? '最近登录 ' +
+                  new Date(selected.lastLoginAt).toLocaleString('zh-CN')
+                : '尚未登录'
+          }}
+        </p>
+        <div class="assignments">
+          <strong>{{ selected.usesStorePosts ? '门店岗位' : '原授权' }}</strong>
+          <p v-if="!selected.usesStorePosts">
+            {{
+              selected.roles.map((r) => r.role.name).join('、') ||
+              '未配置账号角色'
+            }}
+          </p>
+          <p v-else-if="!selected.postBindings.length">未绑定岗位</p>
+          <div
+            v-for="b in selected.postBindings"
+            :key="b.postId"
+            class="assignment-row"
+          >
+            <template v-if="postMap.has(b.postId)">
+              <span>{{ storeName(postMap.get(b.postId)!.storeId) }}</span>
+              <strong>{{ postMap.get(b.postId)!.name }}</strong>
+              <small>{{
+                usable(postMap.get(b.postId)!)
+                  ? roleName(postMap.get(b.postId)!.roleId)
+                  : '岗位已失效'
+              }}</small>
+            </template>
+            <span v-else>岗位已不可用</span>
+          </div>
+        </div>
+        <p v-if="protectedAccount(selected)" class="hint">
+          系统保护，无法在此修改。
+        </p>
+        <div v-else class="detail-actions">
+          <n-button type="primary" @click="edit('bindings', selected)"
+            >绑定岗位</n-button
+          >
+          <n-button @click="edit('profile', selected)">编辑账号</n-button>
+          <n-button
+            quaternary
+            :type="selected.status === 'ACTIVE' ? 'error' : 'primary'"
+            @click="edit('status', selected)"
+            >{{
+              selected.status === 'ACTIVE' ? '停用账号' : '启用账号'
+            }}</n-button
+          >
+        </div>
+      </template>
+      <n-form v-else :key="mode" label-placement="top" :disabled="saving">
         <p v-if="selected" class="identity">
           {{ selected.displayName }} · {{ selected.username }}
         </p>
@@ -196,9 +424,7 @@
           <n-checkbox v-model:checked="enabled">启用岗位</n-checkbox>
           <p v-if="post" class="hint">
             此岗位已绑定
-            {{
-              post._count.accounts
-            }}
+            {{ post._count.accounts }}
             个账号。修改角色或启停岗位会立即更新这些账号在本店的权限。
           </p>
         </template>
@@ -209,14 +435,18 @@
               filterable
               clearable
               :options="employees"
-              placeholder="搜索未开户员工，留空建立独立账号"
+              placeholder="留空则开通独立账号"
               @update:value="fillEmployee"
           /></n-form-item>
           <n-form-item label="显示名称"
-            ><n-input v-model:value="name" :maxlength="80"
+            ><n-input
+              v-model:value="name"
+              placeholder="请输入姓名或昵称"
+              :maxlength="80"
           /></n-form-item>
           <n-form-item label="登录手机号"
             ><n-input
+              :input-props="{ inputmode: 'tel' }"
               v-model:value="username"
               :maxlength="11"
               placeholder="11 位手机号"
@@ -234,7 +464,16 @@
           </p>
         </template>
         <template v-if="mode === 'bindings' || mode === 'create'">
-          <n-form-item label="门店岗位（可多选）"
+          <n-alert v-if="selected && !selected.usesStorePosts" type="warning"
+            >保存后，原授权将被所选岗位替换。请核对所有兼岗。</n-alert
+          >
+          <AccountPostPicker
+            v-if="mobile"
+            v-model="postIds"
+            :options="pickerItems"
+            :disabled="saving"
+          />
+          <n-form-item v-else label="门店岗位（可多选）"
             ><n-select
               v-model:value="postIds"
               filterable
@@ -243,13 +482,12 @@
               :options="postOptions"
               placeholder="搜索门店或岗位"
           /></n-form-item>
-          <p class="hint">
-            未绑定岗位时可登录，无门店岗位权限。请在「门店岗位」页签维护可选岗位。
+          <p class="hint" v-if="!postIds.length">
+            未绑定岗位时可以登录，但没有门店岗位权限。
           </p>
-          <n-alert v-if="selected && !selected.usesStorePosts" type="warning"
-            >保存后将停用此账号的原授权，只按所选岗位授权。请核对所有门店和兼岗。</n-alert
-          >
-          <p v-if="selected" class="hint">保存后该账号需重新登录。</p>
+          <p v-if="selected" class="hint">
+            同店权限合并，各店独立生效。保存后需重新登录。
+          </p>
         </template>
         <n-alert
           v-if="mode === 'status'"
@@ -260,32 +498,79 @@
               : '停用后立即撤销登录会话。员工档案、岗位绑定和历史记录均保留。'
           }}</n-alert
         >
-        <n-alert v-if="formError" type="error">{{ formError }}</n-alert>
+        <n-alert v-if="formError && !mobile" type="error">{{
+          formError
+        }}</n-alert>
       </n-form>
-      <template #footer>
-        <n-space justify="end">
-          <n-button :disabled="saving" @click="visible = false">取消</n-button>
-          <n-button
-            :type="mode === 'status' && !enabled ? 'error' : 'primary'"
-            :loading="saving"
-            @click="save"
-            >{{
-              mode === 'status'
-                ? '确认' + title
-                : mode === 'bindings' && !selected?.usesStorePosts
-                  ? '切换为岗位授权'
-                  : '保存'
-            }}</n-button
-          >
-        </n-space>
-      </template>
+    </DefineBody>
+    <DefineActions>
+      <n-space justify="end">
+        <n-button :disabled="saving" @click="visible = false">取消</n-button>
+        <n-button
+          :type="mode === 'status' && !enabled ? 'error' : 'primary'"
+          :loading="saving"
+          @click="save"
+          >{{
+            mode === 'status'
+              ? '确认' + title
+              : mode === 'bindings' && !selected?.usesStorePosts
+                ? '切换为岗位授权'
+                : '保存'
+          }}</n-button
+        >
+      </n-space>
+    </DefineActions>
+    <n-drawer
+      v-if="mobile"
+      v-model:show="visible"
+      placement="bottom"
+      class="account-drawer"
+      height="auto"
+      :auto-focus="false"
+      :mask-closable="mode === 'details'"
+      :close-on-esc="!saving"
+      style="max-height: 92dvh; border-radius: 22px 22px 0 0; overflow: hidden"
+      @after-leave="password = ''"
+    >
+      <n-drawer-content
+        :title="title"
+        :closable="!saving"
+        :native-scrollbar="true"
+        body-content-style="padding:16px 20px calc(16px + env(safe-area-inset-bottom));overflow-wrap:anywhere"
+        footer-style="display:block;flex-shrink:0;padding:12px 20px calc(12px + env(safe-area-inset-bottom))"
+      >
+        <ReuseBody />
+        <template v-if="mode !== 'details'" #footer>
+          <p v-if="formError" role="alert" class="save-error">
+            {{ formError }}
+          </p>
+          <ReuseActions />
+        </template>
+      </n-drawer-content>
+    </n-drawer>
+    <n-modal
+      v-else
+      v-model:show="visible"
+      preset="card"
+      class="bc-modal-md"
+      :title="title"
+      :closable="!saving"
+      :mask-closable="false"
+      :close-on-esc="!saving"
+      content-style="max-height:calc(100dvh - 210px);overflow-y:auto"
+      @after-leave="password = ''"
+    >
+      <ReuseBody />
+      <template v-if="mode !== 'details'" #footer><ReuseActions /></template>
     </n-modal>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { NTab, NTabs, useMessage } from 'naive-ui';
+import { createReusableTemplate, useMediaQuery } from '@vueuse/core';
+import { NDrawer, NDrawerContent, NTab, NTabs, useMessage } from 'naive-ui';
+import AccountPostPicker from './AccountPostPicker.vue';
 import { NSelect } from '@/components/Select';
 import { useAuthStore } from '@/stores/auth';
 import {
@@ -296,6 +581,10 @@ import {
   type Post
 } from '@/api/account-admin';
 
+const [DefineBody, ReuseBody] = createReusableTemplate();
+const [DefineActions, ReuseActions] = createReusableTemplate();
+const mobile = useMediaQuery('(max-width: 767px)');
+const filtersOpen = ref(false);
 const message = useMessage();
 const auth = useAuthStore();
 const data = ref<Catalog>();
@@ -339,6 +628,31 @@ function postLabel(id: string) {
         (usable(p) ? '' : '（已失效）')
     : '岗位已不可用';
 }
+function avatarTone(a: Account) {
+  return a.status !== 'ACTIVE'
+    ? 'inactive'
+    : ['blue', 'violet', 'teal'][a.id.charCodeAt(a.id.length - 1) % 3];
+}
+function summary(a: Account) {
+  if (!a.usesStorePosts)
+    return (
+      '原授权 · ' +
+      (a.roles.map((r) => r.role.name).join('、') || '未配置账号角色')
+    );
+  if (!a.postBindings.length) return '未绑定岗位';
+  const items = a.postBindings.map((b) => postMap.value.get(b.postId));
+  const first =
+    items.find(
+      (p) => p && usable(p) && (!store.value || p.storeId === store.value)
+    ) ?? items[0];
+  if (!first) return '岗位已不可用';
+  const label =
+    storeName(first.storeId) +
+    ' · ' +
+    first.name +
+    (usable(first) ? '' : '（已失效）');
+  return items.length > 1 ? label + ' 等 ' + items.length + ' 个岗位' : label;
+}
 const postOptions = computed(() => [
   ...(data.value?.posts
     .filter(usable)
@@ -349,6 +663,19 @@ const invalidPosts = computed(() =>
   postIds.value.filter((id) => {
     const p = postMap.value.get(id);
     return !p || !usable(p);
+  })
+);
+const pickerItems = computed(() =>
+  postOptions.value.map(({ value: id }) => {
+    const row = postMap.value.get(id);
+    return {
+      id,
+      storeId: row?.storeId ?? '',
+      store: row ? storeName(row.storeId) : '门店不可用',
+      name: row?.name ?? '未知岗位',
+      role: row ? roleName(row.roleId) : '',
+      invalid: !row || !usable(row)
+    };
   })
 );
 const protectedAccount = (a: Account) =>
@@ -383,6 +710,7 @@ const posts = computed(
     ) ?? []
 );
 function changeTab(value: 'accounts' | 'posts') {
+  if (tab.value === value) return;
   tab.value = value;
   query.value = '';
   status.value = null;
@@ -399,9 +727,9 @@ async function load() {
     loading.value = false;
   }
 }
-const mode = ref<'post' | 'create' | 'profile' | 'bindings' | 'status'>(
-  'create'
-);
+const mode = ref<
+  'details' | 'post' | 'create' | 'profile' | 'bindings' | 'status'
+>('create');
 const selected = ref<Account>(),
   post = ref<Post>();
 const name = ref(''),
@@ -415,6 +743,7 @@ const postIds = ref<string[]>([]),
 const title = computed(
   () =>
     ({
+      details: '账号详情',
       post: post.value ? '编辑岗位' : '新增岗位',
       create: '开通账号',
       profile: '编辑账号',
@@ -532,6 +861,13 @@ onMounted(load);
   line-height: 1.7;
   margin: 4px 0 8px;
 }
+.save-error {
+  color: #b42318;
+  margin-bottom: 10px;
+  max-height: 16dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
 .identity {
   font-weight: 600;
   margin-bottom: 16px;
@@ -550,14 +886,312 @@ onMounted(load);
     justify-self: start;
   }
 }
+
+.glyph {
+  width: 18px;
+  height: 18px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+}
+.mobile-tools,
+.mobile-switch,
+.mobile-search,
+.segments,
+.filter-trigger,
+.filter-fields,
+.applied,
+.list-summary,
+.list-summary button,
+.contact,
+.contact-heading,
+.person {
+  display: flex;
+  align-items: center;
+}
+.mobile-tools {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+.mobile-switch,
+.mobile-search,
+.filter-fields,
+.applied {
+  gap: 10px;
+}
+.segments {
+  flex: 1;
+  padding: 3px;
+  background: #e7edf6;
+  border-radius: 13px;
+}
+.segments button {
+  flex: 1;
+  min-height: 38px;
+  font-weight: 600;
+  color: #52647c;
+  white-space: nowrap;
+  border-radius: 10px;
+}
+.segments button[aria-pressed='true'] {
+  color: var(--bc-primary);
+  background: white;
+  box-shadow: 0 1px 4px #253e6914;
+}
+.mobile-switch :deep(.n-button) {
+  height: 44px;
+  padding: 0 12px;
+}
+.mobile-switch .glyph {
+  margin-right: 4px;
+}
+.mobile-search :deep(.n-input) {
+  --n-height: 44px !important;
+  flex: 1;
+  min-width: 0;
+}
+.mobile-search :deep(.n-input__prefix) {
+  color: var(--bc-muted);
+}
+.filter-trigger {
+  gap: 6px;
+  padding: 0 12px;
+  min-height: 44px;
+  border-radius: 10px;
+  background: white;
+  border: 1px solid var(--bc-border);
+  color: #334155;
+}
+.filter-trigger.active,
+.filter-trigger[aria-expanded='true'],
+.applied button {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+}
+.applied {
+  flex-wrap: wrap;
+}
+.applied button {
+  padding: 8px 12px;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.list-summary {
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--bc-muted);
+  margin: -9px 0 -4px 4px;
+}
+.list-summary button {
+  height: 44px;
+  gap: 5px;
+  padding: 0 6px;
+}
+.list-summary .glyph {
+  width: 15px;
+}
+.contact {
+  position: relative;
+  text-align: left;
+  width: 100%;
+  padding: 17px 16px;
+  gap: 12px;
+}
+.contact + .contact::before {
+  content: '';
+  height: 1px;
+  position: absolute;
+  left: 72px;
+  right: 16px;
+  top: 0;
+  background: #e8edf4;
+}
+.contact:active,
+.mobile-tools button:active {
+  background: #eff6ff;
+}
+.contact:focus-visible,
+.mobile-tools button:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+  border-radius: 10px;
+}
+.avatar {
+  align-self: flex-start;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: #e5efff;
+  color: #2456b4;
+  font-size: 18px;
+  font-weight: 600;
+}
+.avatar.violet {
+  background: #efeaff;
+  color: #6b4eb6;
+}
+.avatar.teal {
+  background: #dff6f3;
+  color: #147769;
+}
+.avatar.inactive {
+  background: #edf1f6;
+  color: #65758b;
+}
+.avatar .glyph {
+  width: 22px;
+  height: 22px;
+}
+.contact-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.contact-heading {
+  gap: 9px;
+}
+.contact-heading strong {
+  font-size: 16px;
+  line-height: 1.45;
+  color: #0f172a;
+}
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  color: #66758a;
+  font-size: 12px;
+}
+.state::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: #94a3b8;
+  border-radius: 50%;
+}
+.state.live {
+  color: #087759;
+}
+.state.live::before {
+  background: #10b981;
+}
+.phone {
+  font-size: 14px;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}
+.assignment {
+  color: #64748b;
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.arrow {
+  color: #94a3b8;
+}
+.person {
+  gap: 12px;
+}
+.assignments {
+  margin: 16px 0 20px;
+  background: var(--bc-surface, #f4f7fb);
+  border: 1px solid var(--bc-border);
+  padding: 14px;
+  border-radius: 14px;
+}
+.assignment-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 12px;
+  align-items: center;
+  padding: 12px 0;
+}
+.assignment-row:last-child {
+  padding-bottom: 0;
+}
+.assignment-row + .assignment-row {
+  border-top: 1px solid var(--bc-border);
+}
+.assignment-row span {
+  grid-row: span 2;
+}
+.assignment-row strong,
+.assignment-row small {
+  text-align: right;
+}
+.assignment-row small {
+  color: var(--bc-muted);
+  font-size: 13px;
+}
+.assignments p {
+  margin-top: 8px;
+  color: #475569;
+}
+.detail-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.detail-actions :deep(.n-button) {
+  min-height: 44px;
+}
+.detail-actions :deep(.n-button:last-child) {
+  grid-column: 1/-1;
+}
 @media (max-width: 767px) {
-  .filters,
-  .entry {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
+  .accounts {
+    gap: 0;
   }
-  .entry :deep(.n-button) {
-    min-height: 44px;
+  .results {
+    overflow: hidden;
   }
+  .results :deep(.n-empty) {
+    padding: 32px 12px;
+  }
+  .results :deep(.n-card__content) {
+    min-width: 0;
+  }
+}
+@media (max-width: 359px) {
+  .mobile-switch :deep(.n-button),
+  .filter-trigger {
+    padding: 0 8px;
+  }
+  .mobile-search :deep(.n-input) {
+    font-size: 12px;
+  }
+  .mobile-switch,
+  .mobile-search {
+    gap: 6px;
+  }
+}
+</style>
+<style>
+.account-drawer .n-drawer-content-wrapper,
+.account-drawer .n-drawer-content {
+  max-height: 92dvh;
+}
+.account-drawer .n-drawer-content .n-drawer-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+.account-drawer .n-drawer-content .n-drawer-body-content-wrapper {
+  height: auto;
+}
+.account-drawer .n-button {
+  min-height: 44px;
 }
 </style>
