@@ -1,3 +1,4 @@
+import { postBindings, postSession, storeGrants } from '../../common/store-post-access';
 import { ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService, type JwtSignOptions } from '@nestjs/jwt';
@@ -232,6 +233,7 @@ export class AuthService {
             }
           }
         },
+        postBindings,
         storeScopes: true
       }
     });
@@ -239,8 +241,7 @@ export class AuthService {
       !account ||
       ('password' in dto && !(await compare(dto.password, account.passwordHash))) ||
       (account.employeeId &&
-        (!account.employee || account.employee.deletedAt || account.employee.status !== 'ACTIVE' ||
-          !/^1[3-9]\d{9}$/.test(account.username) || account.employee.phone !== account.username))
+        (!account.employee || account.employee.deletedAt || account.employee.status !== 'ACTIVE'))
     ) {
       throw new UnauthorizedException('账号或密码错误');
     }
@@ -294,7 +295,9 @@ export class AuthService {
       accessibleStoreIds,
       roles: roleCodes,
       permissions: Array.from(new Set(permissions)),
-      mustChangePassword: account.mustChangePassword
+      sessionVersion: account.sessionVersion,
+      mustChangePassword: account.mustChangePassword,
+      ...(account.usesStorePosts ? postSession(storeGrants(account.postBindings), primaryStoreId, account.mustChangePassword) : {})
     };
     const loggedInAt = new Date();
     await this.prisma.$transaction([
@@ -337,6 +340,13 @@ export class AuthService {
   }
 
   async switchStore(user: CurrentUser, storeId: string): Promise<LoginResult> {
+    if (user.switchableStores) {
+      const access = await readDirectAccountAccess(this.prisma, user.id);
+      if (!access?.active || !access.grants || access.mustChangePassword ||
+          !access.grants.some(g => g.id === storeId))
+        throw new UnauthorizedException('无权切换到该门店');
+      return this.signSession({ ...user, ...postSession(access.grants, storeId) });
+    }
     if (!user.accessibleStoreIds.includes(storeId))
       throw new UnauthorizedException('无权切换到该门店');
     const employment = user.employeeId
@@ -364,17 +374,23 @@ export class AuthService {
       throw new UnauthorizedException('当前密码错误');
     if (dto.newPassword === dto.currentPassword)
       throw new UnauthorizedException('新密码不能与初始密码相同');
-    await this.prisma.v2Account.update({
-      where: { id: account.id },
+    const changed = await this.prisma.v2Account.updateMany({
+      where: { id: account.id, status: 'ACTIVE', sessionVersion: user.sessionVersion ?? 0, passwordHash: account.passwordHash },
       data: {
+        sessionVersion: { increment: 1 },
         passwordHash: await hash(dto.newPassword, 12),
         mustChangePassword: false
       }
     });
+    if (!changed.count) throw new UnauthorizedException('账号已变更，请重新登录');
     const direct = await readDirectAccountAccess(this.prisma, account.id);
+    if (!direct?.active || direct.sessionVersion !== (user.sessionVersion ?? 0) + 1)
+      throw new UnauthorizedException('账号已变更，请重新登录');
     return this.signSession({
       ...user,
+      sessionVersion: direct.sessionVersion,
       ...(direct?.active && !('inherited' in direct) ? { roles: direct.roles, permissions: direct.permissions } : {}),
+      ...(direct?.active && direct.grants ? postSession(direct.grants, user.storeId) : {}),
       mustChangePassword: false
     });
   }

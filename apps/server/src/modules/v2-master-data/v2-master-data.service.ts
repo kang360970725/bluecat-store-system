@@ -1,3 +1,4 @@
+import { postBindings } from '../../common/store-post-access';
 import { isLiveSuperAdmin } from '../../common/live-super-admin';
 import { createHash, randomUUID } from 'node:crypto';
 import { employeeTestNumberPrefix, employeeTestStoreName } from '../../common/employee-test-access';
@@ -30,7 +31,6 @@ import {
   CreateV2PositionTemplateDto,
   CreateV2StoreAssetDto,
   CreateV2StoreAreaDto,
-  CreateV2AccountDto,
   CreateV2RoleDto,
   SaveV2CostMatrixDto,
   CorrectV2StoreCostDto,
@@ -65,8 +65,8 @@ export class V2MasterDataService {
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'BlueCat Store System';
     const sheet = workbook.addWorksheet('员工导入', { views: [{ state: 'frozen', ySplit: 1 }] });
-    sheet.addRow(['姓名*', '手机号*', '入职日期*', '任职类型*', '门店/总部组织*', '岗位*', '薪酬方式*', 'P等级', 'M等级', '管理门店', '自动开通账号']);
-    sheet.columns = [18, 18, 15, 16, 28, 24, 16, 12, 12, 28, 18].map((width) => ({ width }));
+    sheet.addRow(['姓名*', '手机号*', '入职日期*', '任职类型*', '门店/总部组织*', '岗位*', '薪酬方式*', 'P等级', 'M等级', '管理门店']);
+    sheet.columns = [18, 18, 15, 16, 28, 24, 16, 12, 12, 28].map((width) => ({ width }));
     sheet.getRow(1).height = 28;
     sheet.getRow(1).eachCell((cell) => {
       cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -94,9 +94,8 @@ export class V2MasterDataService {
       sheet.getCell(`H${row}`).dataValidation = { type: 'list', allowBlank: true, formulae: [listFormula('O', pGrades.length)] };
       sheet.getCell(`I${row}`).dataValidation = { type: 'list', allowBlank: true, formulae: [listFormula('P', mGrades.length)] };
       sheet.getCell(`J${row}`).dataValidation = { type: 'list', allowBlank: true, formulae: [listFormula('Q', stores.length)] };
-      sheet.getCell(`K${row}`).dataValidation = { type: 'list', allowBlank: true, formulae: ['"是,否"'] };
     }
-    sheet.autoFilter = { from: 'A1', to: 'K501' };
+    sheet.autoFilter = { from: 'A1', to: 'J501' };
     const guide = workbook.addWorksheet('填写说明');
     guide.columns = [{ width: 22 }, { width: 84 }];
     guide.addRows([
@@ -108,7 +107,7 @@ export class V2MasterDataService {
       ['薪酬方式', '填写“月薪”或“时薪”。店长职能岗仅支持月薪。'],
       ['P等级、管理门店', '店长职能岗必填；其他岗位留空。'],
       ['M等级', '总部普通职能岗按实际职级选择；不涉及M等级的岗位留空。'],
-      ['自动开通账号', '默认“是”。账号为手机号，初始密码123456，首次登录必须修改。'],
+      ['登录账号', '导入仅创建员工档案。请在账号管理中单独开通登录账号。'],
       ['导入规则', '空行不计入执行数。重复或格式不符合要求的行会跳过，其他行继续执行。']
     ]);
     guide.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -150,19 +149,19 @@ export class V2MasterDataService {
         cellText(row, '姓名', 1), cellText(row, '手机号', 2), cellText(row, '入职日期', 3),
         cellText(row, '任职类型', 4), cellText(row, '门店/总部组织', 5), cellText(row, '岗位', 6),
         cellText(row, '薪酬方式', 7), cellText(row, 'P等级', 8), cellText(row, 'M等级', 9),
-        cellText(row, '管理门店', isNewTemplate ? 10 : 9), cellText(row, '自动开通账号', isNewTemplate ? 11 : 10)
+        cellText(row, '管理门店', isNewTemplate ? 10 : 9)
       ];
       if (values.every((value) => !value)) continue;
       total += 1;
       try {
-        const [name, phone, , assignmentType, scope, positionName, compensation, pGrade, mGrade, managedStore, createAccount] = values;
+        const [name, phone, , assignmentType, scope, positionName, compensation, pGrade, mGrade, managedStore] = values;
         const hiredOn = dateText(row.getCell(3).value);
         if (!name || !phone || !hiredOn || !assignmentType || !scope || !positionName || !compensation) throw new Error('格式不符合要求，必填字段缺失');
         if (!/^1\d{10}$/.test(phone)) throw new Error('格式不符合要求，手机号格式错误');
         if (!['门店', '总部职能'].includes(assignmentType)) throw new Error('格式不符合要求，任职类型无效');
         if (!['月薪', '时薪'].includes(compensation)) throw new Error('格式不符合要求，薪酬方式无效');
         if (await this.prisma.v2Employee.findFirst({ where: { phone, deletedAt: null }, select: { id: true } })) throw new Error('数据重复，手机号已存在');
-        const dto: CreateV2EmployeeDto = { name, phone, hiredOn, compensationType: compensation === '时薪' ? 'HOURLY' : 'MONTHLY', createLoginAccount: createAccount !== '否' };
+        const dto: CreateV2EmployeeDto = { name, phone, hiredOn, compensationType: compensation === '时薪' ? 'HOURLY' : 'MONTHLY' };
         if (assignmentType === '门店') {
           const store = await this.prisma.v2Store.findFirst({ where: { OR: [{ name: scope }, { code: scope }], status: { not: 'CLOSED' }, deletedAt: null } });
           if (!store) throw new Error('格式不符合要求，门店不存在或已关闭');
@@ -680,7 +679,6 @@ export class V2MasterDataService {
     if (!isHeadOffice && !dto.storeId)
       throw new BadRequestException('请选择门店或总部组织');
     if (dto.storeId) this.assertStoreAccess(user, dto.storeId);
-    const createLoginAccount = dto.createLoginAccount !== false;
     if (dto.testAccount) {
       if (!(await this.isLiveSuperAdmin(user.id)))
         throw new ForbiddenException('仅超级管理员可以新增专用测试账号');
@@ -688,14 +686,8 @@ export class V2MasterDataService {
         where: { id: dto.storeId, name: { contains: employeeTestStoreName }, status: 'OPERATING', deletedAt: null },
         select: { id: true }
       });
-      if (isHeadOffice || !store || !createLoginAccount || (dto.status && dto.status !== 'ACTIVE'))
+      if (isHeadOffice || !store || (dto.status && dto.status !== 'ACTIVE'))
         throw new BadRequestException('测试账号须为中海国际店在职员工并开通登录账号');
-    }
-    if (dto.loginRoleIds != null) {
-      if (!(await this.isLiveSuperAdmin(user.id)))
-        throw new ForbiddenException('仅超级管理员可以绑定账号角色');
-      if (!createLoginAccount)
-        throw new BadRequestException('请先选择开通登录账号');
     }
     const phone = this.employeePhone(dto.phone);
     const position = isHeadOffice
@@ -755,8 +747,8 @@ export class V2MasterDataService {
       `${dto.testAccount ? 'TEST_EMPLOYEE' : 'EMPLOYEE'}:${hiredOn.getUTCFullYear()}`,
       `${dto.testAccount ? employeeTestNumberPrefix : 'BC-'}${hiredOn.getUTCFullYear()}`
     );
-    const passwordHash = createLoginAccount
-      ? await bcrypt.hash(dto.testAccount ? randomUUID() : dto.loginPassword || '123456', 12)
+    const passwordHash = dto.testAccount
+      ? await bcrypt.hash(randomUUID(), 12)
       : undefined;
     return this.prisma.$transaction(async (tx) => {
       await this.assertEmployeePhoneAvailable(tx, phone);
@@ -815,22 +807,20 @@ export class V2MasterDataService {
           createdBy: user.id
         }
       });
-      if (createLoginAccount) {
-        const account = await tx.v2Account.create({
+      if (dto.testAccount) {
+        await tx.v2Account.create({
           data: {
             employeeId: employee.id,
             username: phone,
             passwordHash: passwordHash!,
-            mustChangePassword: !dto.testAccount,
-            displayName: dto.loginNickname?.trim() || dto.name,
+            mustChangePassword: false,
+            displayName: dto.name,
             dataScope: 'EMPLOYEE_STORE',
             usesAccountRoles: true,
             createdBy: user.id,
             updatedBy: user.id
           }
         });
-        if (dto.loginRoleIds != null)
-          await this.saveAccountRoles(tx, account.id, dto.loginRoleIds, user.id);
       }
       return tx.v2Employee.findUnique({
         where: { id: employee.id },
@@ -867,19 +857,12 @@ export class V2MasterDataService {
     user: CurrentUser
   ) {
     await this.assertEmployeeAccess(user, employeeId);
-    if ((dto.loginRoleIds != null || dto.loginPassword != null) && !(await this.isLiveSuperAdmin(user.id)))
-      throw new ForbiddenException('仅超级管理员可以绑定账号角色');
     const employee = await this.prisma.v2Employee.findFirst({
       where: { id: employeeId, deletedAt: null }
     });
     if (!employee) throw new NotFoundException('员工不存在');
     if (dto.grade && !/^P\d{1,2}$/i.test(dto.grade))
       throw new BadRequestException('店长必须选择有效P等级');
-    if (dto.loginPassword && employee.status === 'TERMINATED')
-      throw new BadRequestException('离职员工不能开通登录账号');
-    if (dto.loginPassword && !dto.loginRoleIds?.length)
-      throw new BadRequestException('开通登录账号时请选择角色');
-    const passwordHash = dto.loginPassword ? await bcrypt.hash(dto.loginPassword, 12) : undefined;
     return this.prisma.$transaction(async (tx) => {
       const current = await tx.v2Employee.findUniqueOrThrow({ where: { id: employeeId } });
       const phone = this.employeePhone(dto.phone === undefined ? current.phone : dto.phone);
@@ -923,36 +906,6 @@ export class V2MasterDataService {
             createdBy: user.id
           }
         });
-      }
-      let account = await tx.v2Account.findUnique({
-        where: { employeeId },
-        select: { id: true, username: true, displayName: true, deletedAt: true }
-      });
-      if (account && !account.deletedAt && (account.username !== phone || dto.loginNickname != null)) {
-        await tx.v2Account.update({
-          where: { id: account.id },
-          data: { username: phone, displayName: dto.loginNickname?.trim() || (dto.loginNickname != null ? updated.name : account.displayName), updatedBy: user.id }
-        });
-      }
-      if (dto.loginRoleIds != null) {
-        if (passwordHash) {
-          if (account) throw new BadRequestException('员工已开通登录账号');
-          if (!updated.phone) throw new BadRequestException('开通登录账号时必须填写手机号');
-          account = await tx.v2Account.create({
-            data: {
-              employeeId,
-              username: updated.phone,
-              displayName: dto.loginNickname?.trim() || updated.name,
-              passwordHash,
-              usesAccountRoles: true,
-              createdBy: user.id,
-              updatedBy: user.id
-            },
-            select: { id: true, username: true, displayName: true, deletedAt: true }
-          });
-        }
-        if (!account || account.deletedAt) throw new BadRequestException('员工尚未开通登录账号');
-        await this.saveAccountRoles(tx, account.id, dto.loginRoleIds, user.id);
       }
       return updated;
     }, {
@@ -1375,7 +1328,7 @@ export class V2MasterDataService {
       });
       await tx.v2Account.updateMany({
         where: { employeeId, deletedAt: null },
-        data: { status: 'DISABLED', updatedBy: user.id }
+        data: { status: 'DISABLED', sessionVersion: { increment: 1 }, updatedBy: user.id }
       });
       await tx.v2EmploymentHistory.create({
         data: {
@@ -1438,27 +1391,6 @@ export class V2MasterDataService {
         updatedBy: user.id
       }
     });
-  }
-
-  async resetEmployeePassword(employeeId: string, user: CurrentUser) {
-    await this.assertEmployeeAccess(user, employeeId);
-    const account = await this.prisma.v2Account.findFirst({
-      where: { employeeId, deletedAt: null }
-    });
-    if (!account) throw new NotFoundException('该员工尚未开通登录账号');
-    const employee = await this.prisma.v2Employee.findUniqueOrThrow({ where: { id: employeeId } });
-    if (employee.status !== 'ACTIVE' || this.employeePhone(employee.phone) !== account.username)
-      throw new BadRequestException('请先确认员工在职，并在员工档案保存登录手机号');
-    await this.prisma.v2Account.update({
-      where: { id: account.id },
-      data: {
-        passwordHash: await bcrypt.hash('123456', 12),
-        mustChangePassword: true,
-        status: 'ACTIVE',
-        updatedBy: user.id
-      }
-    });
-    return { success: true, initialPassword: '123456' };
   }
 
   reviewEmployeeLeave(id: string, status: V2LeaveStatus, user: CurrentUser) {
@@ -2072,6 +2004,8 @@ export class V2MasterDataService {
           status: true,
           dataScope: true,
           usesAccountRoles: true,
+          usesStorePosts: true,
+          postBindings,
           employee: { select: { id: true, name: true, employeeNo: true } },
           roles: { include: { role: true } },
           storeScopes: {
@@ -2082,7 +2016,12 @@ export class V2MasterDataService {
       }),
       this.listRoleCatalog()
     ]);
-    return { accounts, ...catalog };
+    return { accounts: accounts.map(({ postBindings: bindings, ...account }) =>
+      account.usesStorePosts ? {
+        ...account, roles: [], storeScopes: [], dataScope: 'STORE_POSTS',
+        posts: bindings.map(({ post }) => ({ storeId: post.store.id, roleCode: post.role.code }))
+      } : account
+    ), ...catalog };
   }
 
   async listLoginUsers() {
@@ -2109,6 +2048,8 @@ export class V2MasterDataService {
           status: true,
           dataScope: true,
           usesAccountRoles: true,
+          usesStorePosts: true,
+          postBindings,
           lastLoginAt: true,
           employee: {
             select: {
@@ -2164,7 +2105,8 @@ export class V2MasterDataService {
         username: item.username,
         displayName: item.displayName,
         status: item.status,
-        dataScope: item.dataScope,
+        dataScope: item.usesStorePosts ? 'STORE_POSTS' : item.dataScope,
+        usesStorePosts: item.usesStorePosts,
         usesAccountRoles: item.usesAccountRoles || !item.employee,
         employee: item.employee
           ? {
@@ -2173,8 +2115,11 @@ export class V2MasterDataService {
               employeeNo: item.employee.employeeNo
             }
           : null,
-        roles: item.roles.map((link) => link.role),
-        stores:
+        roles: item.usesStorePosts ? [] : item.roles.map((link) => link.role),
+        posts: item.postBindings.map(({ post }) => ({ storeId: post.store.id, roleCode: post.role.code })),
+        stores: item.usesStorePosts
+          ? [...new Map(item.postBindings.map(({ post }) => [post.store.id, post.store])).values()]
+          :
           item.dataScope === 'ASSIGNED_STORES'
             ? item.storeScopes.map((link) => link.store)
             : (item.employee?.employments.map((link) => link.store) ?? []),
@@ -2329,141 +2274,6 @@ export class V2MasterDataService {
     const names = new Map([...users.map(row => [row.id, row.nickname] as const),
       ...accounts.map(row => [row.id, row.displayName] as const)]);
     return rows.map(row => ({ ...row, actorName: names.get(row.actorId) ?? '历史管理员' }));
-  }
-
-  async updateAccountScope(id: string, dataScope: 'EMPLOYEE_STORE' | 'ASSIGNED_STORES' | 'ALL_STORES', storeIds: string[], actorId: string) {
-    const requested = [...new Set(storeIds)].sort();
-    if (dataScope !== 'ASSIGNED_STORES' && requested.length)
-      throw new BadRequestException('仅指定门店模式可选择门店');
-    return this.prisma.$transaction(async tx => {
-      const account = await tx.v2Account.findFirst({
-        where: { id, deletedAt: null },
-        select: { id: true, displayName: true, dataScope: true, storeScopes: { select: { storeId: true } } }
-      });
-      if (!account) throw new NotFoundException('账号不存在');
-      const before = { dataScope: account.dataScope, storeIds: account.storeScopes.map(row => row.storeId).sort() };
-      const after = { dataScope, storeIds: requested };
-      if (JSON.stringify(before) === JSON.stringify(after)) return after;
-      const existingIds = new Set(before.storeIds);
-      const newIds = requested.filter(storeId => !existingIds.has(storeId));
-      if (newIds.length && await tx.v2Store.count({
-        where: { id: { in: newIds }, deletedAt: null, status: { not: 'CLOSED' } }
-      }) !== newIds.length) throw new BadRequestException('包含不可新增授权的门店');
-      await tx.v2Account.update({ where: { id }, data: { dataScope, updatedBy: actorId } });
-      await tx.v2AccountStoreScope.deleteMany({ where: { accountId: id, storeId: requested.length ? { notIn: requested } : undefined } });
-      if (newIds.length) await tx.v2AccountStoreScope.createMany({
-        data: newIds.map(storeId => ({ accountId: id, storeId, createdBy: actorId }))
-      });
-      await tx.v2AuthorizationAudit.create({
-        data: { subject: 'ACCOUNT_SCOPE', subjectId: id, subjectName: account.displayName, actorId, before, after }
-      });
-      return after;
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-  }
-
-  async updateAccountRoles(id: string, roleIds: string[], actorId: string) {
-    return this.prisma.$transaction(
-      (tx) => this.saveAccountRoles(tx, id, roleIds, actorId),
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
-    );
-  }
-
-  private async saveAccountRoles(
-    tx: Prisma.TransactionClient,
-    id: string,
-    roleIds: string[],
-    actorId: string
-  ) {
-    const selected = [...new Set(roleIds)].sort();
-    const account = await tx.v2Account.findFirst({
-      where: { id, deletedAt: null },
-      select: {
-        displayName: true,
-        usesAccountRoles: true,
-        employeeId: true,
-        roles: { select: { roleId: true, role: { select: { code: true } } } }
-      }
-    });
-    if (!account) throw new NotFoundException('V2 账号不存在');
-    if (account.roles.some(({ role }) => role.code === 'super_admin'))
-      throw new ForbiddenException('超级管理员账号角色受保护');
-    const allowedRoles = await tx.v2Role.count({
-      where: {
-        id: { in: selected },
-        code: { not: 'super_admin' },
-        enabled: true,
-        deletedAt: null
-      }
-    });
-    if (allowedRoles !== selected.length)
-      throw new BadRequestException('包含无效、停用或受保护的角色');
-
-    const before = {
-      usesAccountRoles: account.usesAccountRoles || !account.employeeId,
-      roleIds: account.roles.map(({ roleId }) => roleId).sort()
-    };
-    const after = { usesAccountRoles: true, roleIds: selected };
-    if (account.usesAccountRoles && JSON.stringify(before) === JSON.stringify(after))
-      return after;
-
-    await tx.v2Account.update({
-      where: { id },
-      data: { usesAccountRoles: true, updatedBy: actorId }
-    });
-    await tx.v2AccountRole.deleteMany({ where: { accountId: id } });
-    if (selected.length) {
-      await tx.v2AccountRole.createMany({
-        data: selected.map((roleId) => ({ accountId: id, roleId, createdBy: actorId }))
-      });
-    }
-    await tx.v2AuthorizationAudit.create({
-      data: { subject: 'ACCOUNT_ROLES', subjectId: id, subjectName: account.displayName, actorId, before, after }
-    });
-    return after;
-  }
-
-  async createAccount(dto: CreateV2AccountDto, user: CurrentUser) {
-    const { password, roleIds = [], storeIds = [], ...account } = dto;
-    if (account.employeeId) throw new BadRequestException('请在员工档案开通员工账号');
-    const selectedRoles = [...new Set(roleIds)];
-    if (!selectedRoles.length)
-      throw new BadRequestException('请至少选择一个角色');
-    const passwordHash = await bcrypt.hash(password, 12);
-    return this.prisma.$transaction(async tx => {
-      const enabledRoleCount = await tx.v2Role.count({
-        where: { id: { in: selectedRoles }, enabled: true, deletedAt: null }
-      });
-      if (enabledRoleCount !== selectedRoles.length)
-        throw new BadRequestException('包含无效或停用的角色');
-      const created = await tx.v2Account.create({
-      data: {
-        ...account,
-        usesAccountRoles: true,
-        passwordHash,
-        mustChangePassword: true,
-        createdBy: user.id,
-        updatedBy: user.id,
-        roles: {
-          create: selectedRoles.map((roleId) => ({ roleId, createdBy: user.id }))
-        },
-        storeScopes: {
-          create: storeIds.map((storeId) => ({ storeId, createdBy: user.id }))
-        }
-      },
-      select: {
-        id: true,
-        username: true,
-        displayName: true,
-        status: true,
-        dataScope: true
-      }
-      });
-      await tx.v2AuthorizationAudit.create({
-        data: { subject: 'ACCOUNT_SCOPE', subjectId: created.id, subjectName: created.displayName,
-          actorId: user.id, after: { dataScope: created.dataScope, storeIds: [...new Set(storeIds)].sort() } }
-      });
-      return created;
-    });
   }
 
   private async nextCode(key: string, prefix: string) {

@@ -49,13 +49,14 @@
             <span class="menu-icon">☰</span>
           </n-button>
           <div>
-            <div class="page-title">门店运营后台</div>
+            <h1 v-if="mobileAccounts" class="account-title">账号管理</h1>
+            <div class="page-title" v-else-if="!isMobile || storeOptions.length < 2">门店运营后台</div>
             <div class="page-subtitle">经营数据与门店协同中心</div>
           </div>
         </div>
-        <n-space align="center"
+        <n-space align="center" :wrap="false"
           ><n-select
-            v-if="storeOptions.length > 1"
+            v-if="!mobileAccounts && storeOptions.length > 1"
             :value="auth.user?.storeId"
             :options="storeOptions"
             :loading="switchingStore"
@@ -109,6 +110,7 @@ const storeOptions = ref<Array<{ label: string; value: string }>>([]);
 const switchingStore = ref(false);
 const breakpoints = useBreakpoints(breakpointsTailwind);
 const isMobile = breakpoints.smaller('md');
+const mobileAccounts = computed(() => isMobile.value && route.name === 'v2-accounts');
 const { width: viewportWidth } = useWindowSize();
 const routeMenuMap: Record<string, { key: string; parent?: string }> = {
   '/': { key: 'v2-store-center', parent: 'business-group' },
@@ -154,6 +156,7 @@ const routeMenuMap: Record<string, { key: string; parent?: string }> = {
     parent: 'attendance-group'
   },
   '/v2/employees': { key: 'v2-employees', parent: 'people-group' },
+  '/v2/settings/accounts': { key: 'v2-accounts', parent: 'system-group' },
   '/v2/settings/roles': {
     key: 'v2-roles-permissions',
     parent: 'system-group'
@@ -276,7 +279,7 @@ const menuOptions = computed(() =>
                     h(
                       RouterLink,
                       { to: '/v2/settings/positions' },
-                      { default: () => '岗位体系' }
+                      { default: () => '计薪岗位模板' }
                     ),
                   key: 'v2-position-settings'
                 }
@@ -357,6 +360,10 @@ const menuOptions = computed(() =>
           key: 'system-group',
           children: [
             {
+              label: () => h(RouterLink, { to: '/v2/settings/accounts' }, { default: () => '账号管理' }),
+              key: 'v2-accounts'
+            },
+            {
               label: () =>
                 h(
                   RouterLink,
@@ -427,6 +434,10 @@ function logout() {
   router.push('/login');
 }
 async function loadStoreOptions() {
+  if (auth.user?.switchableStores) {
+    storeOptions.value = auth.user.switchableStores.map(store => ({ value: store.id, label: store.name }));
+    return;
+  }
   try {
     const data = await getV2MasterDataOverview();
     storeOptions.value = data.stores.map((item) => ({
@@ -441,6 +452,10 @@ async function changeActiveStore(storeId: string) {
   switchingStore.value = true;
   try {
     auth.setSession(await switchStore(storeId));
+    if (auth.user?.switchableStores) {
+      window.location.assign('/');
+      return;
+    }
     await router.push(`/v2/stores/${storeId}`);
   } finally {
     switchingStore.value = false;
@@ -465,8 +480,9 @@ onMounted(() => void loadStoreOptions());
   gap: 10px;
   min-width: 0;
 }
+.account-title { font-size: 18px; font-weight: 700; }
 .store-switcher {
-  width: 180px;
+  width: min(180px, 48vw);
 }
 
 .menu-icon {

@@ -1,3 +1,4 @@
+import { AccountAdminService, OpenAccount, EditAccount, SavePost } from './account-admin.service';
 import {
   BadRequestException,
   Body,
@@ -33,9 +34,6 @@ import {
   CreateV2PositionTemplateDto,
   CreateV2StoreAssetDto,
   CreateV2StoreAreaDto,
-  CreateV2AccountDto,
-  UpdateV2AccountScopeDto,
-  UpdateV2AccountRolesDto,
   CreateV2RoleDto,
   SaveV2CostMatrixDto,
   CorrectV2StoreCostDto,
@@ -62,7 +60,42 @@ import { V2MasterDataService } from './v2-master-data.service';
 @Controller('v2/master-data')
 @UseGuards(JwtAuthGuard, PermissionGuard)
 export class V2MasterDataController {
-  constructor(private readonly service: V2MasterDataService) {}
+  constructor(private readonly service: V2MasterDataService, private readonly admin: AccountAdminService) {}
+
+  @Get('account-admin')
+  @RequirePermissions('permission:view')
+  async catalog(@CurrentUserInfo() user: CurrentUser) {
+    await this.requireSuperAdmin(user);
+    return this.admin.catalog();
+  }
+
+  @Post('account-admin/accounts')
+  @RequirePermissions('permission:update')
+  async openLogin(@Body() dto: OpenAccount, @CurrentUserInfo() user: CurrentUser) {
+    await this.requireSuperAdmin(user);
+    return this.admin.open(dto, user.id);
+  }
+
+  @Patch('account-admin/accounts/:id')
+  @RequirePermissions('permission:update')
+  async editLogin(@Param('id') id: string, @Body() dto: EditAccount, @CurrentUserInfo() user: CurrentUser) {
+    await this.requireSuperAdmin(user);
+    return this.admin.edit(id, dto, user.id);
+  }
+
+  @Post('account-admin/posts')
+  @RequirePermissions('permission:update')
+  async createPost(@Body() dto: SavePost, @CurrentUserInfo() user: CurrentUser) {
+    await this.requireSuperAdmin(user);
+    return this.admin.savePost(null, dto, user.id);
+  }
+
+  @Patch('account-admin/posts/:id')
+  @RequirePermissions('permission:update')
+  async updatePost(@Param('id') id: string, @Body() dto: SavePost, @CurrentUserInfo() user: CurrentUser) {
+    await this.requireSuperAdmin(user);
+    return this.admin.savePost(id, dto, user.id);
+  }
 
   @Get('overview')
   @RequirePermissions('store:view')
@@ -136,33 +169,6 @@ export class V2MasterDataController {
     return this.service.authorizationAudit();
   }
 
-  @Patch('accounts/:id/roles')
-  @RequirePermissions('permission:update')
-  async updateAccountRoles(
-    @Param('id') id: string,
-    @Body() body: UpdateV2AccountRolesDto,
-    @CurrentUserInfo() user: CurrentUser
-  ) {
-    await this.requireSuperAdmin(user);
-    return this.service.updateAccountRoles(id, body.roleIds, user.id);
-  }
-
-  @Patch('accounts/:id/store-scope')
-  @RequirePermissions('permission:update')
-  async updateAccountScope(
-    @Param('id') id: string,
-    @Body() body: UpdateV2AccountScopeDto,
-    @CurrentUserInfo() user: CurrentUser
-  ) {
-    await this.requireSuperAdmin(user);
-    return this.service.updateAccountScope(
-      id,
-      body.dataScope,
-      body.storeIds,
-      user.id
-    );
-  }
-
   @Post('roles')
   @RequirePermissions('permission:update')
   async createRole(
@@ -182,16 +188,6 @@ export class V2MasterDataController {
   ) {
     await this.requireSuperAdmin(user);
     return this.service.updateRole(id, dto, user.id);
-  }
-
-  @Post('accounts')
-  @RequirePermissions('permission:update')
-  async createAccount(
-    @Body() dto: CreateV2AccountDto,
-    @CurrentUserInfo() user: CurrentUser
-  ) {
-    await this.requireSuperAdmin(user);
-    return this.service.createAccount(dto, user);
   }
 
   private async requireSuperAdmin(user: CurrentUser) {
@@ -451,15 +447,6 @@ export class V2MasterDataController {
     @CurrentUserInfo() user: CurrentUser
   ) {
     return this.service.terminateEmployee(employeeId, dto, user);
-  }
-
-  @Post('employees/:employeeId/reset-password')
-  @RequirePermissions('employee:update')
-  resetEmployeePassword(
-    @Param('employeeId') employeeId: string,
-    @CurrentUserInfo() user: CurrentUser
-  ) {
-    return this.service.resetEmployeePassword(employeeId, user);
   }
 
   @Post('employees/:employeeId/leaves')

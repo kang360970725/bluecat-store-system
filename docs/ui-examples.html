@@ -438,7 +438,7 @@
       <aside class="card">
         <div class="label">03　权限与状态</div>
         <h2>不同身份，优先事项不同</h2>
-        <label for="role" class="formlabel">示例账号权限</label
+        <label for="role" class="formlabel">当前门店岗位对应的角色</label
         ><select id="role">
           <option>员工</option>
           <option>店长（已授权任务管理与经营）</option>
@@ -600,6 +600,7 @@
     const entries = [
       '首屏能识别对象、范围、状态和首要动作',
       '不同账号、门店和周期之间无数据串用',
+      '同一账号在甲店兼岗时合并权限，切到乙店仅保留乙店岗位权限',
       '键盘、窄屏、长名称、弹窗末尾下拉和底部操作均可用',
       '空态、失败、刷新、断网恢复和重复提交分别验证',
       '已确认关键业务口径、结果反馈和返回路径',

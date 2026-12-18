@@ -31,6 +31,8 @@ export type CurrentUser = {
   employeeId: string | null;
   positionId: string | null;
   accessibleStoreIds: string[];
+  switchableStores?: { id: string; name: string }[];
+  sessionVersion?: number;
   roles: string[];
   permissions: string[];
   mustChangePassword?: boolean;

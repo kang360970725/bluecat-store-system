@@ -1,3 +1,4 @@
+import { AccountAdminService } from './account-admin.service';
 import { Module } from '@nestjs/common';
 import { PermissionGuard } from '../../common/guards/permission.guard';
 import { V2OperationsModule } from '../v2-operations/v2-operations.module';
@@ -11,6 +12,6 @@ import { V2MasterDataService } from './v2-master-data.service';
 @Module({
   imports: [V2OperationsModule],
   controllers: [V2MasterDataController, HardwareLibraryController, StoreMachineLayoutController],
-  providers: [V2MasterDataService, HardwareLibraryService, StoreMachineLayoutService, PermissionGuard]
+  providers: [AccountAdminService, V2MasterDataService, HardwareLibraryService, StoreMachineLayoutService, PermissionGuard]
 })
 export class V2MasterDataModule {}

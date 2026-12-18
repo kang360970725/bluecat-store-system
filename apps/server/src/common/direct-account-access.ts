@@ -1,3 +1,4 @@
+import { postBindings, storeGrants } from './store-post-access';
 import type { Prisma, V2DataScopeType } from '@prisma/client';
 
 export function resolveAccountStoreIds(account: {
@@ -31,6 +32,10 @@ export async function readDirectAccountAccess(
     where: { id },
     select: {
       username: true,
+      displayName: true,
+      sessionVersion: true,
+      usesStorePosts: true,
+      postBindings,
       usesAccountRoles: true,
       status: true,
       deletedAt: true,
@@ -65,13 +70,22 @@ export async function readDirectAccountAccess(
     account.status !== 'ACTIVE' ||
     account.deletedAt ||
     (account.employeeId &&
-      (!account.employee || account.employee.deletedAt || account.employee.status !== 'ACTIVE' || account.employee.phone !== account.username || !/^1[3-9]\d{9}$/.test(account.username)))
+      (!account.employee || account.employee.deletedAt || account.employee.status !== 'ACTIVE'))
   ) return { active: false } as const;
 
+  const identity = { grants: undefined, sessionVersion: account.sessionVersion ?? 0, nickname: account.displayName };
+  if (account.usesStorePosts) {
+    const grants = storeGrants(account.postBindings);
+    return {
+      ...identity, active: true, username: account.username, employeeId: account.employeeId,
+      mustChangePassword: account.mustChangePassword, grants,
+      storeIds: grants.map(g => g.id), roles: [] as string[], permissions: [] as string[]
+    } as const;
+  }
   const roles = account.roles.map(({ role }) => role.code);
   const storeIds = resolveAccountStoreIds(account, roles);
   if (!account.usesAccountRoles)
-    return { active: true, inherited: true, username: account.username, storeIds } as const;
+    return { ...identity, active: true, inherited: true, username: account.username, storeIds } as const;
 
   const permissions = [
     ...new Set(account.roles.flatMap(({ role }) =>
@@ -79,7 +93,7 @@ export async function readDirectAccountAccess(
     ))
   ];
   return {
-    active: true,
+    ...identity, active: true,
     username: account.username,
     employeeId: account.employeeId,
     mustChangePassword: account.mustChangePassword,

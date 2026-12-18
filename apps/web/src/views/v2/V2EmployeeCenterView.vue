@@ -3,7 +3,7 @@
     <div class="section-head">
       <div>
         <h1>员工档案</h1>
-        <p>员工档案、门店任职和登录账号统一管理。</p>
+        <p>维护员工资料和计薪任职。登录账号和门店授权由管理员单独维护。</p>
       </div>
       <n-space>
         <n-button @click="downloadImportTemplate">下载导入模板</n-button>
@@ -83,7 +83,7 @@
                 placeholder="保存时由系统自动生成" /></n-form-item-gi
             ><n-form-item-gi label="姓名"
               ><n-input v-model:value="form.name" /></n-form-item-gi></n-grid
-          ><n-form-item label="手机号（登录用，必填）"
+          ><n-form-item label="联系手机号（必填）"
             ><n-input v-model:value="form.phone" /></n-form-item
           ><n-form-item label="入职日期"
             ><n-date-picker
@@ -115,36 +115,6 @@
             ><n-alert type="info" :bordered="false"
               >P等级调整将记录生效日期，并在工资核算时读取对应P等级标准。</n-alert
             ></template
-          ><template v-if="kind === 'editEmployee' && editableAccount">
-            <n-divider>登录账号</n-divider>
-            <n-form-item label="昵称"><n-input v-model:value="form.loginNickname" placeholder="默认使用员工姓名" /></n-form-item>
-            <n-form-item label="账号角色">
-              <n-select
-                v-model:value="form.loginRoleIds"
-                :options="employeeRoleOptions"
-                multiple
-                filterable
-                placeholder="选择账号角色"
-                @update:value="roleSelectionChanged = true"
-              />
-            </n-form-item>
-            <n-alert v-if="!editableAccount.usesAccountRoles" type="info">
-              当前按岗位授权。选择并保存账号角色后，所选角色适用于该账号的授权门店。
-            </n-alert>
-          </template
-          ><template v-if="kind === 'editEmployee' && canOpenEmployeeAccount">
-            <n-divider>登录账号</n-divider>
-            <n-checkbox v-model:checked="form.openEmployeeAccount">开通登录账号</n-checkbox>
-            <template v-if="form.openEmployeeAccount">
-              <n-form-item label="昵称"><n-input v-model:value="form.loginNickname" placeholder="默认使用员工姓名" /></n-form-item>
-              <n-form-item label="初始密码">
-                <n-input v-model:value="form.loginPassword" type="password" placeholder="至少 8 位" />
-              </n-form-item>
-              <n-form-item label="账号角色">
-                <n-select v-model:value="form.loginRoleIds" :options="employeeRoleOptions" multiple filterable />
-              </n-form-item>
-            </template>
-          </template
           ><template v-if="kind === 'employee'"
             ><n-form-item v-if="isSuperAdmin" label="任职类型"
               ><n-radio-group
@@ -210,53 +180,11 @@
                   filterable
               /></n-form-item>
               <n-alert type="warning" :bordered="false"
-                >店长属于总部职能岗，仅支持月薪；管理门店用于权限和利润绩效，工资不重复计入门店人工成本。</n-alert
-              ></template
-            ><template v-if="isSuperAdmin"
-              ><n-divider /><n-checkbox
-                v-model:checked="form.createLoginAccount"
-                >同步开通登录账号</n-checkbox
-              ><template v-if="form.createLoginAccount"
-                ><n-checkbox v-if="canCreateEmployeeTestAccount" v-model:checked="form.testAccount" class="ml-3">
-                  专用测试账号
-                </n-checkbox>
-                <n-grid :cols="2" :x-gap="12" class="login-fields"
-                  ><n-form-item-gi label="昵称"
-                    ><n-input
-                      v-model:value="form.loginNickname"
-                      placeholder="默认使用员工姓名" /></n-form-item-gi
-                  ><n-form-item-gi v-if="!canCreateEmployeeTestAccount || !form.testAccount" label="初始密码"
-                    ><n-input
-                      v-model:value="form.loginPassword"
-                      type="password"
-                      disabled
-                      placeholder="123456" /></n-form-item-gi></n-grid
-                ><n-form-item label="账号角色">
-                  <n-select v-model:value="form.loginRoleIds" :options="employeeRoleOptions" multiple filterable />
-                </n-form-item
-                ><small class="account-hint">{{ canCreateEmployeeTestAccount && form.testAccount ? '系统生成 TEST- 员工编号，可在测试模式中使用。' : '首次登录必须修改密码。' }}</small
-                ></template
+                >店长属于总部职能岗，仅支持月薪；管理门店用于利润绩效，工资不重复计入门店人工成本。</n-alert
               ></template
             >
-            <n-divider>入职确认</n-divider>
-            <n-alert
-              type="success"
-              :bordered="false"
-              class="onboarding-summary"
-            >
-              <template v-if="!form.createLoginAccount"
-                >本次未同步开通登录账号，入职后可由管理员单独创建。</template
-              >
-              <template v-else-if="form.phone"
-                >登录账号：{{
-                  form.phone
-                }}　初始密码：<strong>123456</strong>　首次登录强制修改密码</template
-              >
-              <template v-else
-                >填写手机号后将自动作为登录账号，初始密码为
-                <strong>123456</strong>。</template
-              >
-            </n-alert>
+            <n-checkbox v-if="canCreateEmployeeTestAccount" v-model:checked="form.testAccount">专用测试账号</n-checkbox>
+            <n-alert v-if="!form.testAccount" type="info" :bordered="false">入职后，请由管理员在账号管理中开通登录账号并绑定门店岗位。</n-alert>
           </template></template
         >
         <template v-else-if="kind === 'managerTransfer'"
@@ -276,7 +204,7 @@
               v-model:value="form.reason"
               type="textarea" /></n-form-item
           ><n-alert type="info" :bordered="false"
-            >仅调整管理门店、账号数据范围和利润绩效归属；岗位、P等级不变，工资不计入门店人工成本。</n-alert
+            >仅调整管理门店和利润绩效归属，独立授权岗位需另行调整；岗位、P等级不变，工资不计入门店人工成本。</n-alert
           ></template
         >
         <template v-else-if="kind === 'transfer' || kind === 'employment'"
@@ -479,7 +407,6 @@ import {
   NDataTable,
   NDatePicker,
   NButton,
-  NPopconfirm,
   NSpace,
   NTag,
   type DataTableColumns,
@@ -502,7 +429,6 @@ import {
   getV2PayrollProfileTemplates,
   getV2StorePositions,
   importV2Employees,
-  resetV2EmployeePassword,
   terminateV2Employee,
   updateV2Employee,
   type V2AccessControl,
@@ -659,24 +585,7 @@ const employeeAccountMap = computed(
         .map((account) => [account.employee!.id, account])
     )
 );
-const roleSelectionChanged = ref(false);
 const gradeChanged = ref(false);
-const editableAccount = computed(() => {
-  const account = employeeAccountMap.value.get(selectedEmployee.value?.id ?? '');
-  return isSuperAdmin.value && account && !account.roles.some(({ role }) => role.code === 'super_admin')
-    ? account
-    : undefined;
-});
-const canOpenEmployeeAccount = computed(() =>
-  Boolean(isSuperAdmin.value && access.value && selectedEmployee.value &&
-    selectedEmployee.value.status !== 'TERMINATED' &&
-    !employeeAccountMap.value.has(selectedEmployee.value.id))
-);
-const employeeRoleOptions = computed(() =>
-  (access.value?.roles ?? [])
-    .filter((role) => role.enabled && role.code !== 'super_admin')
-    .map((role) => ({ label: role.name, value: role.id }))
-);
 const scopedAccountCount = computed(
   () =>
     employees.value.filter((item) => employeeAccountMap.value.has(item.id))
@@ -756,22 +665,14 @@ const columns: DataTableColumns<V2EmployeeItem> = [
     }
   },
   {
-    title: '登录账号 / 角色',
+    title: '登录账号',
     key: 'account',
     minWidth: 170,
     render: (r) => {
       const account = employeeAccountMap.value.get(r.id);
       if (!access.value) return '—';
       if (!account) return '未开通';
-      return h('div', { class: 'employee-account-cell' }, [
-        h('span', `${account.username} · ${account.status}`),
-        h(
-          'small',
-          account.usesAccountRoles
-            ? account.roles.map((item) => item.role.name).join('、') || '未分配角色'
-            : '随岗位授权'
-        )
-      ]);
+      return account.username + ' · ' + ({ ACTIVE: '启用', LOCKED: '锁定', DISABLED: '停用' }[account.status] ?? account.status);
     }
   },
   {
@@ -847,24 +748,6 @@ const columns: DataTableColumns<V2EmployeeItem> = [
                     { default: () => '离职' }
                   )
                 ]),
-            ...(employeeAccountMap.value.has(r.id)
-              ? [
-                  h(
-                    NPopconfirm,
-                    { onPositiveClick: () => resetPassword(r) },
-                    {
-                      trigger: () =>
-                        h(
-                          NButton,
-                          { size: 'tiny', quaternary: true },
-                          { default: () => '重置密码' }
-                        ),
-                      default: () =>
-                        '重置为初始密码 123456？员工下次登录必须修改。'
-                    }
-                  )
-                ]
-              : [])
           ]
         }
       )
@@ -957,7 +840,6 @@ function applyPayrollGrade() {
 }
 function reset(k: string) {
   kind.value = k;
-  roleSelectionChanged.value = false;
   gradeChanged.value = false;
   Object.keys(form).forEach((x) => delete form[x]);
   modalOpen.value = true;
@@ -968,8 +850,6 @@ function openEmployee() {
     hiredOn: new Date().toISOString().slice(0, 10),
     assignmentType: 'STORE',
     compensationType: 'MONTHLY',
-    createLoginAccount: true,
-    loginPassword: '123456'
   });
   if (storeOptions.value.length === 1) {
     form.storeId = storeOptions.value[0].value;
@@ -1030,10 +910,6 @@ function openAction(action: string, employee: V2EmployeeItem) {
   selectedEmployee.value = employee;
   reset(action);
   const today = new Date().toISOString().slice(0, 10);
-  if (action === 'editEmployee' && editableAccount.value)
-    form.loginNickname = editableAccount.value.displayName;
-  if (action === 'editEmployee' && editableAccount.value?.usesAccountRoles)
-    form.loginRoleIds = editableAccount.value.roles.map(({ role }) => role.id);
   if (action === 'editEmployee')
     Object.assign(form, {
       employeeNo: employee.employeeNo,
@@ -1118,10 +994,6 @@ async function loadPositions(id: string) {
     if (sequence === positionLoadSequence) positionLoading.value = false;
   }
 }
-async function resetPassword(employee: V2EmployeeItem) {
-  const result = await resetV2EmployeePassword(employee.id);
-  message.success(`密码已重置为 ${result.initialPassword}`);
-}
 async function save() {
   if (['employee', 'editEmployee'].includes(kind.value) && !/^1[3-9]\d{9}$/.test(form.phone?.trim() ?? '')) {
     message.warning('请填写有效的 11 位手机号码');
@@ -1146,33 +1018,19 @@ async function save() {
     )
       return message.warning('店长职能岗必须选择P等级和管理门店');
   }
-  if (kind.value === 'employee' && isSuperAdmin.value && form.createLoginAccount && !form.loginRoleIds?.length) {
-    message.warning('开通登录账号时请选择角色');
-    return;
-  }
-  if (kind.value === 'editEmployee' && form.openEmployeeAccount &&
-      (!form.phone?.trim() || (form.loginPassword?.length ?? 0) < 8 || !form.loginRoleIds?.length)) {
-    message.warning('请填写手机号、至少 8 位初始密码并选择角色');
-    return;
-  }
   saving.value = true;
   try {
     if (kind.value === 'employee' || (kind.value === 'editEmployee' && selectedEmployee.value)) {
-      const { loginRoleIds, openEmployeeAccount, loginPassword, loginNickname, testAccount, ...details } = form;
+      const { testAccount, ...details } = form;
       if (kind.value === 'employee') {
         await createV2Employee({
           ...details,
-          ...(canCreateEmployeeTestAccount.value && details.createLoginAccount && testAccount ? { testAccount: true } : {}),
-          ...(details.createLoginAccount ? { loginPassword, loginNickname } : {}),
-          ...(isSuperAdmin.value && details.createLoginAccount && loginRoleIds ? { loginRoleIds } : {})
+          ...(canCreateEmployeeTestAccount.value && testAccount ? { testAccount: true } : {})
         });
       } else if (selectedEmployee.value) {
         await updateV2Employee(selectedEmployee.value.id, {
           ...details,
           ...(!gradeChanged.value ? { grade: undefined, gradeEffectiveOn: undefined } : {}),
-          ...(editableAccount.value ? { loginNickname } : {}),
-          ...(editableAccount.value && roleSelectionChanged.value ? { loginRoleIds } : {}),
-          ...(canOpenEmployeeAccount.value && openEmployeeAccount ? { loginPassword, loginRoleIds, loginNickname } : {})
         });
       }
     }
@@ -1200,12 +1058,7 @@ async function save() {
       await createV2EmployeePayrollProfile(selectedEmployee.value.id, form);
     modalOpen.value = false;
     await load();
-    message.success(
-      kind.value === 'employee' && form.createLoginAccount
-        ? `入职完成；登录账号为 ${form.phone}，初始密码为 123456`
-        : '已保存',
-      { duration: 6000 }
-    );
+    message.success('已保存');
   } catch (error) {
     message.error(error instanceof Error ? error.message : '保存员工失败');
   } finally {
@@ -1241,21 +1094,5 @@ onMounted(() => void load());
   .employee-scope-select {
     width: 100%;
   }
-}
-.login-fields {
-  margin-top: 14px;
-}
-.account-hint {
-  display: block;
-  margin-top: -8px;
-  color: var(--bc-muted);
-}
-.employee-account-cell {
-  display: grid;
-  gap: 3px;
-}
-.employee-account-cell small {
-  color: var(--bc-muted);
-  font-size: 11px;
 }
 </style>

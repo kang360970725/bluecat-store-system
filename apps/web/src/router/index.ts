@@ -160,8 +160,15 @@ export const router = createRouter({
           component: V2EmployeeCenterView
         },
         {
-          path: 'v2/settings/roles',
+          path: 'v2/settings/accounts',
           alias: 'v2/settings/login-users',
+          name: 'v2-accounts',
+          component: () => import('@/views/v2/V2AccountAdminView.vue'),
+          meta: { superAdminOnly: true }
+        },
+        {
+          path: 'v2/settings/roles',
+          meta: { superAdminOnly: true },
           name: 'v2-roles-permissions',
           component: V2RolesPermissionsView
         },
@@ -215,6 +222,8 @@ router.beforeEach((to) => {
       !auth.user.accessibleStoreIds.includes(String(to.params.storeId)))
   )
     return { name: 'v2-store-center', query: to.query };
+  if (to.name === 'v2-store-center' && auth.user?.switchableStores && !auth.user.permissions.includes('store:view'))
+    return '/v2/operational-tasks';
   if (to.meta.superAdminOnly && !auth.user?.roles.includes('super_admin'))
     return '/v2/stores';
   const permission =

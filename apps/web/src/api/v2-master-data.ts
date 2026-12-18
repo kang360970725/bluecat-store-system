@@ -471,11 +471,6 @@ export const updateV2Employee = (
     method: 'PATCH',
     body: JSON.stringify(body)
   });
-export const resetV2EmployeePassword = (employeeId: string) =>
-  request<{ success: boolean; initialPassword: string }>(
-    `/v2/master-data/employees/${employeeId}/reset-password`,
-    { method: 'POST' }
-  );
 export const changeV2Employment = (
   employeeId: string,
   body: Record<string, unknown>
@@ -524,6 +519,8 @@ export type V2AccessControl = {
     status: string;
     dataScope: string;
     usesAccountRoles: boolean;
+    usesStorePosts: boolean;
+    posts?: { storeId: string; roleCode: string }[];
     employee?: { id: string; name: string; employeeNo: string } | null;
     roles: Array<{ role: { id: string; name: string; code: string } }>;
   }>;
@@ -571,10 +568,10 @@ export const getV2EffectivePermissions = (id: string) =>
 export const getV2RolePermissionAudit = (id: string) =>
   request<V2RolePermissionAudit[]>(`/v2/master-data/roles/${encodeURIComponent(id)}/permission-audit`);
 export type V2AccountScopeMode = 'EMPLOYEE_STORE' | 'ASSIGNED_STORES' | 'ALL_STORES';
-export type V2AuthorizationSnapshot = { roleId?: string | null; roleIds?: string[]; usesAccountRoles?: boolean; dataScope?: V2AccountScopeMode; storeIds?: string[] };
+export type V2AuthorizationSnapshot = { postIds?: string[]; status?: string; usesStorePosts?: boolean; resetPassword?: boolean; changedLogin?: boolean; storeId?: string; enabled?: boolean; roleId?: string | null; roleIds?: string[]; usesAccountRoles?: boolean; dataScope?: V2AccountScopeMode; storeIds?: string[] };
 export interface V2AuthorizationAudit {
   id: string;
-  subject: 'POSITION_TEMPLATE' | 'ACCOUNT_SCOPE';
+  subject: 'POSITION_TEMPLATE' | 'ACCOUNT_SCOPE' | 'ACCOUNT_ROLES' | 'ACCOUNT_OPEN' | 'ACCOUNT_EDIT' | 'STORE_POST';
   subjectName: string;
   actorName: string;
   before: V2AuthorizationSnapshot | null;
@@ -583,10 +580,6 @@ export interface V2AuthorizationAudit {
 }
 export const getV2AuthorizationAudit = () =>
   request<V2AuthorizationAudit[]>('/v2/master-data/authorization-audit');
-export const updateV2AccountScope = (id: string, dataScope: V2AccountScopeMode, storeIds: string[]) =>
-  request(`/v2/master-data/accounts/${encodeURIComponent(id)}/store-scope`, {
-    method: 'PATCH', body: JSON.stringify({ dataScope, storeIds })
-  });
 export const createV2Role = (body: Record<string, unknown>) =>
   request('/v2/master-data/roles', {
     method: 'POST',
@@ -597,22 +590,12 @@ export const updateV2Role = (id: string, body: Record<string, unknown>) =>
     method: 'PATCH',
     body: JSON.stringify(body)
   });
-export const createV2Account = (body: Record<string, unknown>) =>
-  request('/v2/master-data/accounts', {
-    method: 'POST',
-    body: JSON.stringify(body)
-  });
-
-export const updateV2AccountRoles = (id: string, roleIds: string[]) =>
-  request<{ usesAccountRoles: boolean; roleIds: string[] }>(
-    `/v2/master-data/accounts/${encodeURIComponent(id)}/roles`,
-    { method: 'PATCH', body: JSON.stringify({ roleIds }) }
-  );
-
 export type V2LoginUser = {
   id: string;
   accountType: 'LEGACY_USER' | 'V2_ACCOUNT';
   usesAccountRoles?: boolean;
+  usesStorePosts?: boolean;
+  posts?: { storeId: string; roleCode: string }[];
   username: string;
   displayName: string;
   status: string;
