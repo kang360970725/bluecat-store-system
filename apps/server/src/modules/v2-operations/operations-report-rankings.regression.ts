@@ -1,3 +1,7 @@
+import { brushPolicy, filterReportSource, projectBrushReport, summarizeOta } from './report-brush';
+import { metric } from './operations-dashboard.metrics';
+import type { CurrentUser } from '@bluecat/shared';
+import { exceedsPeriodCapacity } from './usage-report-quality';
 import assert from 'node:assert/strict';
 import { ConfigService } from '@nestjs/config';
 import type { PrismaService } from '../../database/prisma.service';
@@ -138,11 +142,26 @@ assert.match(weeklySvg, /2026-11-29 至 2026-12-05/);
 assert.match(weeklySvg, /2份/);
 async function verifyDelivery() {
   const config = new ConfigService({ WECOM_WEBHOOK_SECRET: 'local-regression-fixture' });
+  const archived = {
+    generatedAt: new Date('2026-12-10T02:00:00Z'),
+    payload: { machineCount: 1, groups: [], manualNote: 'keep' },
+    resynced: false
+  };
+  let resyncFound = false;
   const claims = new Set<string>();
   const deliveries: string[] = [];
   let sends = 0;
   let encrypted = '';
   const prisma = {
+    v2Store: { findFirst: async () => ({ id: 'demo' }) },
+    v2OperationsReport: {
+      findUnique: async () => archived,
+      findFirst: async ({ where }: { where: { storeId: string; generatedAt: { lte: Date } } }) => {
+        assert.equal(where.storeId, 'demo');
+        assert.equal(where.generatedAt.lte, archived.generatedAt);
+        return resyncFound ? { id: 'earlier' } : null;
+      }
+    },
     v2WecomWebhookConfig: { findFirst: async () => ({ webhookEncrypted: encrypted }) },
     v2WecomPushLog: {
       createMany: async ({ data: [claim] }: { data: { id: string; reportType: string }[] }) => {
@@ -157,6 +176,15 @@ async function verifyDelivery() {
   const operations = new V2OperationsService(prisma, config);
   const reports = new V2OperationsReportService(prisma, config, operations, new V2UsageAnalyticsService(prisma, config));
   Object.defineProperty(reports, 'chinaToday', { value: () => '2026-12-06' });
+  const actor = { roles: [], accessibleStoreIds: ['demo'] } as unknown as CurrentUser;
+  const oldReport = () => reports.weekly('demo', '2026-11-29', actor);
+  assert.equal((await oldReport() as Record<string, unknown>).usageReview, false);
+  resyncFound = true;
+  const reviewed = await oldReport() as Record<string, unknown>;
+  assert.equal(reviewed.usageReview, true);
+  assert.equal(reviewed.pricingEligible, false);
+  assert.equal(reviewed.manualNote, 'keep');
+  assert.deepEqual(archived.payload, { machineCount: 1, groups: [], manualNote: 'keep' });
   const week = reports['weekPeriod']();
   assert.deepEqual([week.start, week.end, week.previousStart, week.previousEnd],
     ['2026-11-29', '2026-12-05', '2026-11-22', '2026-11-28']);
@@ -193,3 +221,64 @@ void verifyDelivery().then(() => {
   console.error(error);
   process.exitCode = 1;
 });
+
+const reportedHours = (current: number) => ({
+  machineCount: 2,
+  groups: [{ metrics: [{ code: 'SESSION_HOURS', current }] }]
+});
+assert.equal(exceedsPeriodCapacity(reportedHours(1440), '2026-11-01', '2026-11-30'), false);
+const legacyHours = reportedHours(1440.01);
+assert.equal(exceedsPeriodCapacity(legacyHours, '2026-11-01', '2026-11-30'), true);
+assert.equal(legacyHours.groups[0].metrics[0].current, 1440.01);
+
+const brush = brushPolicy([{ platform: 'MEITUAN', externalProductId: 'X', name: '正常标题新会员' }]);
+const bucket = { platform: 'MEITUAN', externalProductId: 'X', productName: '正常标题新会员', channel: 'MEITUAN',
+  count: 2, amountCents: 1025, packageType: 'NET_FEE' as const };
+const products = [bucket, { ...bucket, platform: 'DOUYIN', channel: 'DOUYIN' },
+  { ...bucket, productName: '通宵', packageType: 'PACKAGE_TIME' as const, amountCents: 5000 }];
+const rawOta = { ...summarizeOta(products), byProduct: products };
+const reportSource = { ota: rawOta, members: { onlineNew: 4 } };
+const filtered = filterReportSource(reportSource, brush);
+assert.equal(filtered.ota.total, 10.25);
+assert.equal(filtered.ota.packages.NET_FEE.count, 2);
+assert.deepEqual(filtered.ota.packages.NET_FEE.channels, { DOUYIN: 10.25 });
+assert.equal(filtered.ota.packages.PACKAGE_TIME.amount, 0);
+assert.equal(filtered.members.onlineNew, 2);
+assert.equal(reportSource.ota.total, 70.5);
+assert.equal(brush.excludes({ ...bucket, externalProductId: '' }), true);
+assert.equal(brush.excludes({ ...bucket, platform: 'DOUYIN' }), false);
+assert.throws(() => filterReportSource({ ...reportSource, ota: { ...rawOta, byProduct: [] } }, brush));
+assert.throws(() => filterReportSource({ ...reportSource, ota: { ...rawOta, byProduct: undefined } }, brush));
+const flagged = brush.mark({ ...bucket, product: null, status: 'USED', amount: 10.25, operatedAt: dateTime('2026-12-06T20:00:00') });
+assert.equal(dailyCalendarFacts(dateTime('2026-12-06T00:00:00'), dateTime('2026-12-07T00:00:00'),
+  null, [flagged, { ...flagged, product: null, amount: 30 }], null).shifts[0].amounts[1], 30);
+const original = {
+  manualNote: 'keep',
+  groups: [{ metrics: [['NET_FEE_INCOME', 170.5], ['MAIN_REVENUE', 190.5], ['TOTAL_REVENUE', 200.5],
+    ['SESSION_HOURS', 15], ['NEW_ONLINE_MEMBER_COUNT', 4], ['NET_FEE_CONSUMPTION', 100],
+    ['RECHARGE_CONSUMPTION_RATE', 1.21]].map(([code, value]) =>
+      metric(String(code), String(code), 'CURRENCY', Number(value), Number(value), null)) }],
+  groupPurchase: (['NET_FEE', 'PACKAGE_TIME'] as const).map(code => ({
+    code, previousAmount: rawOta.packages[code].amount, currentAmount: rawOta.packages[code].amount,
+    channels: rawOta.packages[code].channels, percentage: null, changeRate: 0 })),
+  incomeComposition: [{ code: 'X_INCOME', label: 'X收入', amount: 120, percentage: null },
+    { code: 'CASH', label: '现金', amount: 10, percentage: null }]
+};
+const inputs = { current: { products, machineDays: 100 }, previous: { products, machineDays: 90 } };
+const visible = projectBrushReport(original, brush, inputs, true);
+assert.deepEqual(visible.groups[0].metrics.map(m => m.current), [110.25, 130.25, 140.25, 15, 2, 100, 1.1]);
+assert.deepEqual(visible.groups[0].metrics.map(m => m.previous), visible.groups[0].metrics.map(m => m.current));
+assert.equal(visible.incomeComposition.find(item => item.code === 'MEITUAN')?.amount, 0);
+assert.equal(visible.groupPurchase[0].changeRate, 0);
+assert.equal(visible.groupPurchase[0].percentage, 10.25 / 110.25);
+assert.equal(original.groupPurchase[0].currentAmount, 20.5);
+assert.equal(projectBrushReport(visible, brush, inputs, false).groups[0].metrics[0].current, 110.25);
+assert.equal(projectBrushReport(visible, brushPolicy([]), inputs, false).groups[0].metrics[0].current, 170.5);
+const unknown = projectBrushReport(original, brush, { ...inputs, previous: { products: [], machineDays: 0 } }, true);
+assert.equal(unknown.otaReview, true);
+assert.equal(unknown.groups[0].metrics[0].previous, null);
+assert.equal(unknown.groups[0].metrics[0].current, 110.25);
+assert.equal(unknown.groupPurchase[0].changeRate, null);
+
+assert.equal(dailyReportShiftFacts([shift], [flagged], null).shifts[0].amounts[1], 0);
+assert.equal(dailyReportShiftFacts([shift], [], null).shifts[0].amounts[1], null);

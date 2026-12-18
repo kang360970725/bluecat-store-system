@@ -1,5 +1,17 @@
 # Confirmed Decisions
 
+## 2026-12-17 硬件基础数据快速创建
+
+连续创建时沿用分类和品牌，清空具体型号、补充说明及两项价格。台账的连续建档按当前筛选顺序逐组确认，仅提交正在编辑的一组。
+
+## 2026-12-17 跨页绑定
+
+跨页全部绑定按已执行搜索、分类及仅待绑定筛选后的全部匹配分组执行，同次统一绑定到一个型号。提交时校验分组、机位类型与件数，保留按本页勾选的操作。
+
+## 2026-12-17 硬件基础数据取代行情、合作方与单件估值
+
+按本次要求停用行情、自动同步及厂商供应商管理，旧记录只留存。厂商品牌改为基础数据文本。分类、品牌、型号和补充说明共同区分基础数据。折旧估值按型号人工填写每件当前价值，分组总值按匹配数量相乘，缺失与零区分。预估采购价独立于实际采购单价。旧资产须人工确认绑定，保留资产编码、原始描述、机位和实购价。新增分类映射既有机位类型以保持兼容。
+
 This is the current business-rule register. New decisions are appended with a date. Superseded rules remain visible and point to their replacement.
 
 ## Payroll and profit sharing
@@ -227,3 +239,15 @@ This is the current business-rule register. New decisions are appended with a da
 - 2026-12-17: Collect used hardware prices weekly through DATAN. Keep current market indications and tested-unit buyback quotes separate from purchase amounts, operational depreciation and manually documented observations. Never reconstruct purchase dates/prices from market quotes or depreciate market prices again.
 
 - 2026-12-17: A user can adopt the same model's fresh retail indication as an estimated original value on an individual asset without a recorded purchase price. It remains distinct from an invoice price, a secondhand price or a buyback offer. Never infer a purchase date. Preserve the imported asset name when refining the matching model.
+
+## 记录机时与占用机时（2026-12-18）
+
+- 同店、同结束日、仅采集附加门店编号大小写有别的相同业务事实只计一次。原始证据和真实字段差异保留。时间无效不累计机时，不按理论上限截断。
+- 周月报的 SESSION_HOURS 统计归属日内已结束会话的完整有效时长。客流与机位分析按北京时间自然日切分，重叠按同机位区间并集计时，另保留有效会话分段合计。按门店营业日起点的模拟回放不改变已确认的自然日看板口径。
+- 未取得权威设备启停区间前保留理论容量，分析机时不得直接用作自动定价输入。历史报表只读，修复和标注待核不代表授权重新生成。
+
+## 门店中心刷单商品与运营报表（2026-12-18）
+
+负责人确认日、周、月运营报表统一屏蔽刷单。原有无效核销和标题过滤保留。商品标记以本店本平台为界，按商品编号及同名商品核对。两期团购按过滤后的核销面值算网费团购、包时团购和渠道金额，相关收入、占比、线上新会员及排行同步过滤。原始覆盖检查仍使用过滤前的有效笔数。不得将该调整扩展到工资或财务结算。
+
+新快照保留商品级汇总和规则签名。历史快照与人工标记不回写，查询及待发送报表按当前标记展示。旧周期原分类金额与本地有效核销不一致时隐藏相关金额、环比并提示核对，保留独立指标。

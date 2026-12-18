@@ -443,6 +443,8 @@ export type V2UsageAnalytics = {
     areaCount: number;
   };
   totals: {
+    recordedHours?: number;
+    occupiedSeconds?: number;
     sessionCount: number;
     usageHours: number;
     feeConsumption: number;
@@ -536,6 +538,8 @@ export type V2UsageAnalytics = {
     }>;
   }>;
   dailyTraffic: Array<{
+    recordedHours?: number;
+    occupiedSeconds?: number;
     date: string;
     weekday: number;
     weekdayLabel: string;
@@ -549,6 +553,19 @@ export type V2UsageAnalytics = {
     feeConsumption: number;
   }>;
   quality: {
+    ruleVersion?: string;
+    sourceHash?: string;
+    sourceRows?: number;
+    duplicateRows?: number;
+    hoursBasis?: 'machine_interval_union';
+    sourceValidHours?: number;
+    capacityBasis?: string;
+    pricingEligible?: boolean;
+    overCapacity?: Array<{
+      machineNumber: string;
+      date: string;
+      recordedSeconds: number;
+    }>;
     invalidDurationCount: number;
     missingAreaCount: number;
     missingMachineCount: number;
@@ -607,6 +624,8 @@ export type V2UsageAnalyticsRanking = {
         lowWindow: string | null;
         topAreaShare: number;
         qualityWarnings: string[];
+        pricingEligible: boolean;
+        requiresReview: boolean;
         suggestions: V2UsageStrategyAdvice[];
       }
     | {
@@ -622,6 +641,9 @@ export const getV2UsageAnalyticsRanking = (start: string, end: string) =>
     data => data.availableStoreCount === data.storeCount
   );
 export type V2OperationsMonthlyReport = {
+  usageReview?: boolean;
+  otaReview?: boolean;
+  pricingEligible?: boolean;
   generated: boolean;
   store: {
     id: string;

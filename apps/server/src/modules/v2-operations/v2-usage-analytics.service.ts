@@ -42,6 +42,8 @@ export type V2UsageAnalytics = {
     areaCount: number;
   };
   totals: {
+    recordedHours?: number;
+    occupiedSeconds?: number;
     sessionCount: number;
     usageHours: number;
     feeConsumption: number;
@@ -123,6 +125,8 @@ export type V2UsageAnalytics = {
     }>;
   }>;
   dailyTraffic: Array<{
+    recordedHours?: number;
+    occupiedSeconds?: number;
     date: string;
     weekday: number;
     weekdayLabel: string;
@@ -136,6 +140,19 @@ export type V2UsageAnalytics = {
     feeConsumption: number;
   }>;
   quality: {
+    ruleVersion?: string;
+    sourceHash?: string;
+    sourceRows?: number;
+    duplicateRows?: number;
+    hoursBasis?: 'machine_interval_union';
+    sourceValidHours?: number;
+    capacityBasis?: string;
+    pricingEligible?: boolean;
+    overCapacity?: Array<{
+      machineNumber: string;
+      date: string;
+      recordedSeconds: number;
+    }>;
     invalidDurationCount: number;
     missingAreaCount: number;
     missingMachineCount: number;
@@ -661,6 +678,15 @@ export class V2UsageAnalyticsService {
                 )
               : 0,
           qualityWarnings: analytics.quality.warnings,
+          pricingEligible: analytics.quality.pricingEligible === true,
+          requiresReview:
+            analytics.quality.invalidDurationCount > 0 ||
+            analytics.quality.missingMachineCount > 0 ||
+            !!analytics.quality.overCapacity?.length ||
+            analytics.traffic.peakConcurrent > analytics.capacity.machineCount ||
+            analytics.dailyTraffic.some(
+              (day) => day.usageHours > analytics.capacity.machineCount * 24
+            ),
           suggestions: [] as UsageStrategyAdvice[]
         };
       } catch (error) {
@@ -677,6 +703,7 @@ export class V2UsageAnalyticsService {
     );
     const comparable = available.filter(
       (item) =>
+        !item.requiresReview &&
         item.coverageDays === item.expectedDays &&
         item.machineCount > 0 &&
         item.sessionStarts > 0
@@ -703,7 +730,9 @@ export class V2UsageAnalyticsService {
           item.seatRate < benchmarks.seatRate,
         suggestions: !comparable.includes(item)
           ? []
-          : buildUsageStrategies(item, benchmarks, index >= bottomStart)
+          : buildUsageStrategies(item, benchmarks, index >= bottomStart).filter(
+              (advice) => item.pricingEligible || advice.code === 'PEAK_CONVERSION'
+            )
       });
     });
     return {

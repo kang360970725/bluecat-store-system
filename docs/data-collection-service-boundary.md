@@ -1,5 +1,9 @@
 # Data Collection Service Boundary
 
+## 2026-12-17 硬件报价接口退役
+
+门店应用不再请求硬件报价或触发刷新。DATAN 已停止自动采集，原刷新接口鉴权后返回 410，历史只读快照保留。
+
 Last updated: 2026-10-10
 
 ## Repository ownership
@@ -103,3 +107,11 @@ GET /bridge/bluecat/v1/operations/seat-insights accepts externalStoreId, start, 
 Weekly hardware prices: authenticated GET /bridge/bluecat/v1/hardware/quotes (contractVersion 1.0). Read-only 13-week window of dated CNY references, asking medians and tested-unit buyback quotes. DATAN retains original evidence. Store inserts immutable hardware snapshots by Shanghai week and source, validates currency/version/dates and uses quoted dates for freshness.
 
 Hardware workflow: GET /bridge/bluecat/v1/hardware/observations includes NEW references from existing weekly evidence and latest successful refresh versions. POST /bridge/bluecat/v1/hardware/refresh is a task-control call per allowed source with operator, request and idempotency IDs. Store keeps captured revisions, only counts the latest successful version per source/week, and isolates NEW indications from used-price and buyback medians.
+
+### 上机完整性（2026-12-18）
+
+保持 v1 与 contractVersion 1.0。DATAN 先发布 surf-integrity-v1。usage-analytics 的 totals、dailyTraffic 添加 recordedHours 和 occupiedSeconds，usageHours 为机位占用并集。quality 增加 ruleVersion、sourceHash、sourceRows、sourceValidHours、duplicateRows、hoursBasis、overCapacity、capacityBasis、pricingEligible。report-source 保持 usage.hours 为归属日完整会话时长，新增 usageAudit 记录来源摘要、排除前时长、重复行、异常时长计数及用途限制。Store 在生成报表时保留本期和上期审计摘要。未部署新生产方时不得据旧响应推断定价资格。使用原有权限和闭店排除范围，客户标识和原始采集行不进入 Store。
+
+### 团购商品汇总（2026-12-18）
+
+Bridge v1 report-source 增加 ota.byProduct。每项含 platform、externalProductId、productName、channel、packageType、count、amountCents。按核销去重及标题过滤后汇总，分为单位，不含订单和顾客标识。Store 核对两类的笔数及分值后按本店标记过滤。存在待排除商品且来源缺少必要商品汇总时停止生成，避免发布未经核对的金额。

@@ -1,32 +1,69 @@
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString,
-  IsUrl, IsUUID, Matches, Max, MaxLength, Min, ValidateNested
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsIn,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Matches,
+  Max,
+  MaxLength,
+  Min,
+  ValidateNested
 } from 'class-validator';
-import { V2HardwarePartnerRole, V2HardwareReferenceKind, V2HardwareType } from '@bluecat/hardware-prisma';
+import { V2HardwareType } from '@bluecat/hardware-prisma';
 
 const dateOnly = /^\d{4}-\d{2}-\d{2}$/;
 const hardwareTypes = Object.values(V2HardwareType);
 export const hardwareBatchLimit = 1000;
 
 export class HardwareListDto {
+  @IsOptional() @IsString() @MaxLength(191) group?: string;
   @IsOptional() @IsIn(hardwareTypes) type?: V2HardwareType;
   @IsOptional() @IsString() @MaxLength(120) search?: string;
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100000) page = 1;
 }
 
-class HardwareValuationDto {
-  @IsInt() @Min(1) @Max(180) usefulLifeMonths!: number;
-  @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(100) residualPercent!: number;
+class GroupScopeDto extends HardwareListDto {
+  @IsInt() @Min(1) count!: number;
+}
+export class CatalogDto {
+  @IsOptional() @ValidateNested() @Type(() => GroupScopeDto) scope?: GroupScopeDto;
+  @IsString() @MaxLength(60) category!: string;
+  @IsIn(hardwareTypes) type!: V2HardwareType;
+  @IsString() @MaxLength(80) brand!: string;
+  @IsString() @MaxLength(120) model!: string;
+  @IsString() @MaxLength(200) specification!: string;
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(999999999999) estimatedPrice?: number | null;
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(999999999999) valuation?: number | null;
 }
 
-export class HardwarePurchaseLineDto extends HardwareValuationDto {
-  @IsOptional() @IsString() @MaxLength(191) manufacturerId?: string | null;
-  @IsOptional() @IsString() @MaxLength(191) supplierId?: string | null;
-  @IsIn(hardwareTypes) type!: V2HardwareType;
-  @IsOptional() @IsString() @MaxLength(80) brand?: string;
-  @IsString() @MaxLength(120) model!: string;
-  @IsOptional() @IsString() @MaxLength(200) specification?: string;
+export class BindDto extends HardwareListDto {
+  @IsString() @MaxLength(191) catalogId!: string;
+  @IsInt() @Min(1) count!: number;
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(1000)
+  @IsString({ each: true })
+  @MaxLength(191, { each: true })
+  ids?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(5000)
+  @IsString({ each: true })
+  @MaxLength(191, { each: true })
+  groups?: string[];
+}
+
+export class HardwarePurchaseLineDto {
+  @IsString() @MaxLength(191) catalogId!: string;
   @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(999999999999) unitPrice!: number;
   @IsInt() @Min(1) @Max(hardwareBatchLimit) quantity!: number;
   @IsOptional() @IsString() @MaxLength(120) serialNumber?: string;
@@ -37,53 +74,16 @@ export class CreateHardwarePurchaseDto {
   @IsOptional() @IsString() @MaxLength(64) batchNumber?: string;
   @IsOptional() @IsUUID('4') submissionId?: string;
   @Matches(dateOnly) purchasedOn!: string;
-  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100)
-  @ValidateNested({ each: true }) @Type(() => HardwarePurchaseLineDto)
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => HardwarePurchaseLineDto)
   lines!: HardwarePurchaseLineDto[];
 }
 
-class HardwareReferenceDto {
-  @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) @Max(999999999999) amount!: number;
-  @IsIn(Object.values(V2HardwareReferenceKind)) kind!: V2HardwareReferenceKind;
-  @IsString() @MaxLength(160) source!: string;
-  @IsOptional() @IsUrl({ protocols: ['https', 'http'], require_protocol: true }) @MaxLength(500) sourceUrl?: string;
-  @Matches(dateOnly) observedOn!: string;
-}
-
-export class UpdateHardwareUnitDto extends HardwareValuationDto {
-  @IsOptional() @IsString() @MaxLength(191) manufacturerId?: string | null;
-  @IsOptional() @IsString() @MaxLength(191) supplierId?: string | null;
+export class UpdateHardwareUnitDto {
+  @IsOptional() @IsString() @MaxLength(191) catalogId?: string;
   @IsString() @MaxLength(120) serialNumber!: string;
   @IsString() @MaxLength(400) notes!: string;
-  @IsOptional() @ValidateNested() @Type(() => HardwareReferenceDto)
-  marketReference?: HardwareReferenceDto | null;
-}
-
-export class HardwarePartnerDto {
-  @IsString() @MaxLength(120) name!: string;
-  @IsIn(Object.values(V2HardwarePartnerRole)) role!: V2HardwarePartnerRole;
-  @IsOptional() @IsString() @MaxLength(80) contact?: string | null;
-  @IsOptional() @IsString() @MaxLength(50) phone?: string | null;
-  @IsOptional() @IsUrl({ protocols: ['https', 'http'], require_protocol: true }) @MaxLength(320) website?: string | null;
-  @IsOptional() @IsString() @MaxLength(400) notes?: string | null;
-  @IsBoolean() active!: boolean;
-}
-
-export class MarketRunDto {
-  @IsOptional() @IsIn(hardwareTypes) type?: V2HardwareType;
-}
-
-export class PricingGroupDto {
-  @IsIn(hardwareTypes) type!: V2HardwareType;
-  @IsString() @MaxLength(450) model!: string;
-}
-
-export class PricingEditDto extends PricingGroupDto {
-  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(2000) @IsString({ each: true }) @MaxLength(191, { each:true }) ids!: string[];
-  @IsString() @MaxLength(120) pricingModel!: string;
-}
-
-export class AdoptRetailDto {
-  @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.01) @Max(1000000) amount!: number;
-  @IsString() @MaxLength(450) model!: string;
 }
