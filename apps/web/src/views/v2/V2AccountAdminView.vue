@@ -98,7 +98,11 @@
           {{ accounts.filter((a) => a.status === 'ACTIVE').length }}
           个启用</span
         >
-        <span v-else>共 {{ posts.length }} 个岗位</span>
+        <span v-else
+          >共 {{ groups.length }} 种岗位{{
+            store ? ' · 数量按全部门店统计' : ''
+          }}</span
+        >
         <button :disabled="loading" @click="load">
           <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M20 10a8 8 0 1 0-.7 6M20 4v6h-6" /></svg
@@ -163,69 +167,49 @@
       >
       <p v-if="loading && !mobile">正在读取账号和门店岗位…</p>
       <template v-if="data">
-        <template v-if="mobile">
-          <template v-if="tab === 'accounts'">
-            <button
-              v-for="a in accounts"
-              :key="a.id"
-              class="contact"
-              :disabled="loading"
-              @click="edit('details', a)"
-            >
-              <span aria-hidden="true" class="avatar" :class="avatarTone(a)">{{
-                Array.from(a.displayName)[0]
-              }}</span>
-              <span class="contact-copy">
-                <span class="contact-heading"
-                  ><strong>{{ a.displayName }}</strong>
-                  <span
-                    class="state"
-                    :class="{ live: a.status === 'ACTIVE' }"
-                    >{{ labels[a.status] }}</span
-                  >
-                </span>
-                <span class="phone">{{ a.username }}</span>
-                <span class="assignment">{{ summary(a) }}</span>
-              </span>
-              <svg class="glyph arrow" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="m9 6 6 6-6 6" />
-              </svg>
-            </button>
-          </template>
-          <template v-else>
-            <button
-              v-for="p in posts"
-              :key="p.id"
-              class="contact"
-              :disabled="loading"
-              @click="edit('post', undefined, p)"
-            >
-              <span class="avatar" aria-hidden="true"
-                ><svg class="glyph" viewBox="0 0 24 24">
-                  <path
-                    d="M4 10v10h16V10M3 10l2-6h14l2 6a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0Zm6 10v-5h6v5"
-                  /></svg
-              ></span>
-              <span class="contact-copy">
-                <span class="contact-heading"
-                  ><strong>{{ p.name }}</strong
-                  ><span class="state" :class="{ live: usable(p) }">{{
-                    usable(p) ? '启用' : '已失效'
-                  }}</span></span
-                >
-                <span class="phone">{{ storeName(p.storeId) }}</span>
-                <span class="assignment"
-                  >{{ roleName(p.roleId) }} ·
-                  {{ p._count.accounts }} 个账号</span
-                >
-              </span>
-              <svg class="glyph arrow" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="m9 6 6 6-6 6" />
-              </svg>
-            </button>
-          </template>
+        <template v-if="tab === 'posts'">
+          <div v-if="!mobile" class="hint">
+            共 {{ groups.length }} 种岗位 · 点击适用门店数量查看列表。{{
+              store ? '数量按全部门店统计。' : ''
+            }}
+          </div>
+          <PostGroupList
+            :groups="groups"
+            :stores="data.stores"
+            :roles="data.roles"
+            :disabled="loading || saving"
+            :store="store"
+            @edit="edit('post', undefined, $event)"
+            @add="addToStores"
+          />
         </template>
-        <template v-else-if="tab === 'accounts'">
+        <template v-else-if="mobile">
+          <button
+            v-for="a in accounts"
+            :key="a.id"
+            class="contact"
+            :disabled="loading"
+            @click="edit('details', a)"
+          >
+            <span aria-hidden="true" class="avatar" :class="avatarTone(a)">{{
+              Array.from(a.displayName)[0]
+            }}</span>
+            <span class="contact-copy">
+              <span class="contact-heading"
+                ><strong>{{ a.displayName }}</strong>
+                <span class="state" :class="{ live: a.status === 'ACTIVE' }">{{
+                  labels[a.status]
+                }}</span>
+              </span>
+              <span class="phone">{{ a.username }}</span>
+              <span class="assignment">{{ summary(a) }}</span>
+            </span>
+            <svg class="glyph arrow" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="m9 6 6 6-6 6" />
+            </svg>
+          </button>
+        </template>
+        <template v-else>
           <div class="hint">
             共 {{ accounts.length }} 个账号 ·
             {{ accounts.filter((a) => a.status === 'ACTIVE').length }} 个启用
@@ -279,39 +263,11 @@
             </n-space>
           </div>
         </template>
-        <template v-else>
-          <div class="hint">
-            共 {{ posts.length }} 个岗位 ·
-            每个岗位关联一个角色。这里的调整不影响薪资和排班。
-          </div>
-          <div v-for="p in posts" :key="p.id" class="entry">
-            <div>
-              <strong>{{ p.name }}</strong>
-              <n-tag
-                size="small"
-                :bordered="false"
-                :type="usable(p) ? 'success' : 'default'"
-                >{{ usable(p) ? '启用' : '已失效' }}</n-tag
-              >
-              <small>{{ storeName(p.storeId) }}</small>
-            </div>
-            <div>
-              {{ roleName(p.roleId)
-              }}<small>已绑定 {{ p._count.accounts }} 个账号</small>
-            </div>
-            <n-button
-              class="actions"
-              secondary
-              @click="edit('post', undefined, p)"
-              >编辑岗位</n-button
-            >
-          </div>
-        </template>
         <n-empty
           v-if="
             !loading &&
             !error &&
-            !(tab === 'accounts' ? accounts : posts).length
+            !(tab === 'accounts' ? accounts : groups).length
           "
           :description="
             query || store || status
@@ -407,7 +363,7 @@
         </p>
         <template v-if="mode === 'post'">
           <n-form-item
-            v-if="!post"
+            v-if="!post && !fromGroup"
             label="添加范围"
             :show-feedback="false"
             class="post-scope"
@@ -421,25 +377,33 @@
           </n-form-item>
           <p v-if="applyAll" class="batch-note">
             本次覆盖
-            {{
-              stores.length
-            }}
+            {{ stores.length }}
             家门店，不含已闭店的门店。已有同名岗位的门店会跳过，原配置保持不变。
           </p>
           <n-form-item v-else label="所属门店"
             ><n-select
               v-model:value="storeId"
               filterable
-              :disabled="!!post"
+              :disabled="!!post || fromGroup"
               :options="stores"
               placeholder="选择门店"
           /></n-form-item>
           <n-form-item label="岗位名称"
             ><n-input
               v-model:value="name"
+              :disabled="fromGroup"
               :maxlength="80"
               placeholder="例如 值班店长"
           /></n-form-item>
+          <p
+            v-if="post && !roles.some((r) => r.value === post?.roleId)"
+            class="hint"
+          >
+            原角色不可用，请重新选择。
+          </p>
+          <p v-if="post && name.trim() !== post.name" class="hint">
+            仅更改本店岗位名称，保存后将按新名称分组。
+          </p>
           <n-form-item label="授权角色"
             ><n-select
               v-model:value="roleId"
@@ -608,6 +572,8 @@
 import { computed, onMounted, ref } from 'vue';
 import { createReusableTemplate, useMediaQuery } from '@vueuse/core';
 import { NDrawer, NDrawerContent, NTab, NTabs, useMessage } from 'naive-ui';
+import PostGroupList from './PostGroupList.vue';
+import { groupPosts, type PostGroup } from './post-groups';
 import AccountPostPicker from './AccountPostPicker.vue';
 import { NSelect } from '@/components/Select';
 import { useAuthStore } from '@/stores/auth';
@@ -741,13 +707,18 @@ const accounts = computed(
         )
     ) ?? []
 );
-const posts = computed(
-  () =>
-    data.value?.posts.filter(
-      (p) =>
-        (!store.value || store.value === p.storeId) &&
-        matches(p.name + ' ' + roleName(p.roleId))
-    ) ?? []
+const allGroups = computed(() => (data.value ? groupPosts(data.value) : []));
+const groups = computed(() =>
+  allGroups.value.filter((group) => {
+    const selectedPost = store.value
+      ? group.byStore.get(store.value)
+      : undefined;
+    if (store.value && !selectedPost) return false;
+    if (matches(group.name)) return true;
+    return selectedPost
+      ? matches(roleName(selectedPost.roleId))
+      : [...group.byStore.values()].some((p) => matches(roleName(p.roleId)));
+  })
 );
 function changeTab(value: 'accounts' | 'posts') {
   if (tab.value === value) return;
@@ -770,6 +741,7 @@ async function load() {
 const mode = ref<
   'details' | 'post' | 'create' | 'profile' | 'bindings' | 'status'
 >('create');
+const fromGroup = ref(false);
 const postScope = ref<'one' | 'all'>('one');
 const batch = ref<AllStoresResult | null>(null);
 const applyAll = computed(
@@ -798,6 +770,7 @@ const title = computed(
 );
 function edit(action: typeof mode.value, account?: Account, position?: Post) {
   if (loading.value || saving.value) return;
+  fromGroup.value = false;
   mode.value = action;
   selected.value = account;
   post.value = position;
@@ -807,10 +780,22 @@ function edit(action: typeof mode.value, account?: Account, position?: Post) {
   username.value = account?.username ?? '';
   employeeId.value = null;
   storeId.value = position?.storeId ?? store.value;
-  roleId.value = position?.roleId ?? null;
+  roleId.value =
+    position && roles.value.some((r) => r.value === position.roleId)
+      ? position.roleId
+      : null;
   enabled.value = position?.enabled ?? account?.status !== 'ACTIVE';
   postIds.value = account?.postBindings.map((b) => b.postId) ?? [];
   visible.value = true;
+}
+function addToStores(group: PostGroup, target: string | null) {
+  if (loading.value || saving.value) return;
+  edit('post');
+  fromGroup.value = true;
+  name.value = group.name;
+  roleId.value = group.commonRole;
+  storeId.value = target;
+  postScope.value = target ? 'one' : 'all';
 }
 function fillEmployee(id: string | null) {
   const employee = data.value?.employees.find((e) => e.id === id);
@@ -829,9 +814,11 @@ async function save() {
       !name.value.trim() ||
       !roleId.value
     )
-      return (formError.value = applyAll.value
-        ? '请填写岗位名称并选择角色'
-        : '请填写门店、岗位名称和角色');
+      return (formError.value = fromGroup.value
+        ? '请选择授权角色'
+        : applyAll.value
+          ? '请填写岗位名称并选择角色'
+          : '请填写门店、岗位名称和角色');
     Object.assign(body, {
       storeId: storeId.value,
       roleId: roleId.value,
