@@ -1,3 +1,4 @@
+import { postSession } from '../store-post-access';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
@@ -47,7 +48,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       select: { accountId: true }
     }))) throw new UnauthorizedException('微信绑定已失效');
     const account = await readDirectAccountAccess(this.prisma, payload.sub);
-    if (account && (!account.active || account.username !== payload.username)) throw new UnauthorizedException('账号已停用');
+    if (account && (!account.active || account.username !== payload.username || account.sessionVersion !== (payload.sessionVersion ?? 0))) throw new UnauthorizedException('账号已停用');
+    if (account?.active && account.grants && payload.storeId &&
+        !account.grants.some(grant => grant.id === payload.storeId))
+      throw new UnauthorizedException('门店岗位已变更，请重新登录');
     if (!account) {
       const legacy = await this.prisma.user.findFirst({
         where: { id: payload.sub, enabled: true, deletedAt: null },
@@ -56,6 +60,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       if (!legacy) throw new UnauthorizedException('账号已停用');
     }
     const direct = account?.active && !('inherited' in account) ? account : null;
+    if (account?.active && !('inherited' in account) && account.mustChangePassword &&
+        !['/api/auth/me', '/api/auth/change-password'].includes(request.originalUrl.split('?')[0]))
+      throw new UnauthorizedException('请先修改初始密码');
     const accessibleStoreIds = account?.active
       ? account.storeIds ?? (await this.prisma.v2Store.findMany({
           where: { deletedAt: null, status: { not: 'CLOSED' } },
@@ -69,7 +76,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       id: payload.sub,
       wechatBoundAt: payload.wechatBoundAt,
       username: payload.username,
-      nickname: payload.nickname,
+      nickname: account?.active ? account.nickname : payload.nickname,
+      sessionVersion: account?.active ? account.sessionVersion : undefined,
       orgId: payload.orgId,
       storeId,
       employeeId: payload.employeeId ?? null,
@@ -81,7 +89,11 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       permissions: direct?.active
         ? direct.mustChangePassword ? [] : direct.permissions
         : payload.permissions ?? [],
-      mustChangePassword: direct?.active ? direct.mustChangePassword : payload.mustChangePassword
+      mustChangePassword: direct?.active ? direct.mustChangePassword : payload.mustChangePassword,
+      ...(direct?.grants ? {
+        employeeId: direct.employeeId,
+        ...postSession(direct.grants, payload.storeId, direct.mustChangePassword)
+      } : {})
     };
   }
 }

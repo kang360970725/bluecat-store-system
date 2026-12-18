@@ -724,6 +724,7 @@ model V2OrganizationEmployment {
 }
 
 model V2Store {
+  accessPosts V2AccessPost[]
   deviceTerminals V2DeviceTerminal[]
   deviceDesktopAnnouncement V2DeviceDesktopAnnouncement?
   operationalTaskSchedules V2OperationalTaskSchedule[]
@@ -1620,6 +1621,9 @@ model V2StoreArea {
 }
 
 model V2Account {
+  postBindings V2AccountPost[]
+  usesStorePosts Boolean @default(false) @map("uses_store_posts")
+  sessionVersion Int @default(0) @map("session_version")
   attendanceWechatBinding V2AttendanceWechatBinding?
   id                 String                @id @default(cuid())
   employeeId         String?               @unique @map("employee_id")
@@ -1660,6 +1664,7 @@ model LoginLog {
 }
 
 model V2Role {
+  accessPosts V2AccessPost[]
   id          String             @id @default(cuid())
   name        String
   code        String             @unique
@@ -2929,4 +2934,35 @@ model V2LearningDailyAttempt {
   @@unique([employeeId, businessDate])
   @@index([businessDate, submittedAt])
   @@map("v2_learning_daily_attempts")
+}
+
+// Store-specific access assignments never create paid employments.
+model V2AccessPost {
+  id        String   @id @default(cuid())
+  storeId   String   @map("store_id")
+  store     V2Store  @relation(fields: [storeId], references: [id])
+  name      String   @db.VarChar(80)
+  roleId    String   @map("role_id")
+  role      V2Role   @relation(fields: [roleId], references: [id])
+  enabled   Boolean  @default(true)
+  accounts  V2AccountPost[]
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([storeId, name])
+  @@index([roleId])
+  @@map("v2_access_posts")
+}
+
+model V2AccountPost {
+  accountId String       @map("account_id")
+  account   V2Account    @relation(fields: [accountId], references: [id])
+  postId    String       @map("post_id")
+  post      V2AccessPost @relation(fields: [postId], references: [id])
+  createdAt DateTime     @default(now()) @map("created_at")
+  createdBy String       @map("created_by")
+
+  @@id([accountId, postId])
+  @@index([postId])
+  @@map("v2_account_posts")
 }

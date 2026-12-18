@@ -1,10 +1,8 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import {
-  V2AccountStatus,
   V2AssetStatus,
   V2CostCalculationMethod,
   V2CostFrequency,
-  V2DataScopeType,
   V2EmployeeStatus,
   V2InvestmentType,
   V2LeaveStatus,
@@ -146,11 +144,6 @@ export class CreateV2EmployeeDto {
   @MaxLength(30)
   phone?: string;
 
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(80)
-  loginNickname?: string;
   @ApiPropertyOptional({ enum: V2EmployeeStatus })
   @IsOptional()
   @IsEnum(V2EmployeeStatus)
@@ -169,23 +162,6 @@ export class CreateV2EmployeeDto {
   @IsOptional()
   @IsIn(['MONTHLY', 'HOURLY'])
   compensationType?: 'MONTHLY' | 'HOURLY';
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsBoolean()
-  createLoginAccount?: boolean;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MinLength(6)
-  @MaxLength(100)
-  loginPassword?: string;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  @ArrayMaxSize(100)
-  @MaxLength(100, { each: true })
-  loginRoleIds?: string[];
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -222,11 +198,6 @@ export class UpdateV2EmployeeDto {
   @MaxLength(30)
   phone?: string;
 
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(80)
-  loginNickname?: string;
   @ApiPropertyOptional() @IsOptional() @IsDateString() hiredOn?: string;
   @ApiPropertyOptional()
   @IsOptional()
@@ -237,20 +208,7 @@ export class UpdateV2EmployeeDto {
   @IsOptional()
   @IsDateString()
   gradeEffectiveOn?: string;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(100)
-  @IsString({ each: true })
-  @MaxLength(100, { each: true })
-  loginRoleIds?: string[];
 
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MinLength(8)
-  @MaxLength(100)
-  loginPassword?: string;
 }
 
 export class CreateV2EmployeePayrollProfileDto {
@@ -594,50 +552,6 @@ export class UpdateV2StoreInvestmentDto extends PartialType(
 ) {}
 export class UpdateV2StoreAssetDto extends PartialType(CreateV2StoreAssetDto) {}
 export class UpdateV2StoreAreaDto extends PartialType(CreateV2StoreAreaDto) {}
-
-export class CreateV2AccountDto {
-  @ApiPropertyOptional() @IsOptional() @IsString() employeeId?: string;
-  @ApiProperty() @IsString() @MaxLength(60) username!: string;
-  @ApiProperty() @IsString() @MinLength(8) @MaxLength(100) password!: string;
-  @ApiProperty() @IsString() @MaxLength(80) displayName!: string;
-  @ApiPropertyOptional({ enum: V2AccountStatus })
-  @IsOptional()
-  @IsEnum(V2AccountStatus)
-  status?: V2AccountStatus;
-  @ApiPropertyOptional({ enum: V2DataScopeType })
-  @IsOptional()
-  @IsEnum(V2DataScopeType)
-  dataScope?: V2DataScopeType;
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  roleIds?: string[];
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true })
-  storeIds?: string[];
-}
-
-export class UpdateV2AccountRolesDto {
-  @IsArray()
-  @ArrayMaxSize(100)
-  @IsString({ each: true })
-  @MaxLength(100, { each: true })
-  roleIds!: string[];
-}
-
-export class UpdateV2AccountScopeDto {
-  @IsEnum(V2DataScopeType)
-  dataScope!: V2DataScopeType;
-
-  @IsArray()
-  @ArrayMaxSize(500)
-  @IsString({ each: true })
-  @MaxLength(100, { each: true })
-  storeIds!: string[];
-}
 
 export class CreateV2RoleDto {
   @ApiProperty() @IsString() @MaxLength(80) name!: string;

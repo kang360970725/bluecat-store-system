@@ -13,6 +13,10 @@ export async function resolveScopedPermission(
   if (direct && !direct.active) return null;
   if (direct?.active && !('inherited' in direct)) {
     if (direct.mustChangePassword) return null;
+    if (direct.grants) {
+      const storeIds = direct.grants.filter(g => g.permissions.includes(permission)).map(g => g.id);
+      return storeIds.length ? { employeeId: direct.employeeId, storeIds } : null;
+    }
     if (!direct.roles.includes('super_admin') && !direct.permissions.includes(permission))
       return null;
     if (direct.storeIds?.length === 0) return null;

@@ -6,7 +6,7 @@ export class LoginDto {
   @IsString()
   username!: string;
 
-  @ApiProperty({ example: 'admin123' })
+  @ApiProperty()
   @IsString()
   @MinLength(6)
   password!: string;

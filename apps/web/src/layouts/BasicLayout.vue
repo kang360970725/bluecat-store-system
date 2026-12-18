@@ -49,11 +49,11 @@
             <span class="menu-icon">☰</span>
           </n-button>
           <div>
-            <div class="page-title">门店运营后台</div>
+            <div class="page-title" v-if="!isMobile || storeOptions.length < 2">门店运营后台</div>
             <div class="page-subtitle">经营数据与门店协同中心</div>
           </div>
         </div>
-        <n-space align="center"
+        <n-space align="center" :wrap="false"
           ><n-select
             v-if="storeOptions.length > 1"
             :value="auth.user?.storeId"
@@ -154,6 +154,7 @@ const routeMenuMap: Record<string, { key: string; parent?: string }> = {
     parent: 'attendance-group'
   },
   '/v2/employees': { key: 'v2-employees', parent: 'people-group' },
+  '/v2/settings/accounts': { key: 'v2-accounts', parent: 'system-group' },
   '/v2/settings/roles': {
     key: 'v2-roles-permissions',
     parent: 'system-group'
@@ -276,7 +277,7 @@ const menuOptions = computed(() =>
                     h(
                       RouterLink,
                       { to: '/v2/settings/positions' },
-                      { default: () => '岗位体系' }
+                      { default: () => '计薪岗位模板' }
                     ),
                   key: 'v2-position-settings'
                 }
@@ -357,6 +358,10 @@ const menuOptions = computed(() =>
           key: 'system-group',
           children: [
             {
+              label: () => h(RouterLink, { to: '/v2/settings/accounts' }, { default: () => '账号管理' }),
+              key: 'v2-accounts'
+            },
+            {
               label: () =>
                 h(
                   RouterLink,
@@ -427,6 +432,10 @@ function logout() {
   router.push('/login');
 }
 async function loadStoreOptions() {
+  if (auth.user?.switchableStores) {
+    storeOptions.value = auth.user.switchableStores.map(store => ({ value: store.id, label: store.name }));
+    return;
+  }
   try {
     const data = await getV2MasterDataOverview();
     storeOptions.value = data.stores.map((item) => ({
@@ -441,6 +450,10 @@ async function changeActiveStore(storeId: string) {
   switchingStore.value = true;
   try {
     auth.setSession(await switchStore(storeId));
+    if (auth.user?.switchableStores) {
+      window.location.assign('/');
+      return;
+    }
     await router.push(`/v2/stores/${storeId}`);
   } finally {
     switchingStore.value = false;
@@ -466,7 +479,7 @@ onMounted(() => void loadStoreOptions());
   min-width: 0;
 }
 .store-switcher {
-  width: 180px;
+  width: min(180px, 48vw);
 }
 
 .menu-icon {

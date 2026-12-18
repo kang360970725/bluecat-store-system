@@ -60,6 +60,46 @@ async function run() {
   assert.deepEqual((await validate(oldToken)).accessibleStoreIds, ['store-a']);
   assert.deepEqual((await validate(oldToken)).roles, ['manager']);
 
+  const post = (id: string, code: string, ...permissions: string[]) => ({
+    post: {
+      store: { id, name: id, organizationId: 'org' },
+      role: { code, permissions: permissions.map(code => ({ permission: { code } })) }
+    }
+  });
+  const scoped = {
+    ...account, usesStorePosts: true, sessionVersion: 2,
+    postBindings: [
+      post('store-a', 'manager', permission, 'store:view'),
+      post('store-a', 'duty', 'store:view', 'attendance:review'),
+      post('store-b', 'cashier', 'store:view', 'finance.payroll:view_all_stores'),
+      post('store-b', 'super_admin', permission)
+    ]
+  };
+  const postDb = { v2Account: { findFirst: async () => scoped } } as unknown as PrismaService;
+  const postStrategy = new JwtStrategy(new ConfigService({ jwt: { secret: 'fixture' } }), postDb);
+  const postSessionFor = (storeId: string, sessionVersion = 2) => postStrategy.validate(
+    { method: 'GET', originalUrl: '/api/auth/me' }, { ...oldToken, storeId, sessionVersion }
+  );
+  const manager = await postSessionFor('store-a');
+  assert.deepEqual(manager.accessibleStoreIds, ['store-a']);
+  assert.deepEqual(manager.permissions, [permission, 'store:view', 'attendance:review']);
+  assert.deepEqual(manager.switchableStores?.map(s => s.id), ['store-a', 'store-b']);
+  const cashier = await postSessionFor('store-b');
+  assert.deepEqual(cashier.roles, ['cashier']);
+  assert.deepEqual(cashier.permissions, ['store:view']);
+  assert.deepEqual(await resolveScopedPermission('account', permission, postDb), {
+    employeeId: 'employee', storeIds: ['store-a']
+  });
+  scoped.status = 'DISABLED';
+  await assert.rejects(postSessionFor('store-a'), /停用/);
+  scoped.status = 'ACTIVE';
+  scoped.sessionVersion++;
+  await assert.rejects(postSessionFor('store-b'), /停用/);
+  scoped.postBindings = [];
+  await assert.rejects(postSessionFor('store-a', 3), /岗位已变更/);
+  assert.deepEqual((await postSessionFor('', 3)).permissions, []);
+  assert.equal(await resolveScopedPermission('account', permission, postDb), null);
+
   const wechatToken = { ...oldToken, wechatBoundAt: '2026-11-15T00:00:00.000Z' };
   assert.equal((await validate(wechatToken)).wechatBoundAt, wechatToken.wechatBoundAt);
   wechatBindingExists = false;

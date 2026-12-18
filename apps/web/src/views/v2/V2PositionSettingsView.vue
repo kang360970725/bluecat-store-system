@@ -2,8 +2,8 @@
   <div class="page-stack">
     <div class="section-head">
       <div>
-        <h1>统一岗位体系</h1>
-        <p>所有门店共用系统岗位；岗位统一维护月薪、绩效薪资和时薪。</p>
+        <h1>计薪岗位模板</h1>
+        <p>各店共用月薪、绩效薪资和时薪标准。登录授权岗位在「账号管理」中按门店维护。</p>
       </div>
       <n-button type="primary" @click="openTemplate()">新增岗位</n-button>
     </div>
