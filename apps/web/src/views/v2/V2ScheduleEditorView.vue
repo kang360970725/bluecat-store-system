@@ -126,6 +126,7 @@
         <PositionScheduleBoard
           v-else-if="viewMode === 'POSITION' && options && schedule"
           v-model="selectedDate"
+          :show-month="!!initialMonth"
           :dates="allDates"
           :positions="options.positions"
           :active-employees="activeEmployees"
@@ -687,6 +688,7 @@ import {
 } from '@/api/v2-operations';
 import ScheduleChoices from './ScheduleChoices.vue';
 import PersonalScheduleBoard from './PersonalScheduleBoard.vue';
+import { shiftBucket, type CoverageShift } from './position-month';
 import PositionScheduleBoard from './PositionScheduleBoard.vue';
 import { storeDisplayName } from '@/utils/store-display';
 import { useAuthStore } from '@/stores/auth';
@@ -702,7 +704,14 @@ const schedule = ref<V2ScheduleDetail | null>(null);
 const options = ref<V2ScheduleOptions | null>(null);
 const loading = ref(false);
 const saving = ref(false);
-const viewMode = ref<'PERSON' | 'POSITION' | 'WEEK' | 'MONTH'>('PERSON');
+const initialMonth =
+  typeof route.query.positionMonth === 'string' &&
+  /^\d{4}-(0[1-9]|1[0-2])$/.test(route.query.positionMonth)
+    ? route.query.positionMonth
+    : undefined;
+const viewMode = ref<'PERSON' | 'POSITION' | 'WEEK' | 'MONTH'>(
+  initialMonth ? 'POSITION' : 'PERSON'
+);
 const matrixMode = computed(
   () => viewMode.value === 'WEEK' || viewMode.value === 'MONTH'
 );
@@ -988,11 +997,8 @@ function employmentActiveOn(employment: Employment, date: string) {
 function cellClass(item?: Assignment) {
   if (!item) return 'is-missing';
   if (item.isRest) return 'is-rest';
-  const text =
-    `${item.shift?.name || ''} ${item.shift?.code || ''}`.toLowerCase();
-  if (/night|夜|晚/.test(text)) return 'is-night';
-  if (/day|早|白/.test(text)) return 'is-day';
-  return 'is-custom';
+  const bucket = shiftBucket(item.shift);
+  return bucket === 'other' ? 'is-custom' : 'is-' + bucket;
 }
 
 async function load() {
@@ -1006,9 +1012,12 @@ async function load() {
       const today = new Date(Date.now() + 8 * 3600000)
         .toISOString()
         .slice(0, 10);
-      selectedDate.value = allDates.value.includes(today)
+      const dates = initialMonth
+        ? allDates.value.filter((d) => d.startsWith(initialMonth))
+        : allDates.value;
+      selectedDate.value = dates.includes(today)
         ? today
-        : allDates.value[0];
+        : (dates[0] ?? allDates.value[0]);
     }
     const day = options.value.shifts.find((item) =>
       /day|早|白/i.test(`${item.code}${item.name}`)
@@ -1037,7 +1046,10 @@ function backToStore() {
       query: { tab: 'schedules' }
     });
 }
-function chooseEmployee(positionId: string) {
+function chooseEmployee(positionId: string, kind?: CoverageShift) {
+  const matches = kind
+    ? (options.value?.shifts.filter((s) => shiftBucket(s) === kind) ?? [])
+    : [];
   if (!available.value.length) return;
   pickingEmployee.value = true;
   cellError.value = '';
@@ -1047,7 +1059,7 @@ function chooseEmployee(positionId: string) {
     employmentId: '',
     positionId,
     workDate: selectedDate.value,
-    shiftValue: '',
+    shiftValue: matches.length === 1 ? matches[0].id : '',
     note: '',
     isRest: false
   });
