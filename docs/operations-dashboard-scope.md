@@ -154,3 +154,11 @@ Every dashboard change must record:
 - Database migration/backfill: none. Previously generated snapshots remain unchanged until an explicit regeneration.
 - Verification: server/web typecheck, server lint (existing warnings only), V2 regression, and boundary checks.
 - Rollback: revert the report calculation and presentation changes; no schema or data rollback is required.
+
+## 上机稽查修复（2026-12-18，已发布）
+
+获授权的运营人员在单店经营分析页核对会话累计、机位占用及异常机位日，在周月报查看待核状态。复用门店范围选择器和 n-alert。人工标记、报表原值、收费、财务分类及权限不变。风险门店不参与策略基准和建议。外部智营系统的定价准入不在本仓实现范围。
+
+已完成合成数据的 Chrome 1440×900、768×1024、390×844、320×760 两页提示检查，无整页横滚。已测服务权限与缓存、历史未标注报表和只读提示。未进行真实登录、键盘全流程、真机、生产推送和人工标记端到端验收。详见 [核查记录](usage-audit-2026-11.md)。
+
+运营报表同时应用门店中心刷单商品标记。旧报表无法对账的期间显示待核提示和空值，不修改旧快照。自然日、交班日报、周月报查看和定时发送共用过滤规则。权限、菜单、数据库结构及其他业务模块不变。回退恢复原服务包和网页入口。

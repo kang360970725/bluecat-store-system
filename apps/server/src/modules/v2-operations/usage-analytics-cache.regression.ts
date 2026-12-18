@@ -351,6 +351,7 @@ async function run() {
       return Response.json({
         contractVersion: '1.0',
         hourly: [],
+        dailyTraffic: [],
         weekdayHourly: [],
         areas: [],
         machines: [{ machineNumber: 'A' }],
@@ -375,6 +376,30 @@ async function run() {
       2,
       'one full Bridge request per period across rankings and detail'
     );
+    globalThis.fetch = async () => Response.json({
+      contractVersion: '1.0',
+      hourly: [{ hour: 18, averageConcurrent: 1 }],
+      weekdayHourly: [],
+      areas: [{ usageHours: 8 }],
+      totals: { usageHours: 8 },
+      dailyTraffic: [{ usageHours: 8 }],
+      expectedDays: 1,
+      coverageDays: ['2026-11-22'],
+      capacity: { machineCount: 1, seatRate: 33.33 },
+      traffic: { sessionStarts: 2, peakConcurrent: 1 },
+      customerSegments: {},
+      quality: {
+        warnings: ['surf_capacity_review_required'],
+        pricingEligible: false,
+        overCapacity: [{ date: '2026-11-22', machineNumber: '01', recordedSeconds: 90000 }]
+      }
+    });
+    const reviewed = await service.ranking('2026-11-22', '2026-11-22', user);
+    const flagged = reviewed.items[0];
+    assert.ok(flagged.available);
+    assert.equal(flagged.requiresReview, true);
+    assert.deepEqual(flagged.suggestions, []);
+    assert.equal(reviewed.benchmarks.seatRate, 0);
   } finally {
     globalThis.fetch = realFetch;
     Date.now = realNow;

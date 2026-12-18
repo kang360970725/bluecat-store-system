@@ -1,5 +1,5 @@
 import { classifyReportProductCategories, roundMetric } from './operations-dashboard.metrics';
-import { isReportRedemption, type ReportRedemptionStatus } from './operations-report-rankings';
+import { isReportRedemption, isSourceRedemption, type ReportRedemptionStatus } from './operations-report-rankings';
 
 type Shift = {
   shiftStartedAt: Date;
@@ -64,7 +64,7 @@ export function dailyReportShiftFacts(shifts: Shift[], redemptions: Redemption[]
     if (matches.length > 1) matches.forEach((index) => { ambiguous[index] = true; });
   }
   for (const row of latestProductSales(sales ?? [])) assign(row, sourceTime(row.occurredAt), assignedSales, ambiguousProducts);
-  for (const row of redemptions.filter(isReportRedemption)) assign(row, row.operatedAt.getTime(), assignedRedemptions, ambiguousRedemptions);
+  for (const row of redemptions.filter(isSourceRedemption)) assign(row, row.operatedAt.getTime(), assignedRedemptions, ambiguousRedemptions);
   const facts = groups.map((matched, index) => {
     const label = index === 0 ? '白班' : '晚班';
     const latestHandover = matched.reduce<Date | null>((latest, shift) =>
@@ -89,7 +89,7 @@ export function dailyReportShiftFacts(shifts: Shift[], redemptions: Redemption[]
       label, handedOverAt: latestHandover.toISOString(),
       amounts: [
         roundMetric(sum('netFeeIncome')),
-        !ambiguousRedemptions[index] && ota.length ? roundMetric(ota.reduce((total, row) => total + Number(row.amount), 0)) : null,
+        !ambiguousRedemptions[index] && ota.length ? roundMetric(ota.filter(isReportRedemption).reduce((total, row) => total + Number(row.amount), 0)) : null,
         productCovered ? drinks : null, productCovered ? food : null, roundMetric(sum('rental')),
         productCovered && snacks !== null ? roundMetric(snacks) : null,
         productCovered && errands !== null ? roundMetric(errands) : null

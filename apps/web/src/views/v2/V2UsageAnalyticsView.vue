@@ -108,11 +108,33 @@
     }}</n-alert>
     <n-alert v-if="analytics" type="info" :bordered="false">
       数据覆盖 {{ analytics.coverageDays.length }}/{{ analytics.expectedDays }}
-      天；客户匿名标识覆盖
+      天。客户匿名标识覆盖
       {{
         percent(analytics.traffic.customerIdentificationRate)
       }}。上座率按实际占用机器小时 ÷
       可用机器小时计算，容量取机器快照与周期实际出现机器号的并集，暂不扣除维修和停用时段。
+    </n-alert>
+    <n-alert
+      v-if="analytics?.quality.hoursBasis === 'machine_interval_union'"
+      :type="analytics.quality.invalidDurationCount || analytics.quality.overCapacity?.length ? 'warning' : 'info'"
+      :bordered="false"
+    >
+      同机位重叠时段只计一次。有效会话合计 {{ hours(analytics.totals.recordedHours ?? 0) }}，
+      实际占用 {{ hours(analytics.totals.usageHours) }}。月报按下机日统计整段会话。
+      <template v-if="analytics.quality.duplicateRows">
+        已排除 {{ analytics.quality.duplicateRows }} 条重复记录。
+      </template>
+      <template v-if="analytics.quality.invalidDurationCount">
+        {{ analytics.quality.invalidDurationCount }} 条时间异常记录未计入机时。
+      </template>
+      <template v-if="analytics.quality.overCapacity?.length">
+        有 {{ analytics.quality.overCapacity.length }} 个机位日的记录超过 24 小时，
+        例如 {{ analytics.quality.overCapacity[0].date }} 的
+        {{ analytics.quality.overCapacity[0].machineNumber }}。
+      </template>
+      <template v-if="!analytics.quality.pricingEligible">
+        设备启停时段待核，机时不可用于定价。
+      </template>
     </n-alert>
     <n-alert
       v-if="analytics?.quality.unmappedObservedMachineCount"

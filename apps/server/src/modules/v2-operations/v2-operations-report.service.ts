@@ -1,3 +1,6 @@
+import { brushPolicy, filterReportSource, localBucket, memberRanking, projectBrushReport,
+  type OtaArchive, type OtaBucket, type BrushPolicy } from './report-brush';
+import { exceedsPeriodCapacity } from './usage-report-quality';
 import {
   BadRequestException,
   ForbiddenException,
@@ -19,7 +22,7 @@ import {
   type OperationsMetric
 } from './operations-dashboard.metrics';
 import { rankOfflineRecharge, type RechargeAmountBins } from './offline-recharge-ranking';
-import { attributionProductKey, rankNewMemberProducts, validateMemberAttribution, type MemberAttribution } from './new-member-attribution';
+import { validateMemberAttribution, type MemberAttribution } from './new-member-attribution';
 import type { DailyReport, DailyReportBasis, ManagementReport } from './management-report-image';
 import { isReportRedemption, rankReportRedemptions } from './operations-report-rankings';
 import { dailyCalendarFacts, dailyHandoverWindow, dailyReportShiftFacts, isCalendarSettlement, type DailyProductSale } from './daily-report-facts';
@@ -48,6 +51,16 @@ type ReportSource = {
     online: number;
   };
   productCategories: Record<string, number>;
+  usageAudit?: {
+    ruleVersion: string;
+    sourceHash: string;
+    sourceRows: number;
+    sourceHours: number;
+    duplicateRows: number;
+    invalidDurationCount: number;
+    hoursBasis: string;
+    pricingEligible: boolean;
+  };
   usage: {
     sessions: number;
     hours: number;
@@ -61,6 +74,7 @@ type ReportSource = {
     onlineNew: number;
   };
   ota: {
+    byProduct?: OtaBucket[];
     total: number;
     onlineNewMembers: number;
     packages: { NET_FEE: PackageFact; PACKAGE_TIME: PackageFact };
@@ -151,7 +165,9 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
       where: { storeId_reportType_periodKey: { storeId, reportType: 'DAY', periodKey: date } },
       select: { payload: true, sourceSummary: true }
     }) : null;
-    if (persisted) return { report: persisted.payload as unknown as DailyReport, sourceSummary: persisted.sourceSummary };
+    const policy = await this.reportPolicy(storeId);
+    if (persisted && (persisted.sourceSummary as { brushSignature?: string } | null)?.brushSignature === policy.signature)
+      return { report: persisted.payload as unknown as DailyReport, sourceSummary: persisted.sourceSummary };
     const store = await this.store(storeId);
     const dateAfter = new Date(this.date(date).getTime() + 86_400_000).toISOString().slice(0, 10);
     const calendar = basis === 'CALENDAR';
@@ -185,19 +201,22 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     const dayOf = (value: Date) => value.toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' });
     const salesStart = dayOf(transactionStart);
     const salesEnd = calendar ? date : dayOf(transactionEnd);
-    const [redemptions, traffic, sales, attributionDays] = await Promise.all([
+    const [rawRedemptions, traffic, sales, attributionDays] = await Promise.all([
       this.prisma.v2OtaRedemption.findMany({
         where: {
           storeId, businessDate: { gte: this.date(salesStart), lte: this.date(salesEnd) },
           operatedAt: { gte: transactionStart, lt: transactionEnd }
         },
-        select: { id: true, sourceHash: true, operatedAt: true, amount: true, status: true, productName: true, product: { select: { isBrush: true } } }
+        select: { id: true, sourceHash: true, operatedAt: true, amount: true, platform: true, externalProductId: true, status: true, productName: true, product: { select: { isBrush: true } } }
       }),
       externalId ? this.usageAnalytics.dailyTraffic(externalId, date).catch(() => null) : null,
       externalId ? this.dailyProductSales(externalId, salesStart, salesEnd).catch(() => null) : null,
       externalId ? this.memberAttribution(externalId, date, date).catch(() => []) : []
     ]);
+    const redemptions = rawRedemptions.map(policy.mark);
     const attribution = attributionDays[0];
+    const excludedMembers = attribution?.products.reduce((sum, p) =>
+      sum + (policy.excludes({ platform: p.platform, externalProductId: p.productId, productName: p.label }) ? p.count : 0), 0) ?? 0;
     const calendarSettlement = settled && isCalendarSettlement(settled.sourcePayload, date, dateAfter) ? settled : null;
     const { shifts: dailyShifts, hasAmbiguousSales, productReferences } = calendar
       ? dailyCalendarFacts(from, until, calendarSettlement, redemptions, sales)
@@ -209,7 +228,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
         { label: '到店总人次', value: traffic?.sessionStarts ?? null },
         { label: '到店总人数', value: traffic?.uniqueVisitors ?? null },
         { label: '到店新会员（已核实）', value: attribution?.confirmedVisits ?? null },
-        { label: '线上新会员（已核实）', value: attribution?.onlineNewMembers ?? null }
+        { label: '线上新会员（已核实）', value: attribution ? attribution.onlineNewMembers - excludedMembers : null }
       ],
       notes: [
         calendar ? '自然日统计范围为北京时间 00:00 至次日 00:00。' : `交班日范围（北京时间） ${time(from)} 至 ${time(until)}。`,
@@ -227,10 +246,21 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
         '— 表示数据未确认。'
       ]
     };
+    if (persisted) {
+      const frozen = structuredClone(persisted.payload as unknown as DailyReport);
+      for (const shift of frozen.shifts) {
+        const same = report.shifts.find(item => item.label === shift.label && item.handedOverAt === shift.handedOverAt);
+        shift.amounts[1] = same?.amounts[1] ?? null;
+      }
+      for (const item of frozen.visits)
+        if (item.label.startsWith('线上新会员')) item.value = report.visits[3].value;
+      return { report: frozen, sourceSummary: persisted.sourceSummary };
+    }
     return {
       report,
       sourceSummary: {
-        ruleVersion: 'daily-v3',
+        ruleVersion: 'daily-v4',
+        brushSignature: policy.signature,
         basis,
         settlement: calendarSettlement ? { id: calendarSettlement.id, sourceHash: calendarSettlement.sourceHash } : null,
         externalStoreId: externalId ?? null,
@@ -311,7 +341,55 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
             : null
       };
     }
-    return { generated: true, ...(report.payload as Record<string, unknown>) };
+    const payload: Record<string, unknown> = await this.visibleReport(storeId, period, report);
+    // Legacy reports may also carry an affected prior period in their comparison.
+    // Only consider synchronizations that had occurred when this snapshot was made.
+    const legacyResync = payload.usageReview === undefined && (
+      report.resynced || !!(await this.prisma.v2OperationsReport.findFirst({
+        where: {
+          storeId,
+          resynced: true,
+          periodStart: { lte: this.date(period.end) },
+          periodEnd: { gte: this.date(period.previousStart) },
+          generatedAt: { lte: report.generatedAt }
+        },
+        select: { id: true }
+      }))
+    );
+    return {
+      generated: true,
+      ...payload,
+      usageReview: payload.usageReview === true || legacyResync ||
+        exceedsPeriodCapacity(payload, period.start, period.end),
+      pricingEligible: false
+    };
+  }
+
+  private async reportPolicy(storeId: string) {
+    return brushPolicy(await this.prisma.v2OtaProduct.findMany({
+      where: { storeId, isBrush: true }, select: { platform: true, externalProductId: true, name: true }
+    }));
+  }
+
+  private async visibleReport(storeId: string, period: Period, report: { payload: unknown; sourceSummary: unknown }) {
+    const payload = report.payload as Record<string, unknown>;
+    if (!Array.isArray(payload.groupPurchase) || !payload.groupPurchase.length) return payload;
+    const policy = await this.reportPolicy(storeId);
+    const archive = (report.sourceSummary as { otaFilter?: OtaArchive } | null)?.otaFilter;
+    if (archive ? archive.signature === policy.signature : policy.empty) return payload;
+    const legacyPeriod = async (start: string, end: string) => {
+      const rows = await this.prisma.v2OtaRedemption.findMany({
+        where: { storeId, businessDate: { gte: this.date(start), lte: this.date(end) } },
+        select: { platform: true, externalProductId: true, productName: true, status: true, amount: true }
+      });
+      return { products: rows.flatMap(localBucket), machineDays: Number(payload.machineCount ?? 0) *
+        this.operatingDays(start, end, null, null) };
+    };
+    const inputs = archive ?? {
+      current: await legacyPeriod(period.start, period.end),
+      previous: await legacyPeriod(period.previousStart, period.previousEnd)
+    };
+    return projectBrushReport(payload as Parameters<typeof projectBrushReport>[0], policy, inputs, !archive);
   }
 
   private async generateWithRetry(
@@ -384,6 +462,11 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
       await this.resyncMissing(store.dataSource.externalStoreId, period.start, period.end, currentSource);
       currentSource = await this.source(store.dataSource.externalStoreId, period.start, period.end);
     }
+    const policy = await this.reportPolicy(storeId);
+    const rawCurrent = currentSource;
+    const rawPrevious = previousSource;
+    previousSource = filterReportSource(previousSource, policy);
+    currentSource = filterReportSource(currentSource, policy);
     const previous = this.calculate(
       previousSource,
       store.openedOn,
@@ -398,14 +481,19 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     );
     const groups = this.groups(period.type, previous, current);
     const [redemptions, offlineRecharge, memberProducts] = await Promise.all([
-      this.rankings(storeId, period, currentSource),
+      this.rankings(storeId, period, rawCurrent, policy),
       this.offlineRechargeRanking(store.dataSource.externalStoreId, period),
-      this.memberProductRanking(storeId, store.dataSource.externalStoreId, period)
+      this.memberProductRanking(store.dataSource.externalStoreId, period, policy)
     ]);
     const { rankings: redemptionRankings, redemptionReferences, brushReferences } = redemptions;
     const rankings = [...redemptionRankings.slice(0, 2), offlineRecharge.ranking, memberProducts.ranking, ...redemptionRankings.slice(2)];
     const generatedAt = new Date();
-    const status = (memberProducts.incomplete || rankings.some((ranking) => ranking.note && ranking.code !== 'NEW_MEMBER') || currentSource.warnings.some((item) => item.includes('coverage_incomplete')))
+    const usageReview = [previousSource, currentSource].some((source) =>
+      source.warnings.some((warning) =>
+        ['surf_invalid_duration_excluded', 'surf_capacity_review_required'].includes(warning)
+      )
+    );
+    const status = (usageReview || memberProducts.incomplete || rankings.some((ranking) => ranking.note && ranking.code !== 'NEW_MEMBER') || currentSource.warnings.some((item) => item.includes('coverage_incomplete')))
       ? 'PARTIAL'
       : 'COMPLETE';
     const payload = {
@@ -419,6 +507,8 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
       previousEndDate: period.previousEnd,
       comparison: period.type === 'WEEK' ? 'WEEK_OVER_WEEK' : 'MONTH_OVER_MONTH',
       groups,
+      usageReview,
+      pricingEligible: false,
       rankings,
       groupPurchase: this.groupPurchaseRows(previous, current),
       incomeComposition: this.incomeComposition(currentSource, current),
@@ -426,11 +516,16 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
       machineCount: current.machineCount
     };
     const sourceSummary = {
+      otaFilter: rawCurrent.ota.byProduct && rawPrevious.ota.byProduct ? {
+        ruleVersion: 'store-brush-v1', signature: policy.signature, attribution: memberProducts.attribution,
+        current: { products: rawCurrent.ota.byProduct, machineDays: current.machineDays, kept: current.otaTotal },
+        previous: { products: rawPrevious.ota.byProduct, machineDays: previous.machineDays, kept: previous.otaTotal }
+      } : undefined,
       redemptionRanking: { ruleVersion: 'redemption-ranking-v2', records: redemptionReferences, brushRecords: brushReferences },
       offlineRechargeRanking: offlineRecharge.sourceSummary,
       memberAttributionRanking: memberProducts.sourceSummary,
-      current: { coverage: currentSource.coverage, warnings: currentSource.warnings },
-      previous: { coverage: previousSource.coverage, warnings: previousSource.warnings }
+      current: { coverage: currentSource.coverage, warnings: currentSource.warnings, usageAudit: currentSource.usageAudit },
+      previous: { coverage: previousSource.coverage, warnings: previousSource.warnings, usageAudit: previousSource.usageAudit }
     };
     const report = await this.prisma.v2OperationsReport.upsert({
       where: {
@@ -595,22 +690,16 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     return validateMemberAttribution(source, externalStoreId, start, end);
   }
 
-  private async memberProductRanking(storeId: string, externalStoreId: string, period: Period) {
+  private async memberProductRanking(externalStoreId: string, period: Period, policy: BrushPolicy) {
     const definition = { code: 'NEW_MEMBER', label: '新会员团购前 3（已核实）', unit: '人' };
     try {
-      const [days, brushProducts] = await Promise.all([
-        this.memberAttribution(externalStoreId, period.start, period.end),
-        this.prisma.v2OtaProduct.findMany({
-          where: { storeId, isBrush: true },
-          select: { platform: true, externalProductId: true }
-        })
-      ]);
-      const excluded = new Set(brushProducts.map((entry) => attributionProductKey(entry.platform, entry.externalProductId)));
-      const { rows, note } = rankNewMemberProducts(days, period.start, period.end, excluded);
+      const days = await this.memberAttribution(externalStoreId, period.start, period.end);
+      const { rows, note } = memberRanking(days, period.start, period.end, policy);
       const cohortStart = days.map((day) => day.cohortStart).sort().at(-1);
       return {
         ranking: { ...definition, rows, note: note ?? (rows.length ? `统计本店自 ${cohortStart} 起已采集开卡、首充可核验的会员` : null) },
         incomplete: Boolean(note),
+        attribution: { days, start: period.start, end: period.end },
         sourceSummary: days.map(({ businessDate, cohortStart, sourceHash, ruleVersion }) =>
           ({ businessDate, cohortStart, sourceHash, ruleVersion }))
       };
@@ -633,10 +722,10 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     }
   }
 
-  private async rankings(storeId: string, period: Period, source: ReportSource) {
+  private async rankings(storeId: string, period: Period, source: ReportSource, policy: BrushPolicy) {
     const from = new Date(`${period.start}T00:00:00+08:00`);
     const until = new Date(new Date(`${period.end}T00:00:00+08:00`).getTime() + 86_400_000);
-    const rows = await this.prisma.v2OtaRedemption.findMany({
+    const rawRows = await this.prisma.v2OtaRedemption.findMany({
       where: {
         storeId, businessDate: { gte: this.date(period.start), lte: this.date(period.end) },
         operatedAt: { gte: from, lt: until }
@@ -644,6 +733,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
       select: { id: true, sourceHash: true, externalProductId: true, platform: true, productName: true, status: true, product: { select: { isBrush: true } } },
       orderBy: [{ operatedAt: 'asc' }, { id: 'asc' }]
     });
+    const rows = rawRows.map(policy.mark);
     const ranked = rankReportRedemptions(rows);
     const expectedCount = source.ota.packages.NET_FEE.count + source.ota.packages.PACKAGE_TIME.count;
     const coveredDays = source.coverage.ota?.length ?? 0;
@@ -823,7 +913,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
         if (!store) return;
         const { report, sourceSummary } = await this.dailySnapshot(storeId, date);
         if (time < '10:00' && report.shifts.some((shift) => !shift.handedOverAt)) return;
-        const snapshot = await this.prisma.v2OperationsReport.upsert({
+        await this.prisma.v2OperationsReport.upsert({
           where, update: {},
           create: {
             storeId, reportType: 'DAY', periodKey: date, periodStart: this.date(date), periodEnd: this.date(date),
@@ -832,7 +922,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
           },
           select: { payload: true }
         });
-        await this.operations.sendDailyManagementReport(storeId, snapshot.payload as unknown as DailyReport);
+        await this.operations.sendDailyManagementReport(storeId, report);
       } catch (error) {
         this.logger.error(`日报 ${id} ${date} 处理失败：${this.reason(error)}`);
       }
@@ -863,10 +953,10 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
   private async deliver(storeId: string, period: Period) {
     const report = await this.prisma.v2OperationsReport.findUnique({
       where: { storeId_reportType_periodKey: { storeId, reportType: period.type, periodKey: period.key } },
-      select: { payload: true, status: true }
+      select: { payload: true, status: true, sourceSummary: true }
     });
     if (!report || report.status === 'FAILED') return;
-    await this.operations.sendManagementReport(storeId, period.type, period.key, report.payload as unknown as ManagementReport);
+    await this.operations.sendManagementReport(storeId, period.type, period.key, await this.visibleReport(storeId, period, report) as unknown as ManagementReport);
   }
 
   private async generateMissing(storeId: string, period: Period) {

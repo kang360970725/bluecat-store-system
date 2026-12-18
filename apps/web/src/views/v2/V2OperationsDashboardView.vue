@@ -54,6 +54,12 @@
       </div>
       <n-empty v-else-if="report && !report.generated" :description="report.error || '该周期尚未生成报表'" />
       <div v-else-if="report?.generated" ref="reportElement" class="report-sheet">
+        <n-alert v-if="report.otaReview" type="warning" :bordered="false">
+          本期或上期团购明细与原报表不符，无法核对刷单金额。相关金额和环比暂以“—”显示。
+        </n-alert>
+        <n-alert v-if="report.usageReview" type="warning" :bordered="false">
+          本期或上期涉及历史重同步、时间异常或容量待核。请复核机时及环比，不可用于定价。
+        </n-alert>
         <header class="report-title">
           <div><h2>{{ storeDisplayName(report.store) }} · {{ periodType === 'MONTH' ? '运营月报' : '运营周报' }}</h2><p>{{ report.startDate }} 至 {{ report.endDate }}</p></div>
           <div class="report-meta"><span>机器台数 {{ report.machineCount ?? report.store.machineCount }}</span><span>生成于 {{ generatedAtText }}</span></div>
