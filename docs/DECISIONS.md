@@ -172,6 +172,8 @@ This is the current business-rule register. New decisions are appended with a da
 
 ## Store workforce scheduling (2026-11-19)
 
+- 2026-12-18 · 店长在门店工作台按岗位查看当日班表，从本店在职且当日任职有效的员工中选人。使用本店有效的排班岗位，普通班次允许临时跨岗。排班仅记录当班岗位，不调整员工人事任职、账号授权、计薪或成本归属。员工无需绑定同名授权岗位。兼岗员工同日仍只能有一条普通安排。
+
 - Workforce scheduling belongs to the store workspace. The default store-manager role receives `schedule:view` and `schedule:update` and manages only an authorized store; a super administrator may manage every store. Operations configuration is not the primary scheduling workspace. Custom roles still receive scheduling access only when those permissions are explicitly assigned.
 - Cashier and floor-service staffing use three people per position when the store follows the standard rotation. The standard six-day cycle is `day, day, night, night, rest, rest`; the three employees are staggered by zero, two and four days so one person covers day, one covers night and one rests each day.
 - Standard day shift is 09:00–21:00. Standard night shift is 21:00–09:00 on the next day. A rest day is explicit schedule data, not an empty cell; an empty cell means the employee has not yet been scheduled.

@@ -81,6 +81,7 @@ export class SaveV2StoreShiftDto {
 }
 
 export class ApplyV2ScheduleCycleDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() positionId?: string;
   @ApiProperty() @IsArray() @IsString({ each: true }) employmentIds!: string[];
   @ApiProperty()
   @IsArray()

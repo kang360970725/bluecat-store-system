@@ -3,7 +3,7 @@
     <div class="schedule-toolbar">
       <div>
         <strong>门店排班</strong>
-        <span>由本店负责人维护班次、排班和发布</span>
+        <span>按岗位安排当班员工，也可查看每周和每月班表</span>
       </div>
       <n-space>
         <n-date-picker
@@ -20,7 +20,7 @@
       </n-space>
     </div>
     <n-alert type="info" :bordered="false">
-      收银和外场可在排班页一键套用「白白夜夜休休」三人错相轮班；客服、吧员和机动岗的时间由门店自定义。
+      从本店在职员工中选择当班人员，临时换岗保留原任职和账号权限。收银、外场可批量套用「白白夜夜休休」轮班。
     </n-alert>
     <n-spin :show="loading">
       <div v-if="periods.length" class="period-grid">
