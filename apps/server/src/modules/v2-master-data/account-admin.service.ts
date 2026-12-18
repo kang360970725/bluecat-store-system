@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { storePermissionCodes } from '../../common/store-post-access';
 import {
   BadRequestException,
@@ -66,11 +67,14 @@ export class EditAccount {
   postIds?: string[];
 }
 
-export class SavePost {
-  @IsString() @Length(1, 191) storeId!: string;
+export class PostDefinition {
   @IsString() @Matches(/\S/) @MaxLength(80) name!: string;
   @IsString() @Length(1, 191) roleId!: string;
   @IsBoolean() enabled!: boolean;
+}
+
+export class SavePost extends PostDefinition {
+  @IsString() @Length(1, 191) storeId!: string;
   @IsOptional() @IsDateString() updatedAt?: string;
 }
 
@@ -338,6 +342,55 @@ export class AccountAdminService {
         }
       });
       return { id };
+    });
+  }
+
+  async createPostsForAllStores(dto: PostDefinition, actorId: string) {
+    return this.write(async (tx) => {
+      const name = dto.name.trim();
+      const role = await tx.v2Role.findFirst({
+        where: { id: dto.roleId, ...assignable },
+        select: { id: true }
+      });
+      if (!role) throw new BadRequestException('角色不可用，请重新选择');
+
+      // Match names using the same MySQL collation as the store/name unique key.
+      const stores = await tx.v2Store.findMany({
+        where: openStore,
+        select: {
+          id: true,
+          name: true,
+          accessPosts: { where: { name }, select: { id: true } }
+        },
+        orderBy: [{ name: 'asc' }, { id: 'asc' }]
+      });
+      if (!stores.length) throw new BadRequestException('暂无可添加岗位的门店');
+      const created: { id: string; name: string }[] = [];
+      const skipped: typeof created = [];
+      for (const { id, name: storeName, accessPosts } of stores) {
+        (accessPosts.length ? skipped : created).push({ id, name: storeName });
+      }
+      if (created.length) {
+        const batchId = randomUUID();
+        const posts = created.map(({ id: storeId }) => ({
+          id: randomUUID(),
+          storeId,
+          name,
+          roleId: role.id,
+          enabled: dto.enabled
+        }));
+        await tx.v2AccessPost.createMany({ data: posts });
+        await tx.v2AuthorizationAudit.createMany({
+          data: posts.map(({ id, ...fields }) => ({
+            actorId,
+            subject: 'STORE_POST',
+            subjectId: id,
+            subjectName: name,
+            after: { ...fields, batchId }
+          }))
+        });
+      }
+      return { name, created, skipped };
     });
   }
 
