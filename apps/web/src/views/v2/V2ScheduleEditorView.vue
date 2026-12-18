@@ -9,7 +9,7 @@
           <n-tag size="small" :type="statusType">{{ statusText }}</n-tag>
         </p>
       </div>
-      <n-space>
+      <n-space v-if="schedule && options && !loadError && !loading">
         <n-button v-if="canManage" @click="shiftOpen = true">班次设置</n-button>
         <n-button v-if="canManage" @click="successionOpen = true"
           >工作继承</n-button
@@ -24,7 +24,7 @@
           v-if="canManage && schedule?.status === 'DRAFT'"
           type="primary"
           secondary
-          @click="batchOpen = true"
+          @click="openBatch"
           >批量排班</n-button
         >
         <n-button
@@ -49,12 +49,12 @@
     >
       该周期已锁定，历史排班和已产生考勤的班次不可修改。
     </n-alert>
-    <n-alert v-else type="info" :bordered="false">
+    <n-alert v-else-if="matrixMode" type="info" :bordered="false">
       收银、外场建议每组 3
       人套用「白白夜夜休休」；客服、吧员和机动岗先配置本店班次，再按实际高峰期排班。
     </n-alert>
 
-    <div class="metric-strip schedule-metrics">
+    <div v-if="matrixMode" class="metric-strip schedule-metrics">
       <div>
         <span>排班天数</span><strong>{{ allDates.length }}</strong>
       </div>
@@ -76,8 +76,10 @@
     <n-card :bordered="false" class="schedule-board-card">
       <div class="board-toolbar">
         <n-radio-group v-model:value="viewMode" size="small">
-          <n-radio-button value="WEEK">周视图</n-radio-button>
-          <n-radio-button value="MONTH">月视图</n-radio-button>
+          <n-radio-button value="PERSON">个人排班</n-radio-button>
+          <n-radio-button value="POSITION">岗位排班</n-radio-button>
+          <n-radio-button value="WEEK">周表</n-radio-button>
+          <n-radio-button value="MONTH">月表</n-radio-button>
         </n-radio-group>
         <n-space v-if="viewMode === 'WEEK'" align="center">
           <n-button
@@ -97,7 +99,7 @@
         <n-space>
           <n-button size="small" secondary @click="load">刷新</n-button>
           <n-button
-            v-if="canManage"
+            v-if="canManage && schedule?.status !== 'LOCKED' && matrixMode"
             size="small"
             type="primary"
             @click="openAdd"
@@ -106,84 +108,122 @@
         </n-space>
       </div>
 
-      <n-spin :show="loading">
-        <div class="matrix-wrap">
-          <table
-            class="schedule-matrix"
-            :class="{ monthly: viewMode === 'MONTH' }"
-          >
-            <thead>
-              <tr>
-                <th class="employee-column">员工 / 岗位</th>
-                <th
-                  v-for="date in visibleDates"
-                  :key="date"
-                  :class="{ weekend: isWeekend(date) }"
-                >
-                  <span>{{ dayNumber(date) }}</span
-                  ><small>{{ weekday(date) }}</small>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in employeeRows" :key="row.employee.id">
-                <th class="employee-column">
-                  <strong>{{ row.employee.name }}</strong>
-                  <small>
-                    {{ row.position.name }} · 休
-                    {{ employeeRestCount(row.employee.id) }} 天
-                    <b
-                      v-if="positionRestTarget(row.position.name)"
-                      :class="{
-                        'rest-alert': employeeRestCount(row.employee.id) !== 4
-                      }"
-                      >/ 4</b
+      <n-alert v-if="loadError" type="error"
+        >{{ loadError }} <n-button text @click="load">重试</n-button></n-alert
+      >
+      <n-spin v-else :show="loading">
+        <PersonalScheduleBoard
+          v-if="viewMode === 'PERSON' && options && schedule"
+          :period="schedule"
+          :options="options"
+          :staff="employeeRows"
+          :dates="allDates"
+          :editable="canManage && !loading && !saving"
+          @saved="load"
+          @edit="openCell"
+        />
+        <PositionScheduleBoard
+          v-else-if="viewMode === 'POSITION' && options && schedule"
+          v-model="selectedDate"
+          :dates="allDates"
+          :positions="options.positions"
+          :active-employees="activeEmployees"
+          :available="available"
+          :assignments="schedule.assignments"
+          :editable="
+            canManage && schedule.status !== 'LOCKED' && !loading && !saving
+          "
+          @add="chooseEmployee"
+          @assign="openCell"
+          @edit="adjustAssignment"
+        />
+        <template v-else-if="matrixMode">
+          <div class="matrix-wrap">
+            <table
+              class="schedule-matrix"
+              :class="{ monthly: viewMode === 'MONTH' }"
+            >
+              <thead>
+                <tr>
+                  <th class="employee-column">员工 / 岗位</th>
+                  <th
+                    v-for="date in visibleDates"
+                    :key="date"
+                    :class="{ weekend: isWeekend(date) }"
+                  >
+                    <span>{{ dayNumber(date) }}</span
+                    ><small>{{ weekday(date) }}</small>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in employeeRows" :key="row.employee.id">
+                  <th class="employee-column">
+                    <strong>{{ row.employee.name }}</strong>
+                    <small>
+                      {{ row.position.name }} · 休
+                      {{ employeeRestCount(row.employee.id) }} 天
+                      <b
+                        v-if="
+                          positionRestTarget(row.position.name) &&
+                          !schedule?.personalRules?.some(
+                            (r) => r.employeeId === row.employee.id
+                          )
+                        "
+                        :class="{
+                          'rest-alert': employeeRestCount(row.employee.id) !== 4
+                        }"
+                        >/ 4</b
+                      >
+                    </small>
+                  </th>
+                  <td
+                    v-for="date in visibleDates"
+                    :key="date"
+                    :class="
+                      employmentActiveOn(row, date)
+                        ? cellClass(cellFor(row.employee.id, date))
+                        : 'is-inactive'
+                    "
+                    @click="
+                      canManage &&
+                      employmentActiveOn(row, date) &&
+                      openCell(row, date)
+                    "
+                  >
+                    <template v-if="cellFor(row.employee.id, date)?.isRest">
+                      <span class="cell-name">休息</span>
+                    </template>
+                    <template v-else-if="cellFor(row.employee.id, date)">
+                      <span class="cell-name">{{
+                        cellFor(row.employee.id, date)?.shift?.name
+                      }}</span>
+                      <small>{{
+                        cellFor(row.employee.id, date)?.position.name
+                      }}</small>
+                      <small>{{
+                        cellFor(row.employee.id, date)?.shift?.startsAt
+                      }}</small>
+                    </template>
+                    <span
+                      v-else-if="employmentActiveOn(row, date)"
+                      class="cell-empty"
+                      >+</span
                     >
-                  </small>
-                </th>
-                <td
-                  v-for="date in visibleDates"
-                  :key="date"
-                  :class="
-                    employmentActiveOn(row, date)
-                      ? cellClass(cellFor(row.employee.id, date))
-                      : 'is-inactive'
-                  "
-                  @click="
-                    canManage &&
-                    employmentActiveOn(row, date) &&
-                    openCell(row, date)
-                  "
-                >
-                  <template v-if="cellFor(row.employee.id, date)?.isRest">
-                    <span class="cell-name">休息</span>
-                  </template>
-                  <template v-else-if="cellFor(row.employee.id, date)">
-                    <span class="cell-name">{{
-                      cellFor(row.employee.id, date)?.shift?.name
-                    }}</span>
-                    <small>{{
-                      cellFor(row.employee.id, date)?.shift?.startsAt
-                    }}</small>
-                  </template>
-                  <span
-                    v-else-if="employmentActiveOn(row, date)"
-                    class="cell-empty"
-                    >+</span
-                  >
-                  <span
-                    v-if="overtimeFor(row.employee.id, date)"
-                    class="overtime-mark"
-                    >加</span
-                  >
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <n-empty v-if="!employeeRows.length" description="本店暂无在岗员工" />
+                    <span
+                      v-if="overtimeFor(row.employee.id, date)"
+                      class="overtime-mark"
+                      >加</span
+                    >
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <n-empty v-if="!employeeRows.length" description="本店暂无在岗员工" />
+        </template>
       </n-spin>
-      <div class="matrix-legend">
+      <div v-if="matrixMode" class="matrix-legend">
         <span><i class="day" />早班 / 白班</span>
         <span><i class="night" />晚班 / 夜班</span>
         <span><i class="custom" />自定义班次</span>
@@ -195,30 +235,55 @@
     <n-modal
       v-model:show="cellOpen"
       preset="card"
-      title="调整当日排班"
-      class="edit-modal"
+      :title="cellForm.assignmentId ? '调整当日排班' : '安排当日班次'"
+      class="bc-modal-sm"
+      :mask-closable="false"
+      :closable="!saving"
+      :close-on-esc="!saving"
+      content-style="overflow-y:auto;max-height:calc(100dvh - 230px)"
     >
-      <n-form label-placement="top">
-        <n-form-item label="员工"
-          ><n-input :value="cellEmployeeLabel" disabled
-        /></n-form-item>
-        <n-form-item label="日期"
-          ><n-input :value="cellForm.workDate" disabled
-        /></n-form-item>
+      <n-form label-placement="top" :disabled="saving">
+        <p class="schedule-date">
+          {{ cellForm.workDate }} · 周{{ weekday(cellForm.workDate) }}
+        </p>
+        <n-form-item label="当班岗位">
+          <n-select
+            v-model:value="cellForm.positionId"
+            :options="positionOptions"
+            placeholder="选择本店岗位"
+          />
+        </n-form-item>
+        <n-form-item label="员工">
+          <n-select
+            v-if="pickingEmployee"
+            :value="cellForm.employmentId || null"
+            filterable
+            :options="availableOptions"
+            placeholder="选择当天未排班的员工"
+            @update:value="selectEmployee"
+          />
+          <n-input v-else :value="cellEmployeeLabel" disabled />
+        </n-form-item>
         <n-form-item label="安排">
           <n-select
-            v-model:value="cellForm.shiftValue"
+            :value="cellForm.shiftValue || null"
+            @update:value="cellForm.shiftValue = $event"
+            placeholder="请选择班次或休息"
             :options="cellShiftOptions"
           />
         </n-form-item>
-        <n-form-item label="备注"
+        <n-form-item label="备注" :show-feedback="false"
           ><n-input
             v-model:value="cellForm.note"
+            placeholder="可选，填写本次安排说明"
             type="textarea"
             maxlength="500"
         /></n-form-item>
       </n-form>
       <template #footer>
+        <div v-if="cellError" class="schedule-error" role="alert">
+          {{ cellError }}
+        </div>
         <n-space justify="space-between">
           <n-space>
             <n-button
@@ -231,12 +296,14 @@
             >
             <n-button
               v-if="
-                cellForm.isRest ||
-                !cellForm.assignmentId ||
-                overtimeFor(cellForm.employeeId, cellForm.workDate)
+                cellForm.employeeId &&
+                (cellForm.isRest ||
+                  !cellForm.assignmentId ||
+                  overtimeFor(cellForm.employeeId, cellForm.workDate))
               "
               type="warning"
               secondary
+              :disabled="saving"
               @click="openOvertime"
             >
               {{
@@ -247,11 +314,16 @@
             </n-button>
           </n-space>
           <n-space
-            ><n-button @click="cellOpen = false">取消</n-button
+            ><n-button :disabled="saving" @click="cellOpen = false"
+              >取消</n-button
             ><n-button
               type="primary"
               :loading="saving"
-              :disabled="!cellForm.shiftValue"
+              :disabled="
+                !cellForm.shiftValue ||
+                !cellForm.employeeId ||
+                !cellForm.positionId
+              "
               @click="saveCell"
               >保存</n-button
             ></n-space
@@ -265,6 +337,7 @@
       preset="card"
       title="加班排班"
       class="edit-modal"
+      content-style="overflow-y:auto;max-height:calc(100dvh - 210px)"
     >
       <n-alert type="warning" :bordered="false"
         >当日已排普通工作班的员工不能再排加班。加班同样需要打上下班卡。</n-alert
@@ -288,6 +361,7 @@
         <n-form-item label="备注"
           ><n-input
             v-model:value="overtimeForm.note"
+            placeholder="可选，填写加班说明"
             type="textarea"
             maxlength="500"
         /></n-form-item>
@@ -320,8 +394,12 @@
       preset="card"
       title="批量套用排班"
       class="wide-modal"
+      :mask-closable="false"
+      :closable="!saving"
+      :close-on-esc="!saving"
+      content-style="overflow-y:auto;max-height:calc(100dvh - 180px)"
     >
-      <n-form label-placement="top">
+      <n-form label-placement="top" :disabled="saving">
         <n-form-item label="排班方式">
           <n-radio-group v-model:value="batchMode">
             <n-radio-button value="ROTATION">白白夜夜休休</n-radio-button>
@@ -329,15 +407,23 @@
           </n-radio-group>
         </n-form-item>
         <n-alert v-if="batchMode === 'ROTATION'" type="info" :bordered="false">
-          请按第 1、2、3 组的顺序选择 3 名同岗位员工，系统会自动错开 0、2、4
+          请按第 1、2、3 组的顺序选择 3 名员工，系统会自动错开 0、2、4
           天，形成三班轮换。
         </n-alert>
-        <n-form-item label="员工 / 岗位">
+        <n-form-item label="当班岗位">
+          <n-select
+            v-model:value="batchPositionId"
+            clearable
+            :options="positionOptions"
+            placeholder="沿用各自任职岗位"
+          />
+        </n-form-item>
+        <n-form-item label="员工 / 任职岗位">
           <n-select
             v-model:value="batchEmploymentIds"
             multiple
             filterable
-            :options="employmentOptions"
+            :options="batchOptions"
             placeholder="选择需要套用的员工"
           />
         </n-form-item>
@@ -353,12 +439,13 @@
           ><n-select v-model:value="singleShiftId" :options="shiftOptions"
         /></n-form-item>
         <n-alert type="warning" :bordered="false">
-          批量套用会覆盖所选员工在本周期内的普通排班，不会覆盖加班。已有考勤或锁定记录时系统会拒绝操作。
+          批量套用仅用于未设个人规则的员工，会覆盖本周期普通排班，保留加班。已有考勤或锁定记录时系统会拒绝操作。
         </n-alert>
       </n-form>
       <template #footer
         ><n-space justify="end"
-          ><n-button @click="batchOpen = false">取消</n-button
+          ><n-button :disabled="saving" @click="batchOpen = false"
+            >取消</n-button
           ><n-button
             type="primary"
             :loading="saving"
@@ -556,6 +643,8 @@ import {
   type V2ScheduleDetail,
   type V2ScheduleOptions
 } from '@/api/v2-operations';
+import PersonalScheduleBoard from './PersonalScheduleBoard.vue';
+import PositionScheduleBoard from './PositionScheduleBoard.vue';
 import { storeDisplayName } from '@/utils/store-display';
 import { useAuthStore } from '@/stores/auth';
 
@@ -570,7 +659,15 @@ const schedule = ref<V2ScheduleDetail | null>(null);
 const options = ref<V2ScheduleOptions | null>(null);
 const loading = ref(false);
 const saving = ref(false);
-const viewMode = ref<'WEEK' | 'MONTH'>('WEEK');
+const viewMode = ref<'PERSON' | 'POSITION' | 'WEEK' | 'MONTH'>('PERSON');
+const matrixMode = computed(
+  () => viewMode.value === 'WEEK' || viewMode.value === 'MONTH'
+);
+const selectedDate = ref('');
+const pickingEmployee = ref(false);
+const batchPositionId = ref<string | null>(null);
+const loadError = ref('');
+const cellError = ref('');
 const weekStart = ref(0);
 const cellOpen = ref(false);
 const overtimeOpen = ref(false);
@@ -655,7 +752,37 @@ const visibleDates = computed(() =>
     ? allDates.value
     : allDates.value.slice(weekStart.value, weekStart.value + 7)
 );
-const employeeRows = computed(() => options.value?.employments ?? []);
+const employments = computed(
+  () =>
+    options.value?.employments.filter((e) => e.employee.status === 'ACTIVE') ??
+    []
+);
+// 员工兼岗时同日仍只有一条普通安排，优先使用最早生效的任职。
+const employeeRows = computed(() => {
+  const people = new Map<string, Employment>();
+  for (const e of employments.value) {
+    const prior = people.get(e.employee.id);
+    if (!prior || prior.startedOn > e.startedOn) people.set(e.employee.id, e);
+  }
+  return [...people.values()];
+});
+const activeEmployees = computed(() =>
+  employeeRows.value.filter((e) => employmentActiveOn(e, selectedDate.value))
+);
+const available = computed(() =>
+  activeEmployees.value.filter(
+    (e) =>
+      !cellFor(e.employee.id, selectedDate.value) &&
+      !overtimeFor(e.employee.id, selectedDate.value)
+  )
+);
+const availableOptions = computed(() =>
+  available.value.map((e) => ({
+    label:
+      e.employee.name + ' · ' + e.employee.employeeNo + ' · ' + e.position.name,
+    value: e.id
+  }))
+);
 const regularAssignments = computed(
   () => schedule.value?.assignments.filter((item) => !item.overtime) ?? []
 );
@@ -706,10 +833,20 @@ const cellShiftOptions = computed(() => [
   ...shiftOptions.value
 ]);
 const employmentOptions = computed(() =>
-  employeeRows.value.map((item) => ({
+  employments.value.map((item) => ({
     label: `${item.employee.name} · ${item.position.name}`,
     value: item.id
   }))
+);
+const batchOptions = computed(() =>
+  employmentOptions.value.filter(
+    (o) =>
+      !schedule.value?.personalRules?.some(
+        (r) =>
+          r.employeeId ===
+          employments.value.find((e) => e.id === o.value)?.employee.id
+      )
+  )
 );
 const positionOptions = computed(
   () =>
@@ -805,10 +942,20 @@ function cellClass(item?: Assignment) {
 }
 
 async function load() {
+  if (loading.value) return;
   loading.value = true;
+  loadError.value = '';
   try {
     schedule.value = await getV2Schedule(String(route.params.id));
     options.value = await getV2ScheduleOptions(schedule.value.storeId);
+    if (!allDates.value.includes(selectedDate.value)) {
+      const today = new Date(Date.now() + 8 * 3600000)
+        .toISOString()
+        .slice(0, 10);
+      selectedDate.value = allDates.value.includes(today)
+        ? today
+        : allDates.value[0];
+    }
     const day = options.value.shifts.find((item) =>
       /day|早|白/i.test(`${item.code}${item.name}`)
     );
@@ -819,6 +966,8 @@ async function load() {
     nightShiftId.value ||= night?.id ?? null;
     singleShiftId.value ||= options.value.shifts[0]?.id ?? null;
     successionForm.effectiveFrom ||= schedule.value.startsOn.slice(0, 10);
+  } catch (e) {
+    loadError.value = e instanceof Error ? e.message : '读取排班失败，请重试';
   } finally {
     loading.value = false;
   }
@@ -831,14 +980,46 @@ function backToStore() {
       query: { tab: 'schedules' }
     });
 }
+function chooseEmployee(positionId: string) {
+  if (!available.value.length) return;
+  pickingEmployee.value = true;
+  cellError.value = '';
+  Object.assign(cellForm, {
+    assignmentId: '',
+    employeeId: '',
+    employmentId: '',
+    positionId,
+    workDate: selectedDate.value,
+    shiftValue: '',
+    note: '',
+    isRest: false
+  });
+  cellOpen.value = true;
+}
+function selectEmployee(id: string) {
+  const e = available.value.find((item) => item.id === id);
+  cellForm.employmentId = e?.id ?? '';
+  cellForm.employeeId = e?.employee.id ?? '';
+}
+function adjustAssignment(item: Assignment) {
+  const e = activeEmployees.value.find(
+    (e) => e.employee.id === item.employee.id
+  );
+  if (!e || item.lockedAt) return;
+  openCell(e, selectedDate.value);
+  if (item.overtime && cellOpen.value) openOvertime();
+}
 function openCell(employment: Employment, date: string) {
   if (schedule.value?.status === 'LOCKED') return;
   const current = cellFor(employment.employee.id, date);
+  if (current?.lockedAt) return;
+  pickingEmployee.value = false;
+  cellError.value = '';
   Object.assign(cellForm, {
     assignmentId: current?.id ?? '',
     employmentId: employment.id,
     employeeId: employment.employee.id,
-    positionId: employment.position.id,
+    positionId: current?.position.id ?? employment.position.id,
     workDate: date,
     shiftValue: current?.isRest ? 'REST' : (current?.shift?.id ?? ''),
     note: current?.note ?? '',
@@ -847,15 +1028,40 @@ function openCell(employment: Employment, date: string) {
   cellOpen.value = true;
 }
 function openAdd() {
-  const first = employeeRows.value[0];
-  if (!first) return message.warning('本店暂无在岗员工');
-  openCell(first, visibleDates.value[0] ?? allDates.value[0]);
+  const date = visibleDates.value[0];
+  const first = employeeRows.value.find(
+    (e) =>
+      employmentActiveOn(e, date) &&
+      !cellFor(e.employee.id, date) &&
+      !overtimeFor(e.employee.id, date)
+  );
+  if (!first)
+    return message.warning('当前首日暂无可排员工，请在表格中选择日期和员工');
+  selectedDate.value = date;
+  chooseEmployee(first.position.id);
+  selectEmployee(first.id);
 }
 async function saveCell() {
-  if (!schedule.value || !cellForm.shiftValue) return;
+  if (
+    saving.value ||
+    !schedule.value ||
+    !cellForm.shiftValue ||
+    !cellForm.employeeId ||
+    !cellForm.positionId
+  )
+    return;
+  cellError.value = '';
+  if (
+    cellForm.shiftValue !== 'REST' &&
+    overtimeFor(cellForm.employeeId, cellForm.workDate)
+  ) {
+    cellError.value = '该员工当天已有加班，请先调整加班。';
+    return;
+  }
   saving.value = true;
   try {
     const body = {
+      positionId: cellForm.positionId,
       shiftId: cellForm.shiftValue === 'REST' ? undefined : cellForm.shiftValue,
       isRest: cellForm.shiftValue === 'REST',
       note: cellForm.note
@@ -867,12 +1073,13 @@ async function saveCell() {
         periodId: schedule.value.id,
         workDate: cellForm.workDate,
         employeeId: cellForm.employeeId,
-        positionId: cellForm.positionId,
         ...body
       });
     cellOpen.value = false;
     await load();
     message.success('排班已保存');
+  } catch (e) {
+    cellError.value = e instanceof Error ? e.message : '保存失败，请重试';
   } finally {
     saving.value = false;
   }
@@ -940,8 +1147,13 @@ async function removeOvertime() {
     saving.value = false;
   }
 }
+function openBatch() {
+  batchPositionId.value = null;
+  batchEmploymentIds.value = [];
+  batchOpen.value = true;
+}
 async function applyBatch() {
-  if (!schedule.value || batchDisabled.value) return;
+  if (saving.value || !schedule.value || batchDisabled.value) return;
   const cycle =
     batchMode.value === 'ROTATION'
       ? [
@@ -957,6 +1169,7 @@ async function applyBatch() {
   try {
     await applyV2ScheduleCycle(schedule.value.id, {
       employmentIds: batchEmploymentIds.value,
+      positionId: batchPositionId.value ?? undefined,
       cycle,
       stagger: batchMode.value === 'ROTATION'
     });
@@ -983,7 +1196,7 @@ function copyPrevious() {
   dialog.warning({
     title: '复制上月排班',
     content:
-      '将覆盖当前草稿中的普通排班与休息安排，已排加班不受影响。如有员工变动，请先设置工作继承。',
+      '将覆盖未设个人规则员工的普通排班与休息安排，保留个人规则员工和已排加班。如有员工变动，请先设置工作继承。',
     positiveText: '确认复制',
     negativeText: '取消',
     onPositiveClick: async () => {
@@ -1093,11 +1306,26 @@ function lock() {
 
 onMounted(async () => {
   await load();
-  await ensureDefaultShifts();
+  if (
+    !loadError.value &&
+    canManage.value &&
+    schedule.value?.status !== 'LOCKED'
+  )
+    await ensureDefaultShifts();
 });
 </script>
 
 <style scoped>
+.schedule-error {
+  color: #b42318;
+  margin-bottom: 8px;
+  max-height: 12dvh;
+  overflow: auto;
+}
+.schedule-date {
+  margin: 0 0 16px;
+  color: var(--bc-muted);
+}
 .schedule-page {
   max-width: none;
 }
@@ -1109,6 +1337,8 @@ onMounted(async () => {
   gap: 18px;
 }
 .schedule-head h1 {
+  font-size: 22px;
+  font-weight: 600;
   margin: 8px 0 4px;
 }
 .schedule-head p {
@@ -1371,8 +1601,27 @@ onMounted(async () => {
   color: var(--bc-muted);
 }
 @media (max-width: 900px) {
-  .schedule-head,
+  .schedule-head {
+    gap: 10px;
+  }
   .board-toolbar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .schedule-board-card :deep(.n-card__content) {
+    padding: 14px;
+  }
+  .board-toolbar :deep(.n-radio-button) {
+    padding: 0 9px;
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .schedule-head :deep(.n-button) {
+    padding: 0 10px;
+  }
+
+  .schedule-head {
     align-items: stretch;
     flex-direction: column;
   }

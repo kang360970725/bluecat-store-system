@@ -20,6 +20,7 @@ import { PermissionGuard } from '../../common/guards/permission.guard';
 import {
   CreateV2OperatingTargetDto,
   ApplyV2ScheduleCycleDto,
+  SavePersonalScheduleDto,
   CreateV2ScheduleAssignmentDto,
   CreateV2SchedulePeriodDto,
   UpdateV2ScheduleAssignmentDto,
@@ -156,6 +157,15 @@ export class V2OperationsController {
     @CurrentUserInfo() user: CurrentUser
   ) {
     return this.service.updateAssignment(id, dto, user);
+  }
+  @Put('schedules/:id/personal-rule')
+  @RequirePermissions('schedule:update')
+  savePersonalRule(
+    @Param('id') id: string,
+    @Body() dto: SavePersonalScheduleDto,
+    @CurrentUserInfo() user: CurrentUser
+  ) {
+    return this.service.savePersonalRule(id, dto, user);
   }
   @Post('schedules/:id/apply-cycle')
   @RequirePermissions('schedule:update')

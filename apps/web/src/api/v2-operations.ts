@@ -81,7 +81,37 @@ export const createV2Schedule = (body: Record<string, unknown>) =>
     method: 'POST',
     body: JSON.stringify(body)
   });
+export type PersonalScheduleDay = {
+  positionId: string;
+  shiftId: string | null;
+};
+export type PersonalScheduleRule = {
+  id: number;
+  employmentId: string;
+  employeeId: string;
+  effectiveOn: string;
+  anchorOn: string;
+  startedOn: string;
+  cycle: PersonalScheduleDay[];
+  problem: string | null;
+};
+export const savePersonalSchedule = (
+  id: string,
+  body: {
+    employmentId: string;
+    phase: number;
+    cycle: PersonalScheduleDay[];
+    expectedRuleId: number;
+    replaceManual: boolean;
+  }
+) =>
+  request<{ generated: number; preserved: number; drafts: number }>(
+    `/v2/operations/schedules/${encodeURIComponent(id)}/personal-rule`,
+    { method: 'PUT', body: JSON.stringify(body) }
+  );
+
 export type V2ScheduleDetail = {
+  personalRules: PersonalScheduleRule[];
   id: string;
   storeId: string;
   startsOn: string;
@@ -91,6 +121,7 @@ export type V2ScheduleDetail = {
   assignments: Array<{
     id: string;
     workDate: string;
+    personalRuleId?: number | null;
     lockedAt?: string | null;
     note?: string | null;
     isRest: boolean;
