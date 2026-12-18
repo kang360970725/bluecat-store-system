@@ -65,6 +65,7 @@ export function dailyReportShiftFacts(shifts: Shift[], redemptions: Redemption[]
   }
   for (const row of latestProductSales(sales ?? [])) assign(row, sourceTime(row.occurredAt), assignedSales, ambiguousProducts);
   for (const row of redemptions.filter(isSourceRedemption)) assign(row, row.operatedAt.getTime(), assignedRedemptions, ambiguousRedemptions);
+  const productChecks: { label: string; expected: number; actual: number | null; reason: string }[] = [];
   const facts = groups.map((matched, index) => {
     const label = index === 0 ? '白班' : '晚班';
     const latestHandover = matched.reduce<Date | null>((latest, shift) =>
@@ -74,6 +75,12 @@ export function dailyReportShiftFacts(shifts: Shift[], redemptions: Redemption[]
     const productAmounts = assignedSales[index];
     const productTotal = productAmounts.reduce((total, row) => total + row.amount, 0);
     const productCovered = sales !== null && !ambiguousProducts[index] && Math.abs(sum('productSales') - productTotal) < 0.011;
+    if (!productCovered && Number.isFinite(sum('productSales'))) {
+      productChecks.push({
+        label, expected: roundMetric(sum('productSales')), actual: sales ? roundMetric(productTotal) : null,
+        reason: !sales ? '商品明细尚未到齐' : ambiguousProducts[index] ? '班次时间重叠' : '明细与交班金额不符'
+      });
+    }
     const categories: Record<string, number> = Object.create(null);
     let snacks: number | null = null;
     let errands: number | null = null;
@@ -97,7 +104,7 @@ export function dailyReportShiftFacts(shifts: Shift[], redemptions: Redemption[]
     };
   });
   return {
-    shifts: facts,
+    shifts: facts, productChecks,
     hasAmbiguousSales: ambiguousProducts.some(Boolean) || ambiguousRedemptions.some(Boolean),
     productReferences: assignedSales.flat().map(({ sourceRecordId, sourceHash }) => ({
       recordId: sourceRecordId ?? null, hash: sourceHash ?? null
@@ -105,12 +112,29 @@ export function dailyReportShiftFacts(shifts: Shift[], redemptions: Redemption[]
   };
 }
 
+// Shift names can be reversed in the source. Only re-label an unambiguous
+// morning/evening pair in the report, never the employee or payroll mapping.
+export function reportShift<T extends Pick<Shift, 'shiftStartedAt' | 'shiftEndedAt' | 'storeShift'>>(row: T) {
+  const hour = (value: Date) => (value.getUTCHours() + 8) % 24;
+  const morning = (h: number) => h >= 6 && h < 12;
+  const start = hour(row.shiftStartedAt);
+  const end = hour(row.shiftEndedAt);
+  const duration = (+row.shiftEndedAt - +row.shiftStartedAt) / 3600000;
+  const name = row.storeShift?.name ?? '';
+  if (duration <= 0 || duration >= 24) return row;
+  if (name === '白班' && start >= 18 && morning(end)) return { ...row, storeShift: { ...row.storeShift, name: '晚班' } };
+  if (shiftNames[1].includes(name) && morning(start) && end >= 18) return { ...row, storeShift: { ...row.storeShift, name: '白班' } };
+  return row;
+}
+
 export function dailyHandoverWindow<T extends Shift>(shifts: T[], date: string, dateAfter: string, cutoff: string) {
+  const normalized = shifts.map(reportShift);
   function boundary(day: string) {
     const planned = new Date(`${day}T${cutoff}:00+08:00`);
     const morningStart = new Date(`${day}T06:00:00+08:00`);
     const morningEnd = new Date(`${day}T12:00:00+08:00`);
-    const actual = shifts.filter((shift) => shiftNames[1].includes(shift.storeShift?.name ?? '') &&
+    const actual = normalized.filter((shift) => (shiftNames[1].includes(shift.storeShift?.name ?? '') ||
+      (+shift.shiftEndedAt - +shift.shiftStartedAt >= 18 * 3600000 && shift.storeShift?.name === '白班')) &&
       shift.handedOverAt >= morningStart && shift.handedOverAt < morningEnd)
       .sort((a, b) => Math.abs(+a.handedOverAt - +planned) - Math.abs(+b.handedOverAt - +planned) ||
         +b.handedOverAt - +a.handedOverAt)[0]?.handedOverAt;
@@ -120,7 +144,8 @@ export function dailyHandoverWindow<T extends Shift>(shifts: T[], date: string, 
   const end = boundary(dateAfter);
   return {
     start, end,
-    shifts: shifts.filter(({ handedOverAt }) =>
+    relabeled: normalized.some((row, index) => row !== shifts[index] && row.handedOverAt > start.value && row.handedOverAt <= end.value),
+    shifts: normalized.filter(({ handedOverAt }) =>
       (start.actual ? handedOverAt > start.value : handedOverAt >= start.value) &&
       (end.actual ? handedOverAt <= end.value : handedOverAt < end.value)
     )

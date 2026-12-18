@@ -1,3 +1,4 @@
+import { fillMissingProducts, handoverAttempt, pendingProducts } from './handover-products';
 import { brushPolicy, filterReportSource, projectBrushReport, summarizeOta } from './report-brush';
 import { metric } from './operations-dashboard.metrics';
 import type { CurrentUser } from '@bluecat/shared';
@@ -282,3 +283,86 @@ assert.equal(unknown.groupPurchase[0].changeRate, null);
 
 assert.equal(dailyReportShiftFacts([shift], [flagged], null).shifts[0].amounts[1], 0);
 assert.equal(dailyReportShiftFacts([shift], [], null).shifts[0].amounts[1], null);
+
+// The morning belongs to the preceding overnight shift, including early sales
+// but excluding the first sale of the next shift at the handover timestamp.
+const handoverTime = dateTime('2026-12-07T09:05:00');
+assert.equal(handoverAttempt(dateTime('2026-12-07T09:04:59'), '2026-12-07', handoverTime), null);
+assert.equal(handoverAttempt(handoverTime, '2026-12-07', handoverTime), 0);
+assert.equal(handoverAttempt(dateTime('2026-12-07T09:30:00'), '2026-12-07', handoverTime), 20);
+assert.equal(handoverAttempt(dateTime('2026-12-07T11:58:00'), '2026-12-07', handoverTime), 165);
+assert.equal(handoverAttempt(dateTime('2026-12-07T12:00:00'), '2026-12-07', handoverTime), null);
+assert.equal(handoverAttempt(dateTime('2026-12-08T09:05:00'), '2026-12-07', handoverTime), null);
+const nightSales = [
+  { ...newSale, occurredAt: '2026-12-06 23:59:59', categoryName: '饮品', amount: 12 },
+  { ...newSale, occurredAt: '2026-12-07 00:00:00', categoryName: '简餐', amount: 18, sourceRecordId: 'B' },
+  { ...newSale, occurredAt: '2026-12-07 08:59:59', categoryName: '主食', amount: 10, sourceRecordId: 'C' },
+  { ...newSale, occurredAt: '2026-12-07 09:00:00', amount: 50, sourceRecordId: 'D' }
+];
+const overnight = { ...night, productSales: 40 };
+const missing = dailyReportShiftFacts([overnight], [], nightSales.slice(0, 1));
+const complete = dailyReportShiftFacts([overnight], [], nightSales);
+assert.equal(missing.productChecks[0].actual, 12);
+assert.equal(missing.shifts[1].amounts[2], null);
+assert.deepEqual(complete.shifts[1].amounts.slice(2, 4), [12, 28]);
+assert.deepEqual(complete.productChecks, []);
+const partialDay = { store: { name: '示例' }, date: '2026-12-06', shifts: [missing.shifts[1]], visits: [], notes: ['保留'] };
+const fixedDay = fillMissingProducts(partialDay, { ...partialDay, shifts: [complete.shifts[1]] });
+assert.equal(pendingProducts(partialDay), true);
+assert.equal(pendingProducts(fixedDay), false);
+assert.deepEqual(fixedDay.shifts[0].amounts.slice(2, 4), [12, 28]);
+assert.equal(fixedDay.notes[0], '保留');
+assert.equal(partialDay.shifts[0].amounts[2], null);
+
+async function verifyHandoverScheduler() {
+  let attempts = 0;
+  const db = {
+    v2ShiftRevenueSnapshot: { findMany: async ({ where }: { where: { store: { status: { notIn: string[] } } } }) => {
+      assert.deepEqual(where.store.status.notIn, ['CLOSED', 'PREPARING']);
+      return [{ ...overnight, externalStoreId: 'shop', handedOverAt: handoverTime,
+        store: { dataSource: { externalStoreId: 'SHOP' } } }];
+    } },
+    v2Store: { findFirst: async () => ({ id: 'demo' }) },
+    v2OperationsReport: { upsert: async () => { saves++; } }
+  } as unknown as PrismaService;
+  const config = new ConfigService();
+  const ops = new V2OperationsService(db, config);
+  Object.defineProperty(ops, 'runCollectorTask', { value: async (module: string, day: string, key: string, store: string) => {
+    assert.equal(module, 'handover_products');
+    assert.equal(day, '2026-12-07');
+    assert.equal(store, 'SHOP');
+    assert.match(key, /^handover:/);
+    attempts++;
+  } });
+  for (const time of ['09:05:00', '09:10:00', '09:30:00'])
+    await ops.captureMorningProducts('2026-12-07', dateTime('2026-12-07T' + time));
+  assert.equal(attempts, 2);
+  Object.defineProperty(ops, 'fetchCollector', { value: async () => ({
+    handoverSnapshot: { through: '2026-12-07 09:30:00' }, rows: nightSales
+  }) });
+  await ops.captureMorningProducts('2026-12-07', dateTime('2026-12-07T10:06:00'));
+  assert.equal(attempts, 2);
+  let saves = 0, sends = 0;
+  const service = new V2OperationsReportService(db, config, ops, new V2UsageAnalyticsService(db, config));
+  let response: typeof fixedDay = partialDay;
+  Object.defineProperty(service, 'pendingManagementGroups', { value: async () => [{ id: 'test', storeId: 'demo' }] });
+  Object.defineProperty(service, 'dailySnapshot', { value: async () => ({ report: response }) });
+  Object.defineProperty(ops, 'sendDailyManagementReport', { value: async () => { sends++; } });
+  await service['scheduleDaily']('10:00');
+  assert.deepEqual([saves, sends], [0, 0]);
+  response = fixedDay;
+  await service['scheduleDaily']('10:02');
+  assert.deepEqual([saves, sends], [1, 1]);
+  response = partialDay;
+  await service['scheduleDaily']('12:00');
+  assert.deepEqual([saves, sends], [2, 2]);
+}
+void verifyHandoverScheduler().catch(error => { console.error(error); process.exitCode = 1; });
+
+const reversed = { ...night, storeShift: { name: '白班' } };
+const reversedDay = { ...shift, storeShift: { name: '晚班' } };
+const corrected = dailyHandoverWindow([priorNight, reversedDay, reversed], '2026-12-06', '2026-12-07', '09:00');
+assert.equal(corrected.relabeled, true);
+assert.equal(corrected.end.actual, true);
+assert.deepEqual(corrected.shifts.map(row => row.storeShift?.name), ['白班', '晚班']);
+assert.equal(reversed.storeShift.name, '白班');
