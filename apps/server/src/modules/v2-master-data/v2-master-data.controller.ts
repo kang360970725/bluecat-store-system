@@ -1,4 +1,4 @@
-import { AccountAdminService, OpenAccount, EditAccount, SavePost } from './account-admin.service';
+import { AccountAdminService, OpenAccount, EditAccount, SavePost, PostDefinition } from './account-admin.service';
 import {
   BadRequestException,
   Body,
@@ -88,6 +88,16 @@ export class V2MasterDataController {
   async createPost(@Body() dto: SavePost, @CurrentUserInfo() user: CurrentUser) {
     await this.requireSuperAdmin(user);
     return this.admin.savePost(null, dto, user.id);
+  }
+
+  @Post('account-admin/posts/all-stores')
+  @RequirePermissions('permission:update')
+  async createPostsForAllStores(
+    @Body() dto: PostDefinition,
+    @CurrentUserInfo() user: CurrentUser
+  ) {
+    await this.requireSuperAdmin(user);
+    return this.admin.createPostsForAllStores(dto, user.id);
   }
 
   @Patch('account-admin/posts/:id')

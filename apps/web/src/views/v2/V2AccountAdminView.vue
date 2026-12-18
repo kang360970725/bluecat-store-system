@@ -142,6 +142,22 @@
           />
         </div>
       </template>
+      <n-alert
+        v-if="tab === 'posts' && batch"
+        class="batch-result"
+        :type="batch.created.length ? 'success' : 'info'"
+        closable
+        @close="batch = null"
+      >
+        <div role="status">
+          「{{ batch.name }}」新增 {{ batch.created.length }} 家，跳过
+          {{ batch.skipped.length }} 家。
+        </div>
+        <details v-if="batch.skipped.length">
+          <summary>查看已有同名岗位的门店</summary>
+          {{ batch.skipped.map((s) => s.name).join('、') }}
+        </details>
+      </n-alert>
       <n-alert v-if="error" type="error"
         >{{ error }} <n-button text @click="load">重试</n-button></n-alert
       >
@@ -390,7 +406,27 @@
           {{ selected.displayName }} · {{ selected.username }}
         </p>
         <template v-if="mode === 'post'">
-          <n-form-item label="所属门店"
+          <n-form-item
+            v-if="!post"
+            label="添加范围"
+            :show-feedback="false"
+            class="post-scope"
+          >
+            <n-radio-group v-model:value="postScope" :disabled="saving">
+              <n-radio-button value="one">单个门店</n-radio-button>
+              <n-radio-button value="all" :disabled="!stores.length"
+                >全部门店（{{ stores.length }}）</n-radio-button
+              >
+            </n-radio-group>
+          </n-form-item>
+          <p v-if="applyAll" class="batch-note">
+            本次覆盖
+            {{
+              stores.length
+            }}
+            家门店，不含已闭店的门店。已有同名岗位的门店会跳过，原配置保持不变。
+          </p>
+          <n-form-item v-else label="所属门店"
             ><n-select
               v-model:value="storeId"
               filterable
@@ -511,11 +547,13 @@
           :loading="saving"
           @click="save"
           >{{
-            mode === 'status'
-              ? '确认' + title
-              : mode === 'bindings' && !selected?.usesStorePosts
-                ? '切换为岗位授权'
-                : '保存'
+            applyAll
+              ? '一键添加到全部门店'
+              : mode === 'status'
+                ? '确认' + title
+                : mode === 'bindings' && !selected?.usesStorePosts
+                  ? '切换为岗位授权'
+                  : '保存'
           }}</n-button
         >
       </n-space>
@@ -576,6 +614,8 @@ import { useAuthStore } from '@/stores/auth';
 import {
   getCatalog,
   saveEntry,
+  createPostsForAllStores,
+  type AllStoresResult,
   type Catalog,
   type Account,
   type Post
@@ -730,6 +770,11 @@ async function load() {
 const mode = ref<
   'details' | 'post' | 'create' | 'profile' | 'bindings' | 'status'
 >('create');
+const postScope = ref<'one' | 'all'>('one');
+const batch = ref<AllStoresResult | null>(null);
+const applyAll = computed(
+  () => mode.value === 'post' && !post.value && postScope.value === 'all'
+);
 const selected = ref<Account>(),
   post = ref<Post>();
 const name = ref(''),
@@ -756,6 +801,7 @@ function edit(action: typeof mode.value, account?: Account, position?: Post) {
   mode.value = action;
   selected.value = account;
   post.value = position;
+  postScope.value = 'one';
   formError.value = password.value = '';
   name.value = account?.displayName ?? position?.name ?? '';
   username.value = account?.username ?? '';
@@ -778,8 +824,14 @@ async function save() {
     updatedAt: selected.value?.updatedAt ?? post.value?.updatedAt
   };
   if (mode.value === 'post') {
-    if (!storeId.value || !name.value.trim() || !roleId.value)
-      return (formError.value = '请填写门店、岗位名称和角色');
+    if (
+      (!applyAll.value && !storeId.value) ||
+      !name.value.trim() ||
+      !roleId.value
+    )
+      return (formError.value = applyAll.value
+        ? '请填写岗位名称并选择角色'
+        : '请填写门店、岗位名称和角色');
     Object.assign(body, {
       storeId: storeId.value,
       roleId: roleId.value,
@@ -813,13 +865,22 @@ async function save() {
     body.status = enabled.value ? 'ACTIVE' : 'DISABLED';
   saving.value = true;
   try {
-    await saveEntry(
-      mode.value === 'post' ? 'posts' : 'accounts',
-      body,
-      selected.value?.id ?? post.value?.id
-    );
+    if (applyAll.value && roleId.value) {
+      batch.value = await createPostsForAllStores({
+        name: name.value.trim(),
+        roleId: roleId.value,
+        enabled: enabled.value
+      });
+    } else {
+      await saveEntry(
+        mode.value === 'post' ? 'posts' : 'accounts',
+        body,
+        selected.value?.id ?? post.value?.id
+      );
+      if (mode.value === 'post') batch.value = null;
+      message.success(title.value + '成功');
+    }
     visible.value = false;
-    message.success(title.value + '成功');
     await load();
   } catch (e) {
     formError.value = e instanceof Error ? e.message : '保存失败，请重试';
@@ -860,6 +921,31 @@ onMounted(load);
   font-size: 13px;
   line-height: 1.7;
   margin: 4px 0 8px;
+}
+.post-scope {
+  margin-bottom: 16px;
+}
+.post-scope :deep(.n-radio-button) {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+.batch-note {
+  margin-bottom: 16px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #eff6ff;
+  color: #334155;
+  line-height: 1.6;
+}
+.batch-result {
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+.batch-result summary {
+  cursor: pointer;
+  padding: 8px 0;
+  color: var(--bc-primary);
 }
 .save-error {
   color: #b42318;

@@ -44,3 +44,17 @@ export const saveEntry = (
       body: JSON.stringify(body)
     }
   );
+
+export type AllStoresResult = {
+  name: string;
+  created: Named[];
+  skipped: Named[];
+};
+
+export const createPostsForAllStores = (
+  post: Pick<Post, 'name' | 'roleId' | 'enabled'>
+) =>
+  request<AllStoresResult>(base + '/posts/all-stores', {
+    method: 'POST',
+    body: JSON.stringify(post)
+  });
