@@ -1,5 +1,11 @@
 # Data Collection Service Boundary
 
+## 2026-12-18 交班商品明细
+
+手动查日报仅走 Bridge 读取接口。班次同步发现已交班门店后，后台经 `POST /bridge/bluecat/v1/tasks/sync` 提交 handover_products，使用现有 products 任务权限。限定外部门店及上海当天，键包含日期、门店、交班时刻和重试时点。停采门店由采集端拒绝，已关闭、筹备中、映射不符的门店由门店端跳过。
+
+仅交班日报对 `GET /bridge/bluecat/v1/products/sales` 增加 `handover=true`。范围末日可由采集端提供临时明细，记录 handoverSnapshot 的 through、sourceHash 及 ruleVersion。已结束自然日的正式明细就绪后取代临时版本。自然日、周、月及财务数据继续读取原口径。门店系统不连接采集端数据库，不调用其内部采集状态管理接口。
+
 ## 2026-12-17 硬件报价接口退役
 
 门店应用不再请求硬件报价或触发刷新。DATAN 已停止自动采集，原刷新接口鉴权后返回 410，历史只读快照保留。
