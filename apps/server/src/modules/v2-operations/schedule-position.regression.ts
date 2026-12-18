@@ -30,11 +30,14 @@ async function run() {
     workDate: day,
     period,
     id: 'a',
+    updatedAt: new Date('2026-12-17T12:00:00Z'),
+    note: '原备注',
     lockedAt: null,
     overtime: false,
     _count: { attendanceCorrections: 0, attendancePunches: 0 }
   };
   let conflict = false;
+  let hasRegular = false;
   const tx = {
     v2SchedulePeriod: { findUnique: async () => period },
     v2StoreShift: { findFirst: async () => ({ id: 'day' }) },
@@ -70,7 +73,11 @@ async function run() {
     v2ScheduleAssignment: {
       findUnique: async () => assignment,
       findMany: async () =>
-        conflict ? [{ overtime: true, isRest: false }] : [],
+        hasRegular
+          ? [assignment]
+          : conflict
+            ? [{ overtime: true, isRest: false }]
+            : [],
       findFirst: async () => (conflict ? { id: 'ot' } : null),
       create: async ({ data }: { data: unknown }) => data,
       update: async ({ data }: { data: unknown }) => data
@@ -108,6 +115,60 @@ async function run() {
     svc.updateAssignment('a', { ...change, positionId: 'disabled' }, user),
     /有效岗位/
   );
+  const quick = {
+    employeeId: input.employeeId,
+    positionId: 'floor',
+    shiftId: 'day',
+    isRest: false,
+    days: [{ date: input.workDate }]
+  };
+  assert.deepEqual(await svc.scheduleDates(period.id, quick, user), {
+    changed: 1
+  });
+  await assert.rejects(
+    svc.scheduleDates(
+      period.id,
+      { ...quick, days: [...quick.days, ...quick.days] },
+      user
+    ),
+    /重复/
+  );
+  await assert.rejects(
+    svc.scheduleDates(period.id, quick, { ...user, accessibleStoreIds: [] }),
+    /无权/
+  );
+  hasRegular = true;
+  await assert.rejects(svc.scheduleDates(period.id, quick, user), /变化/);
+  const snapshot = {
+    date: input.workDate,
+    assignmentId: assignment.id,
+    updatedAt: assignment.updatedAt.toISOString()
+  };
+  await assert.rejects(
+    svc.scheduleDates(
+      period.id,
+      { ...quick, days: [{ ...snapshot, updatedAt: day.toISOString() }] },
+      user
+    ),
+    /变化/
+  );
+  assert.equal(
+    (
+      await svc.scheduleDates(
+        period.id,
+        { ...quick, days: [snapshot], isRest: true, shiftId: undefined },
+        user
+      )
+    ).changed,
+    1
+  );
+  assignment._count.attendanceCorrections = 1;
+  await assert.rejects(
+    svc.scheduleDates(period.id, { ...quick, days: [snapshot] }, user),
+    /补卡/
+  );
+  assignment._count.attendanceCorrections = 0;
+  hasRegular = false;
   conflict = true;
   await assert.rejects(svc.createAssignment(input, user), /加班/);
   await assert.rejects(svc.updateAssignment('a', change, user), /加班/);
@@ -117,6 +178,8 @@ async function run() {
   );
   assignment._count.attendancePunches = 1;
   await assert.rejects(svc.updateAssignment('a', change, user), /打卡/);
+  period.status = 'PUBLISHED';
+  await assert.rejects(svc.scheduleDates(period.id, quick, user), /草稿/);
   period.status = 'LOCKED';
   await assert.rejects(svc.createAssignment(input, user), /锁定/);
   await assert.rejects(svc.updateAssignment('a', change, user), /锁定/);
