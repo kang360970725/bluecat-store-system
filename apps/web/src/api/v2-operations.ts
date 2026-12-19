@@ -758,6 +758,9 @@ export const getV2OperationsMonthlyReport = (storeId: string, month: string) =>
   );
 export type V2DailyReportBasis = 'HANDOVER' | 'CALENDAR';
 export type V2OperationsDailyReport = {
+  summary: { income:number|null; network:number|null; rows:Array<{
+    label:string;detail:boolean;values:Array<number|null>;amount:number|null;
+  }> };
   basis?: V2DailyReportBasis;
   store: { name: string; shortName?: string | null };
   date: string;

@@ -94,6 +94,7 @@ export function dailyReportShiftFacts(shifts: Shift[], redemptions: Redemption[]
     const ota = assignedRedemptions[index];
     return {
       label, handedOverAt: latestHandover.toISOString(),
+      productSales: Number.isFinite(sum('productSales')) ? roundMetric(sum('productSales')) : null,
       amounts: [
         roundMetric(sum('netFeeIncome')),
         !ambiguousRedemptions[index] && ota.length ? roundMetric(ota.filter(isReportRedemption).reduce((total, row) => total + Number(row.amount), 0)) : null,

@@ -24,9 +24,10 @@ import {
 } from './operations-dashboard.metrics';
 import { rankOfflineRecharge, type RechargeAmountBins } from './offline-recharge-ranking';
 import { validateMemberAttribution, type MemberAttribution } from './new-member-attribution';
+import { dailyIncome } from './management-report-image';
 import type { DailyReport, DailyReportBasis, ManagementReport } from './management-report-image';
 import { isReportRedemption, rankReportRedemptions } from './operations-report-rankings';
-import { dailyCalendarFacts, dailyHandoverWindow, dailyReportShiftFacts, isCalendarSettlement, type DailyProductSale } from './daily-report-facts';
+import { dailyCalendarFacts, dailyHandoverWindow, reportShift, dailyReportShiftFacts, isCalendarSettlement, type DailyProductSale } from './daily-report-facts';
 import { V2UsageAnalyticsService } from './v2-usage-analytics.service';
 import { V2OperationsService } from './v2-operations.service';
 
@@ -158,7 +159,8 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
         parsed.toISOString().slice(0, 10) !== date || date >= this.chinaToday())
       throw new BadRequestException('请选择已经结束的日报日期');
     if (basis !== 'HANDOVER' && basis !== 'CALENDAR') throw new BadRequestException('日报统计口径无效');
-    return (await this.dailySnapshot(storeId, date, basis)).report;
+    const {report}=await this.dailySnapshot(storeId,date,basis);
+    return {...report,summary:dailyIncome(report)};
   }
 
   private async dailySnapshot(storeId: string, date: string, basis: DailyReportBasis = 'HANDOVER') {
@@ -168,6 +170,24 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     }) : null;
     const policy = await this.reportPolicy(storeId);
     const saved = persisted?.payload as unknown as DailyReport | undefined;
+    // Older frozen reports did not carry the merchandise subtotal. Only use
+    // the exact handover versions referenced by that snapshot, without writes.
+    if (saved?.shifts.some(row=>row.handedOverAt && row.productSales===undefined)) {
+      const refs=(persisted?.sourceSummary as {shifts?:{id:string;sourceHash:string}[]}|null)?.shifts;
+      if (refs?.length) {
+        const original=await this.prisma.v2ShiftRevenueSnapshot.findMany({
+          where:{storeId,OR:refs.map(({id,sourceHash})=>({id,sourceHash}))},
+          select:{shiftStartedAt:true,shiftEndedAt:true,handedOverAt:true,productSales:true,netFeeIncome:true,rental:true,storeShift:{select:{name:true}}}
+        });
+        if(original.length===refs.length){
+          const prior=dailyReportShiftFacts(original.map(reportShift),[],null);
+          for(const row of saved.shifts){
+            const match=prior.shifts.find(s=>s.label===row.label&&s.handedOverAt===row.handedOverAt);
+            if(match&&row.handedOverAt)row.productSales=match.productSales;
+          }
+        }
+      }
+    }
     const refreshMissing = saved && pendingProducts(saved);
     if (persisted && !refreshMissing && (persisted.sourceSummary as { brushSignature?: string } | null)?.brushSignature === policy.signature)
       return { report: persisted.payload as unknown as DailyReport, sourceSummary: persisted.sourceSummary };
@@ -272,7 +292,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     return {
       report,
       sourceSummary: {
-        ruleVersion: 'daily-v5',
+        ruleVersion: 'daily-v6',
         productChecks, handoverSnapshot: sales?.handoverSnapshot ?? null,
         brushSignature: policy.signature,
         basis,
