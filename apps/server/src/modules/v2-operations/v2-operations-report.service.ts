@@ -24,9 +24,10 @@ import {
 } from './operations-dashboard.metrics';
 import { rankOfflineRecharge, type RechargeAmountBins } from './offline-recharge-ranking';
 import { validateMemberAttribution, type MemberAttribution } from './new-member-attribution';
+import { dailyIncome } from './management-report-image';
 import type { DailyReport, DailyReportBasis, ManagementReport } from './management-report-image';
 import { isReportRedemption, rankReportRedemptions } from './operations-report-rankings';
-import { dailyCalendarFacts, dailyHandoverWindow, dailyReportShiftFacts, isCalendarSettlement, type DailyProductSale } from './daily-report-facts';
+import { dailyProductFilter, dailyCalendarFacts, dailyHandoverWindow, reportShift, dailyReportShiftFacts, isCalendarSettlement, type DailyProductSale, type DailyProductRefund } from './daily-report-facts';
 import { V2UsageAnalyticsService } from './v2-usage-analytics.service';
 import { V2OperationsService } from './v2-operations.service';
 
@@ -158,7 +159,8 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
         parsed.toISOString().slice(0, 10) !== date || date >= this.chinaToday())
       throw new BadRequestException('请选择已经结束的日报日期');
     if (basis !== 'HANDOVER' && basis !== 'CALENDAR') throw new BadRequestException('日报统计口径无效');
-    return (await this.dailySnapshot(storeId, date, basis)).report;
+    const {report}=await this.dailySnapshot(storeId,date,basis);
+    return {...report,summary:dailyIncome(report)};
   }
 
   private async dailySnapshot(storeId: string, date: string, basis: DailyReportBasis = 'HANDOVER') {
@@ -168,7 +170,28 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     }) : null;
     const policy = await this.reportPolicy(storeId);
     const saved = persisted?.payload as unknown as DailyReport | undefined;
-    const refreshMissing = saved && pendingProducts(saved);
+    // Older frozen reports did not carry the merchandise subtotal. Only use
+    // the exact handover versions referenced by that snapshot, without writes.
+    if (saved?.shifts.some(row=>row.handedOverAt && row.productSales===undefined)) {
+      const refs=(persisted?.sourceSummary as {shifts?:{id:string;sourceHash:string}[]}|null)?.shifts;
+      if (refs?.length) {
+        const original=await this.prisma.v2ShiftRevenueSnapshot.findMany({
+          where:{storeId,OR:refs.map(({id,sourceHash})=>({id,sourceHash}))},
+          select:{shiftStartedAt:true,shiftEndedAt:true,handedOverAt:true,productSales:true,netFeeIncome:true,rental:true,storeShift:{select:{name:true}}}
+        });
+        if(original.length===refs.length){
+          const prior=dailyReportShiftFacts(original.map(reportShift),[],null);
+          for(const row of saved.shifts){
+            const match=prior.shifts.find(s=>s.label===row.label&&s.handedOverAt===row.handedOverAt);
+            if(match&&row.handedOverAt)row.productSales=match.productSales;
+          }
+        }
+      }
+    }
+    const excludedIds = (await this.operations.productExclusionCategoryIdsForMonth(storeId, date.slice(0, 7))).sort();
+    const previousIds = (persisted?.sourceSummary as { excludedCategoryIds?: string[] } | null)?.excludedCategoryIds ?? [];
+    const changeFilter = JSON.stringify(previousIds) !== JSON.stringify(excludedIds);
+    const refreshMissing = saved && (pendingProducts(saved) || changeFilter);
     if (persisted && !refreshMissing && (persisted.sourceSummary as { brushSignature?: string } | null)?.brushSignature === policy.signature)
       return { report: persisted.payload as unknown as DailyReport, sourceSummary: persisted.sourceSummary };
     const store = await this.store(storeId);
@@ -221,9 +244,14 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     const excludedMembers = attribution?.products.reduce((sum, p) =>
       sum + (policy.excludes({ platform: p.platform, externalProductId: p.productId, productName: p.label }) ? p.count : 0), 0) ?? 0;
     const calendarSettlement = settled && isCalendarSettlement(settled.sourcePayload, date, dateAfter) ? settled : null;
+    const filter = excludedIds.length ? dailyProductFilter(excludedIds,
+      sales?.rows.some(row => !row.externalCategoryId)
+        ? await this.prisma.v2ProductDisplayCategory.findMany({
+            where: { storeId }, select: { externalCategoryId: true, name: true }
+          }) : []) : undefined;
     const { shifts: dailyShifts, hasAmbiguousSales, productReferences, productChecks } = calendar
-      ? dailyCalendarFacts(from, until, calendarSettlement, redemptions, sales?.rows ?? null)
-      : dailyReportShiftFacts(shifts, redemptions, sales?.rows ?? null);
+      ? dailyCalendarFacts(from, until, calendarSettlement, redemptions, sales?.rows ?? null, filter)
+      : dailyReportShiftFacts(shifts, redemptions, sales?.rows ?? null, sales?.refunds, filter);
     const time = (stamp: Date) => stamp.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
     const report: DailyReport = {
       store: this.storeView(store), date, basis, periodStart: from.toISOString(), periodEnd: until.toISOString(), shifts: dailyShifts,
@@ -243,6 +271,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
         ...(calendar && !calendarSettlement ? ['缺少可核验的零点至零点结算快照。'] : []),
         '到店人次统计自然日内开台记录，到店人数按同一批开台记录中的可识别访客去重。',
         ...(traffic?.hasUnidentifiedVisitors ? ['存在无法识别的上机访客，实际到店人数可能更多。'] : []),
+        ...(filter ? ['商品收入已按本店当月商品销售过滤设置扣除。'] : []),
         ...productChecks.map(check => {
           const label = calendar ? '全天' : check.label;
           const amount = check.actual == null ? '' : `，明细 ¥${check.actual.toFixed(2)}，交班 ¥${check.expected.toFixed(2)}`;
@@ -258,7 +287,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
       ]
     };
     if (persisted) {
-      const frozen = refreshMissing ? fillMissingProducts(saved!, report) : structuredClone(saved!);
+      const frozen = refreshMissing ? fillMissingProducts(saved!, report, changeFilter) : structuredClone(saved!);
       if ((persisted.sourceSummary as { brushSignature?: string } | null)?.brushSignature === policy.signature)
         return { report: frozen, sourceSummary: persisted.sourceSummary };
       for (const shift of frozen.shifts) {
@@ -272,7 +301,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     return {
       report,
       sourceSummary: {
-        ruleVersion: 'daily-v5',
+        ruleVersion: 'daily-v8', excludedCategoryIds: excludedIds,
         productChecks, handoverSnapshot: sales?.handoverSnapshot ?? null,
         brushSignature: policy.signature,
         basis,
@@ -297,6 +326,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     const body = await this.readReportBridge<{
       contractVersion: string;
       rows: DailyProductSale[];
+      refunds?: DailyProductRefund[];
       handoverSnapshot?: { through: string; sourceHash: string; ruleVersion: string };
       warnings?: string[];
     }>(`products/sales?${query}`);
@@ -463,7 +493,8 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     period: Period,
     resync: boolean,
     generatedBy: string | null,
-    attempt: number
+    attempt: number,
+    previewOnly = false
   ) {
     const store = await this.store(storeId);
     if (!store.dataSource?.externalStoreId)
@@ -531,6 +562,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
       generatedAt: generatedAt.toISOString(),
       machineCount: current.machineCount
     };
+    if (previewOnly) return payload;
     const sourceSummary = {
       otaFilter: rawCurrent.ota.byProduct && rawPrevious.ota.byProduct ? {
         ruleVersion: 'store-brush-v1', signature: policy.signature, attribution: memberProducts.attribution,
@@ -867,6 +899,40 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     }
   }
 
+  async previewDelivery(storeId: string, type: 'DAY' | 'WEEK' | 'MONTH', value: string | undefined, user: CurrentUser) {
+    const store = await this.prisma.v2Store.findFirst({
+      where: { id: storeId, deletedAt: null, status: { notIn: ['CLOSED', 'PREPARING'] } },
+      select: { id: true }
+    });
+    if (!store) throw new BadRequestException('当前门店不可推送');
+    if (value !== undefined) {
+      const date = type === 'MONTH' ? value + '-01' : value;
+      const parsed = this.date(date);
+      if (!Number.isFinite(+parsed) || parsed.toISOString().slice(0, 10) !== date)
+        throw new BadRequestException('请选择有效的报表周期');
+    }
+    if (type === 'DAY') {
+      const report = await this.daily(storeId, value, user);
+      return this.operations.previewManagement(storeId, user.id, type, report.date, report);
+    }
+    const period = type === 'WEEK' ? this.weekPeriod(value) : this.monthPeriod(value);
+    this.assertCompleted(period);
+    const report = await this.prisma.v2OperationsReport.findUnique({
+      where: { storeId_reportType_periodKey: { storeId, reportType: type, periodKey: period.key } }
+    });
+    const payload =
+      report && report.status !== 'FAILED'
+        ? await this.visibleReport(storeId, period, report)
+        : await this.generateOnce(storeId, period, false, user.id, 1, true);
+    return this.operations.previewManagement(
+      storeId,
+      user.id,
+      type,
+      period.key,
+      payload as unknown as ManagementReport
+    );
+  }
+
   private async runScheduler() {
     if (this.schedulerRunning) return;
     const now = new Date();
@@ -887,6 +953,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     this.schedulerRunning = true;
     try {
       await this.scheduleDaily(time);
+      await this.operations.retryManagement();
       if (!periods.length || (!generationDue && !deliveryDue)) return;
       const stores = await this.prisma.v2Store.findMany({
         where: {
@@ -949,8 +1016,10 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     const configs = await this.prisma.v2WecomWebhookConfig.findMany({
       where: {
         reportType: 'MANAGEMENT', deletedAt: null, enabled: true, scheduleEnabled: true,
+        [type==='DAY'?'dailyEnabled':type==='WEEK'?'weeklyEnabled':'monthlyEnabled']:true,
         ...(time && { scheduleTime: { lte: time } }),
-        pushLogs: { none: { reportType: type, reportMonth: periodKey } }
+        pushLogs: { none: { reportType: type, reportMonth: periodKey,
+          OR: [{requestedBy: null}, {status: {in:['PROCESSING','SUCCESS']}}] } }
       },
       select: { id: true, storeIds: true }
     });

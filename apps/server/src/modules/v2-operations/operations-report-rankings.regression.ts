@@ -9,8 +9,8 @@ import type { PrismaService } from '../../database/prisma.service';
 import { V2OperationsReportService } from './v2-operations-report.service';
 import { V2UsageAnalyticsService } from './v2-usage-analytics.service';
 import { V2OperationsService } from './v2-operations.service';
-import { dailyReportSvg, managementReportSvg } from './management-report-image';
-import { dailyCalendarFacts, dailyHandoverWindow, dailyReportShiftFacts, isCalendarSettlement } from './daily-report-facts';
+import { dailyIncome, dailyReportSvg, managementReportSvg } from './management-report-image';
+import { dailyProductFilter, dailyCalendarFacts, dailyHandoverWindow, dailyReportShiftFacts, isCalendarSettlement } from './daily-report-facts';
 import { attributionProductKey, rankNewMemberProducts, validateMemberAttribution, type MemberAttributionDay } from './new-member-attribution';
 import { rankOfflineRecharge, type RechargeAmountBins } from './offline-recharge-ranking';
 import { rankReportRedemptions } from './operations-report-rankings';
@@ -126,6 +126,21 @@ const overlap = dailyReportShiftFacts([shift, { ...night, shiftStartedAt: dateTi
 ], [newSale]);
 assert.equal(overlap.hasAmbiguousSales, true);
 assert.deepEqual(overlap.shifts.map((entry) => entry.amounts.slice(1, 3)), [[null, null], [null, null]]);
+const moneyReport = {store:{name:'演示店'},date:'2026-12-18',visits:[],notes:[],shifts:[
+  {label:'白班',handedOverAt:'a',productSales:394.2,amounts:[747,1626.34,null,null,0,null,null]},
+  {label:'晚班',handedOverAt:'b',productSales:289.1,amounts:[88,734.12,null,null,48,null,null]}
+]};
+const summary=dailyIncome(moneyReport);
+assert.equal(summary.income,3926.76);
+assert.equal(summary.network,3195.46);
+assert.deepEqual(summary.rows.at(-1)?.values,[2767.54,1159.22]);
+assert.equal(summary.rows.find(r=>r.label==='饮品')?.amount,null);
+assert.equal(summary.rows.find(r=>r.label==='商品合计')?.amount,683.30);
+const single=dailyIncome({...moneyReport,shifts:[{label:'全天合计',handedOverAt:null,productSales:100,amounts:[10,20,35,15,0,null,null]}]});
+assert.equal(single.income,130);
+assert.equal(single.rows.find(r=>r.label==='其他商品')?.amount,50);
+assert.equal(dailyIncome({...moneyReport,shifts:overlap.shifts}).income,null);
+assert.equal(dailyIncome({...moneyReport,shifts:natural.shifts}).income,null);
 const dailySvg = dailyReportSvg({
   store: { name: '测试 & 门店' }, date: '2026-12-06',
   shifts: [{ label: '白班', amounts: [1250, 0, null, null, null, null, null], handedOverAt: null }],
@@ -153,8 +168,13 @@ async function verifyDelivery() {
   const deliveries: string[] = [];
   let sends = 0;
   let encrypted = '';
+  const updatedAt=new Date();
+  const results: Array<{status:string;retryAt?:Date|null}>=[];
+  let claimRetry=true;
+  let retryRows:unknown[]=[];
+
   const prisma = {
-    v2Store: { findFirst: async () => ({ id: 'demo' }) },
+    v2Store: { findFirst: async () => ({ id: 'demo' }), count:async()=>1 },
     v2OperationsReport: {
       findUnique: async () => archived,
       findFirst: async ({ where }: { where: { storeId: string; generatedAt: { lte: Date } } }) => {
@@ -163,7 +183,7 @@ async function verifyDelivery() {
         return resyncFound ? { id: 'earlier' } : null;
       }
     },
-    v2WecomWebhookConfig: { findFirst: async () => ({ webhookEncrypted: encrypted }) },
+    v2WecomWebhookConfig: { findFirst: async () => ({ webhookEncrypted: encrypted,updatedAt,enabled:true,name:"演示群" }) },
     v2WecomPushLog: {
       createMany: async ({ data: [claim] }: { data: { id: string; reportType: string }[] }) => {
         if (claims.has(claim.id)) return { count: 0 };
@@ -171,7 +191,9 @@ async function verifyDelivery() {
         deliveries.push(claim.reportType);
         return { count: 1 };
       },
-      update: async () => undefined
+      findMany:async()=>retryRows,
+      updateMany:async()=>({count:claimRetry?1:0}),
+      update:async({data}:{data:{status:string;retryAt?:Date|null}})=>results.push(data)
     }
   } as unknown as PrismaService;
   const operations = new V2OperationsService(prisma, config);
@@ -211,6 +233,32 @@ async function verifyDelivery() {
     await operations.sendManagementReport('store', 'MONTH', month.key, snapshot);
     assert.deepEqual(deliveries, ['WEEK', 'MONTH']);
     assert.equal(sends, 2);
+    const view=await operations.previewManagement('store','admin','WEEK',week.key,snapshot);
+    assert.match(view.image,/^data:image\/png;base64,/);
+    assert.equal(sends,2);
+    await assert.rejects(operations.confirmManagement('other','admin',view.token),/预览过期/);
+    await assert.rejects(operations.confirmManagement('store','other',view.token),/预览过期/);
+    await operations.confirmManagement('store','admin',view.token);
+    await assert.rejects(operations.confirmManagement('store','admin',view.token),/预览过期/);
+    assert.equal(sends,3);
+    globalThis.fetch=async()=>Response.json({errcode:40001});
+    await assert.rejects(operations.sendManagementReport('store','WEEK','failed',snapshot),/40001/);
+    assert.equal(results.at(-1)?.status,'FAILED');
+    assert.ok(results.at(-1)?.retryAt);
+    const retry={id:'retry',createdAt:updatedAt,storeIds:['store'],attempts:1,reportType:'WEEK',snapshot,
+      config:{id:'management-store',updatedAt,enabled:true,scheduleEnabled:true,weeklyEnabled:true,webhookEncrypted:encrypted}};
+    retryRows=[retry];
+    claimRetry=false;
+    const size=results.length;
+    await operations.retryManagement();
+    assert.equal(results.length,size);
+    claimRetry=true;
+    await operations.retryManagement();
+    assert.ok(results.at(-1)?.retryAt);
+    retry.attempts=2;
+    await operations.retryManagement();
+    assert.equal(results.at(-1)?.retryAt,null);
+    assert.equal(results.length,size+2);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -366,3 +414,38 @@ assert.equal(corrected.relabeled, true);
 assert.equal(corrected.end.actual, true);
 assert.deepEqual(corrected.shifts.map(row => row.storeShift?.name), ['白班', '晚班']);
 assert.equal(reversed.storeShift.name, '白班');
+
+const refundedSale = { ...newSale, orderId: 'o1', productName: '茶', orderStatus: '2', isAllRefund: true };
+const refund = { orderId: 'o1', productName: '茶', categoryName: '饮品', sourceRecordId: 'r1', refundId: 'rf',
+  sourceHash: 'refund-hash', status: '3', amount: '20.00', paidAt: newSale.occurredAt,
+  initiatedAt: '2026-12-06 20:59:00', refundedAt: '2026-12-06 21:00:00', capturedAt: '2026-12-07 08:00:00' };
+const splitShifts = [{ ...shift, productSales: 20 }, { ...night, productSales: -20 }];
+const split = dailyReportShiftFacts(splitShifts, [], [refundedSale], [refund, refund]);
+assert.deepEqual(split.productChecks, []);
+assert.deepEqual(split.shifts.map(row => row.amounts[2]), [20, -20]);
+assert.equal(split.productReferences[1].hash, refund.sourceHash);
+for (const invalid of [{ status: '1' }, { orderId: 'wrong' }, { amount: '19' }, { refundedAt: '' }])
+  assert.equal(dailyReportShiftFacts(splitShifts, [], [refundedSale], [{ ...refund, ...invalid }]).productChecks.length, 2);
+assert.equal(dailyReportShiftFacts(splitShifts, [], [refundedSale, { ...refundedSale, sourceRecordId: 'other' }], [refund]).productChecks.length, 2);
+
+const exclude = dailyProductFilter(['a', 'b', 'c'], [
+  { name: '严选', externalCategoryId: 'a' }, { name: '零食', externalCategoryId: 'b' },
+  { name: '跑腿', externalCategoryId: 'c' }, { name: '饮品', externalCategoryId: 'd' }
+]);
+const basket = ['严选', '零食', '跑腿', '饮品', '其他'].map((categoryName, index) => ({
+  ...newSale, categoryName, amount: 4, sourceRecordId: String(index), externalCategoryId: index === 4 ? 'e' : null
+}));
+const filteredDay = dailyReportShiftFacts([shift], [], basket, [], exclude);
+assert.deepEqual(filteredDay.productChecks, []);
+assert.equal(filteredDay.shifts[0].productSales, 8);
+assert.deepEqual(filteredDay.shifts[0].amounts.slice(2), [4, 0, 0, null, null]);
+const displayed = dailyIncome({ ...partialDay, shifts: [filteredDay.shifts[0]] });
+assert.equal(displayed.rows.find(row => row.label === '其他商品')?.amount, 4);
+assert.equal(dailyReportShiftFacts([shift], [], basket.slice(1), [], exclude).shifts[0].productSales, null);
+assert.equal(dailyCalendarFacts(shift.shiftStartedAt, shift.shiftEndedAt, shift, [], basket, exclude).shifts[0].productSales, 8);
+assert.equal(exclude({ ...newSale, categoryName: '严选', externalCategoryId: 'e' }), false);
+assert.deepEqual(dailyReportShiftFacts(splitShifts, [], [{ ...refundedSale, externalCategoryId: 'a' }], [refund], exclude)
+  .shifts.map(row => row.productSales), [0, 0]);
+const oldDay = { ...partialDay, shifts: [dailyReportShiftFacts([shift], [], basket).shifts[0]] };
+assert.equal(fillMissingProducts(oldDay, { ...partialDay, shifts: filteredDay.shifts }, true).shifts[0].productSales, 8);
+assert.equal(oldDay.shifts[0].productSales, 20);

@@ -121,3 +121,9 @@ Hardware workflow: GET /bridge/bluecat/v1/hardware/observations includes NEW ref
 ### 团购商品汇总（2026-12-18）
 
 Bridge v1 report-source 增加 ota.byProduct。每项含 platform、externalProductId、productName、channel、packageType、count、amountCents。按核销去重及标题过滤后汇总，分为单位，不含订单和顾客标识。Store 核对两类的笔数及分值后按本店标记过滤。存在待排除商品且来源缺少必要商品汇总时停止生成，避免发布未经核对的金额。
+
+2026-12-19 交班商品查询可附带 refunds 数组，按原单、退单及商品明细识别重叠快照，使用成功时间归班。退款证据来自 DATAN Bridge v1，缺失时沿用原核对规则。
+
+2026-12-19 交班商品晨间快照携带 externalCategoryId。日报按同店当月销售过滤分类处理，旧快照允许按同店名称和一致过滤状态识别。
+
+2026-12-19 机位布局 v1 的区域新增可空 isRoom 与 roomRates。仅明确标记为包间才消费整间日历，rates 仍为单机日历。

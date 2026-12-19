@@ -24,7 +24,8 @@
             <div class="area-heading">
               <strong>{{ group.name }}</strong>
               <span>{{ group.machines.length }} 个机位<span v-if="group.assets.length"> · {{ group.assets.length }} 条资产</span></span>
-              <span v-if="group.synced">{{ priceSummary(group.rates) }}</span>
+              <span v-if="group.isRoom" class="room-summary">蓝猫整间 {{ memberRate(group.roomRates, 'HOURLY') }} · 包时 {{ memberRate(group.roomRates, 'PACKAGE') }}</span>
+              <span v-else-if="group.synced">{{ priceSummary(group.rates) }}</span>
             </div>
           </template>
           <template #header-extra>
@@ -54,14 +55,14 @@
               </button>
             </div>
           </section>
-          <details v-if="group.rates?.length" class="price-details">
-            <summary>查看定价明细（{{ group.rates.length }}）</summary>
+          <details v-if="group.details?.length" class="price-details">
+            <summary>查看定价明细（{{ group.details.length }}）</summary>
             <small v-if="group.ratesCapturedAt" class="rate-time">费率采集于 {{ displayTime(group.ratesCapturedAt) }}</small>
             <div class="area-table-wrap">
               <table class="area-table">
                 <thead><tr><th>方式</th><th>会员或适用对象</th><th>时段</th><th>价格</th></tr></thead>
                 <tbody>
-                  <tr v-for="(rule, index) in group.rates" :key="index">
+                  <tr v-for="(rule, index) in group.details" :key="index">
                     <td>{{ rule.name }}</td><td>{{ rule.memberType || '—' }}</td><td>{{ rule.period || '—' }}</td>
                     <td>{{ currency.format(rule.amount) }}<span v-if="rule.kind === 'HOURLY'"> / 小时</span></td>
                   </tr>
@@ -83,10 +84,16 @@
                     :title="layout.assetCodes[machine]">{{ layout.assetCodes[machine] }}</small>
                   <small v-if="!group.unmatched && duplicateMachines.has(machine)">机器号重复</small>
                 </div>
-                <div class="machine-rate" :title="memberRateDetails(group.rates)">
+                <div class="machine-rate" :title="memberRateDetails(group.details)">
                   <small class="mobile-rate-label">蓝猫费率</small>
-                  <span>基础 {{ memberRate(group.rates, 'HOURLY') }}</span>
-                  <span>包时 {{ memberRate(group.rates, 'PACKAGE') }}</span>
+                  <div v-if="group.isRoom" class="rate-pair room-price">
+                    <strong>整间 {{ memberRate(group.roomRates, 'HOURLY') }}</strong>
+                    <span>包时 {{ memberRate(group.roomRates, 'PACKAGE') }}</span>
+                  </div>
+                  <div class="rate-pair">
+                    <span>单机 {{ memberRate(group.rates, 'HOURLY') }}</span>
+                    <span>包时 {{ memberRate(group.rates, 'PACKAGE') }}</span>
+                  </div>
                 </div>
                 <div v-for="slot in slotsForMachine(group, machine)" :key="slot.label" class="configuration-slot">
                   <small class="slot-label">{{ slot.label }}</small>
@@ -155,6 +162,7 @@ type Area = V2StoreArchive['areas'][number];
 type Asset = V2StoreArchive['assets'][number];
 type Group = {
   key: string; sourceAreaId?: string; name: string; machines: string[]; rates: StoreMachineRate[] | null;
+  isRoom?: boolean | null; roomRates?: StoreMachineRate[] | null; details?: StoreMachineRate[];
   assets: Asset[]; localArea?: Area; synced?: boolean; unmatched?: boolean; ratesCapturedAt?: string | null;
 };
 const props = defineProps<{ storeId: string; storeName?: string; areas: Area[]; assets: Asset[]; canManage: boolean; canEditArchive: boolean }>();
@@ -236,7 +244,11 @@ const groups = computed(() => {
     if (localArea) matched.add(localArea.id);
     return {
       key: 'source:' + area.areaId, sourceAreaId: area.areaId, name: area.name, machines: area.machines, rates: area.rates, localArea, synced: true,
-      ratesCapturedAt: area.ratesCapturedAt,
+      ratesCapturedAt: area.ratesCapturedAt, isRoom: area.isRoom, roomRates: area.roomRates,
+      details: area.isRoom ? [
+        ...(area.roomRates ?? []).map(rate => ({ ...rate, name: '整间 · ' + rate.name })),
+        ...(area.rates ?? []).map(rate => ({ ...rate, name: '单机 · ' + rate.name }))
+      ] : area.rates ?? [],
       assets: localArea ? props.assets.filter((asset) => asset.area?.id === localArea.id) : []
     };
   });
@@ -354,11 +366,11 @@ onBeforeUnmount(() => {
   window.removeEventListener('scroll', updatePickerAnchor, true);
 });
 
-function blueCatRates(rates: StoreMachineRate[] | null) {
+function blueCatRates(rates: StoreMachineRate[] | null | undefined) {
   return (rates ?? []).filter((rate) => rate.memberType.trim() === '蓝猫');
 }
 
-function memberRate(rates: StoreMachineRate[] | null, kind: StoreMachineRate['kind']) {
+function memberRate(rates: StoreMachineRate[] | null | undefined, kind: StoreMachineRate['kind']) {
   const amounts = blueCatRates(rates).filter((rate) => rate.kind === kind).map((rate) => rate.amount);
   if (!amounts.length) return '—';
   const min = Math.min(...amounts);
@@ -367,7 +379,7 @@ function memberRate(rates: StoreMachineRate[] | null, kind: StoreMachineRate['ki
     (kind === 'HOURLY' ? '/时' : '');
 }
 
-function memberRateDetails(rates: StoreMachineRate[] | null) {
+function memberRateDetails(rates: StoreMachineRate[] | null | undefined) {
   return blueCatRates(rates).map((rate) => `${rate.name} ${rate.period} ${currency.format(rate.amount)}`).join('；') || '暂无蓝猫费率';
 }
 
@@ -398,19 +410,20 @@ async function exportAssets() {
 }
 
 function downloadAssets() {
-  const rows: (string | number)[][] = [['区域', '机器号', '机位资产编码', '硬件资产编码', '分类', '型号或名称', '数量', '蓝猫基础费率', '蓝猫优惠包时', '蓝猫费率时段']];
+  const rows: (string | number)[][] = [['区域', '机器号', '机位资产编码', '硬件资产编码', '分类', '型号或名称', '数量', '蓝猫单机费率', '蓝猫单机包时', '蓝猫单机时段', '蓝猫整间费率', '蓝猫整间包时', '蓝猫整间时段']];
   for (const group of groups.value) {
     for (const machine of group.machines) {
       const links = group.unmatched || canAssign(group, machine) ? linksByMachine.value.get(machine) ?? [] : [];
-      const rateColumns = [memberRate(group.rates, 'HOURLY'), memberRate(group.rates, 'PACKAGE'), memberRateDetails(group.rates)];
+      const rateColumns = [memberRate(group.rates, 'HOURLY'), memberRate(group.rates, 'PACKAGE'), memberRateDetails(group.rates),
+        ...(group.isRoom ? [memberRate(group.roomRates, 'HOURLY'), memberRate(group.roomRates, 'PACKAGE'), memberRateDetails(group.roomRates)] : ['', '', ''])];
       const seatColumns = [group.name, machine, layout.value?.assetCodes?.[machine] ?? ''];
       if (!links.length) rows.push([...seatColumns, '', '机位', '', '', ...rateColumns]);
       for (const link of links) rows.push([...seatColumns, link.hardwareNumber, HARDWARE_TYPES[link.hardwareType], link.hardwareLabel, 1, ...rateColumns]);
     }
-    for (const asset of group.assets) rows.push([group.name, '', '', asset.assetNo, asset.category, asset.name, asset.quantity, '', '', '']);
+    for (const asset of group.assets) rows.push([group.name, '', '', asset.assetNo, asset.category, asset.name, asset.quantity, '', '', '', '', '', '']);
   }
   for (const [section, assets] of inventoryGroups.value) {
-    for (const asset of assets) rows.push([section, '', '', asset.code, HARDWARE_TYPES[asset.type], asset.label, 1, '', '', '']);
+    for (const asset of assets) rows.push([section, '', '', asset.code, HARDWARE_TYPES[asset.type], asset.label, 1, '', '', '', '', '', '']);
   }
   const blob = new Blob(['\ufeff', rows.map((row) => row.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -541,6 +554,9 @@ watch(groups, (next, old) => {
 .seat { display: flex; flex-direction: column; justify-content: center; padding-left: 2px; overflow-wrap: anywhere; }
 .seat .machine-asset-code { color: #526c84; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .machine-rate { display: grid; align-content: center; min-width: 0; gap: 2px; font-size: 11px; line-height: 1.3; color: #355e80; font-variant-numeric: tabular-nums; }
+.rate-pair { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.room-price { color: #16588f; padding-bottom: 4px; border-bottom: 1px solid #d4e2f0; margin-bottom: 2px; }
+.area-heading .room-summary { color: #16588f; font-weight: 600; }
 .mobile-rate-label { display: none; }
 .seat strong { color: #183653; font-size: 15px; font-variant-numeric: tabular-nums; }
 .seat small { color: #805924; font-size: 11px; }
@@ -575,6 +591,7 @@ button.hardware-slot:focus-visible { outline: 2px solid #2567aa; outline-offset:
   .configuration-row { grid-template-columns: repeat(5, minmax(0, 1fr)); row-gap: 8px; }
   .seat { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; }
   .machine-rate { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 2px; }
+  .room-price { border: 0; padding: 0; margin: 0; }
   .mobile-rate-label { display: inline; }
   .slot-label { display: block; margin: 0 0 3px 2px; color: #52667e; font-size: 11px; }
   .hardware-slot { height: auto; }

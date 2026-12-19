@@ -35,15 +35,20 @@
         <header class="report-title">
           <div><h2>{{ storeDisplayName(dailyReport.store) }} · 运营日报（{{ dailyBasis === 'CALENDAR' ? '自然日' : '交班日' }}）</h2><p>{{ dailyReport.date }}</p></div>
         </header>
+        <div class="daily-summary">
+          <div>当日收入<strong>{{currencyText(dailyReport.summary.income)}}</strong></div>
+          <div>当日网费 · X 网费 + 团购<strong>{{currencyText(dailyReport.summary.network)}}</strong></div>
+        </div>
         <section class="report-panel">
           <div class="table-wrap"><table class="daily-income">
-            <thead>
-              <tr><th rowspan="2">{{ dailyBasis === 'CALENDAR' ? '统计范围' : '班次' }}</th><th colspan="4">主营业务收入</th><th colspan="3">其他收入</th></tr>
-              <tr><th v-for="label in dailyIncomeLabels" :key="label">{{ label }}</th></tr>
-            </thead>
-            <tbody><tr v-for="shift in dailyReport.shifts" :key="shift.label">
-              <td>{{ shift.label }}</td>
-              <td v-for="(value, index) in shift.amounts" :key="index">{{ currencyText(value) }}</td>
+            <thead><tr><th>收入项目</th>
+              <template v-if="dailyReport.shifts.length>1"><th v-for="shift in dailyReport.shifts" :key="shift.label">{{shift.label}}</th></template>
+              <th>全天合计</th>
+            </tr></thead>
+            <tbody><tr v-for="row in dailyReport.summary.rows" :key="row.label" :class="{detail:row.detail}">
+              <td>{{row.label}}</td>
+              <template v-if="dailyReport.shifts.length>1"><td v-for="(value,index) in row.values" :key="index">{{currencyText(value)}}</td></template>
+              <td>{{currencyText(row.amount)}}</td>
             </tr></tbody>
           </table></div>
         </section>
@@ -138,7 +143,7 @@ const dayDate = ref(new Date(new Date(`${chinaDate}T00:00:00Z`).getTime() - 86_4
 const disableDay = (timestamp: number) => new Intl.DateTimeFormat('en-CA').format(new Date(timestamp)) >= chinaDate;
 const dailyBasis = ref<V2DailyReportBasis>('HANDOVER');
 const dailyReport = ref<V2OperationsDailyReport | null>(null);
-const dailyIncomeLabels = ['X 网费', '团购', '饮品', '餐食', '租赁', '零食', '跑腿'];
+
 const month = ref(shiftMonth(chinaDate.slice(0, 7), -1));
 const weekDate = ref(previousWeek());
 const isLegacyWeek = computed(() => periodType.value === 'WEEK' && new Date(`${weekDate.value}T00:00:00Z`).getUTCDay() === 1);
@@ -250,7 +255,14 @@ onUnmounted(() => { clearInterval(morningTimer); reportRequest++; });
 </script>
 
 <style scoped>
-.daily-income { min-width: 760px; }
+.daily-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));background:#12376a;color:#d1e5ff;gap:16px;padding:18px 22px;border-radius:14px;margin-bottom:14px}
+.daily-summary strong{display:block;color:#fff;font-size:28px;margin-top:4px}
+.daily-income{min-width:448px;font-variant-numeric:tabular-nums}
+.daily-income tr:not(.detail){background:#eff5fc;font-weight:650}
+.daily-income tr.detail td:first-child{padding-left:28px;color:#506783}
+.daily-income tbody tr:last-child{background:#dcecff;color:#1557ba;font-size:16px}
+.daily-income th:first-child,.daily-income td:first-child{position:sticky;left:0;background:#f2f6fc}
+.daily-income .detail td:first-child{background:white}
 .daily-visits { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 12px; margin: 14px 0; }
 .daily-visits div { border: 1px solid #dbe4ef; border-radius: 8px; padding: 10px 14px; }
 .daily-visits dd { margin: 4px 0 0; font-size: 22px; font-weight: 650; }

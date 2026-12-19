@@ -191,7 +191,17 @@ export class TriggerV2CaptureDto {
   @ApiProperty() @IsArray() @IsString({ each: true }) modules!: string[];
 }
 
+export class PreviewManagementDto {
+  @IsIn(['DAY','WEEK','MONTH']) type!: 'DAY'|'WEEK'|'MONTH';
+  @IsOptional() @Matches(/^\d{4}-\d{2}(-\d{2})?$/) period?:string;
+}
+export class ConfirmManagementDto {
+  @Matches(/^[a-f0-9]{48}$/) token!:string;
+}
 export class SaveV2WecomWebhookDto {
+  @IsOptional() @IsBoolean() dailyEnabled?:boolean;
+  @IsOptional() @IsBoolean() weeklyEnabled?:boolean;
+  @IsOptional() @IsBoolean() monthlyEnabled?:boolean;
   @ApiProperty() @IsString() @MaxLength(80) name!: string;
   @ApiPropertyOptional()
   @IsOptional()

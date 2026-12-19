@@ -463,6 +463,9 @@
                 @edit="openEditor('investment', $event)"
                 @remove="removeRecord('investment', $event)"
             /></n-tab-pane>
+            <n-tab-pane v-if="auth.user?.roles.includes('super_admin')" name="report-delivery" tab="报表推送">
+              <StoreReportDelivery v-if="activeTab==='report-delivery'" :key="archive.store.id" :store-id="archive.store.id" :store-name="storeDisplayName(archive.store)" />
+            </n-tab-pane>
             <n-tab-pane name="assets" tab="区域设备">
               <v2-store-machine-layout v-if="activeTab === 'assets'" :key="archive.store.id"
                 :store-id="archive.store.id" :store-name="storeDisplayName(archive.store)" :areas="archive.areas" :assets="archive.assets"
@@ -1616,6 +1619,7 @@ import { storeDisplayName } from '@/utils/store-display';
 import { useAuthStore } from '@/stores/auth';
 import StoreSchedules from '@/components/store/StoreSchedules.vue';
 import V2AttendanceWifiSettings from '@/components/v2/V2AttendanceWifiSettings.vue';
+import StoreReportDelivery from './StoreReportDelivery.vue';
 import V2StoreMachineLayout from './V2StoreMachineLayout.vue';
 
 const route = useRoute();

@@ -29,7 +29,7 @@ import {
   CreateV2ShiftTemplateDto,
   GenerateV2TargetAllocationsDto,
   MatchV2ExternalStoreCandidateDto,
-  SaveV2WecomWebhookDto,
+  SaveV2WecomWebhookDto, PreviewManagementDto, ConfirmManagementDto,
   SaveV2StoreShiftDto,
   SaveV2ScheduleSuccessionDto,
   UpsertV2DataSourceDto
@@ -263,12 +263,36 @@ export class V2OperationsController {
   checkDataSource(@Param('id') id: string) {
     return this.service.checkSession(id);
   }
-  @Get('wecom-webhooks') @RequirePermissions('permission:view') wecomWebhooks(
+  @Post('stores/:storeId/reports/preview')
+  @RequirePermissions('permission:view')
+  previewDelivery(
+    @Param('storeId') storeId: string,
+    @Body() dto: PreviewManagementDto,
     @CurrentUserInfo() user: CurrentUser
   ) {
     this.requireSuperAdmin(user);
-    return this.service.listWecomWebhooks();
+    return this.reportService.previewDelivery(storeId, dto.type, dto.period, user);
   }
+
+  @Post('stores/:storeId/reports/send')
+  @RequirePermissions('permission:update')
+  confirmDelivery(
+    @Param('storeId') storeId: string,
+    @Body() dto: ConfirmManagementDto,
+    @CurrentUserInfo() user: CurrentUser
+  ) {
+    this.requireSuperAdmin(user);
+    return this.service.confirmManagement(storeId, user.id, dto.token);
+  }
+
+  @Get('wecom-webhooks') @RequirePermissions('permission:view') wecomWebhooks(
+    @Query('storeId') storeId: string | undefined,
+    @CurrentUserInfo() user: CurrentUser
+  ) {
+    this.requireSuperAdmin(user);
+    return this.service.listWecomWebhooks(storeId);
+  }
+
   @Post('wecom-webhooks')
   @RequirePermissions('permission:update')
   createWecomWebhook(
