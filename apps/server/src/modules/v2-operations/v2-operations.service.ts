@@ -5456,7 +5456,7 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  private async productExclusionCategoryIdsForMonth(
+  async productExclusionCategoryIdsForMonth(
     storeId: string,
     month: string
   ) {

@@ -236,7 +236,7 @@ export function dailyReportSvg(report: DailyReport) {
       wrapped(n.replace('商品明细待核', '').replace('。暂不显示未核实的分类金额。', ''), 46)
     );
     box(32, y, 1016, 72 + alerts.length * 32, '#fff4df', 12);
-    text('商品分类待核 · 商品合计按交班金额展示', 54, y + 35, 22, '#8e5005', true);
+    text('商品分类待核 · 未确认的金额以横线表示', 54, y + 35, 22, '#8e5005', true);
     alerts.forEach((s, i) => text(s, 54, y + 70 + i * 32, 20, '#864e08'));
     y += 90 + alerts.length * 32;
   }

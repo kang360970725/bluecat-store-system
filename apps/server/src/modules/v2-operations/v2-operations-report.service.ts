@@ -27,7 +27,7 @@ import { validateMemberAttribution, type MemberAttribution } from './new-member-
 import { dailyIncome } from './management-report-image';
 import type { DailyReport, DailyReportBasis, ManagementReport } from './management-report-image';
 import { isReportRedemption, rankReportRedemptions } from './operations-report-rankings';
-import { dailyCalendarFacts, dailyHandoverWindow, reportShift, dailyReportShiftFacts, isCalendarSettlement, type DailyProductSale, type DailyProductRefund } from './daily-report-facts';
+import { dailyProductFilter, dailyCalendarFacts, dailyHandoverWindow, reportShift, dailyReportShiftFacts, isCalendarSettlement, type DailyProductSale, type DailyProductRefund } from './daily-report-facts';
 import { V2UsageAnalyticsService } from './v2-usage-analytics.service';
 import { V2OperationsService } from './v2-operations.service';
 
@@ -188,7 +188,10 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
         }
       }
     }
-    const refreshMissing = saved && pendingProducts(saved);
+    const excludedIds = (await this.operations.productExclusionCategoryIdsForMonth(storeId, date.slice(0, 7))).sort();
+    const previousIds = (persisted?.sourceSummary as { excludedCategoryIds?: string[] } | null)?.excludedCategoryIds ?? [];
+    const changeFilter = JSON.stringify(previousIds) !== JSON.stringify(excludedIds);
+    const refreshMissing = saved && (pendingProducts(saved) || changeFilter);
     if (persisted && !refreshMissing && (persisted.sourceSummary as { brushSignature?: string } | null)?.brushSignature === policy.signature)
       return { report: persisted.payload as unknown as DailyReport, sourceSummary: persisted.sourceSummary };
     const store = await this.store(storeId);
@@ -241,9 +244,14 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     const excludedMembers = attribution?.products.reduce((sum, p) =>
       sum + (policy.excludes({ platform: p.platform, externalProductId: p.productId, productName: p.label }) ? p.count : 0), 0) ?? 0;
     const calendarSettlement = settled && isCalendarSettlement(settled.sourcePayload, date, dateAfter) ? settled : null;
+    const filter = excludedIds.length ? dailyProductFilter(excludedIds,
+      sales?.rows.some(row => !row.externalCategoryId)
+        ? await this.prisma.v2ProductDisplayCategory.findMany({
+            where: { storeId }, select: { externalCategoryId: true, name: true }
+          }) : []) : undefined;
     const { shifts: dailyShifts, hasAmbiguousSales, productReferences, productChecks } = calendar
-      ? dailyCalendarFacts(from, until, calendarSettlement, redemptions, sales?.rows ?? null)
-      : dailyReportShiftFacts(shifts, redemptions, sales?.rows ?? null, sales?.refunds);
+      ? dailyCalendarFacts(from, until, calendarSettlement, redemptions, sales?.rows ?? null, filter)
+      : dailyReportShiftFacts(shifts, redemptions, sales?.rows ?? null, sales?.refunds, filter);
     const time = (stamp: Date) => stamp.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
     const report: DailyReport = {
       store: this.storeView(store), date, basis, periodStart: from.toISOString(), periodEnd: until.toISOString(), shifts: dailyShifts,
@@ -263,6 +271,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
         ...(calendar && !calendarSettlement ? ['缺少可核验的零点至零点结算快照。'] : []),
         '到店人次统计自然日内开台记录，到店人数按同一批开台记录中的可识别访客去重。',
         ...(traffic?.hasUnidentifiedVisitors ? ['存在无法识别的上机访客，实际到店人数可能更多。'] : []),
+        ...(filter ? ['商品收入已按本店当月商品销售过滤设置扣除。'] : []),
         ...productChecks.map(check => {
           const label = calendar ? '全天' : check.label;
           const amount = check.actual == null ? '' : `，明细 ¥${check.actual.toFixed(2)}，交班 ¥${check.expected.toFixed(2)}`;
@@ -278,7 +287,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
       ]
     };
     if (persisted) {
-      const frozen = refreshMissing ? fillMissingProducts(saved!, report) : structuredClone(saved!);
+      const frozen = refreshMissing ? fillMissingProducts(saved!, report, changeFilter) : structuredClone(saved!);
       if ((persisted.sourceSummary as { brushSignature?: string } | null)?.brushSignature === policy.signature)
         return { report: frozen, sourceSummary: persisted.sourceSummary };
       for (const shift of frozen.shifts) {
@@ -292,7 +301,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     return {
       report,
       sourceSummary: {
-        ruleVersion: 'daily-v7',
+        ruleVersion: 'daily-v8', excludedCategoryIds: excludedIds,
         productChecks, handoverSnapshot: sales?.handoverSnapshot ?? null,
         brushSignature: policy.signature,
         basis,

@@ -10,7 +10,7 @@ import { V2OperationsReportService } from './v2-operations-report.service';
 import { V2UsageAnalyticsService } from './v2-usage-analytics.service';
 import { V2OperationsService } from './v2-operations.service';
 import { dailyIncome, dailyReportSvg, managementReportSvg } from './management-report-image';
-import { dailyCalendarFacts, dailyHandoverWindow, dailyReportShiftFacts, isCalendarSettlement } from './daily-report-facts';
+import { dailyProductFilter, dailyCalendarFacts, dailyHandoverWindow, dailyReportShiftFacts, isCalendarSettlement } from './daily-report-facts';
 import { attributionProductKey, rankNewMemberProducts, validateMemberAttribution, type MemberAttributionDay } from './new-member-attribution';
 import { rankOfflineRecharge, type RechargeAmountBins } from './offline-recharge-ranking';
 import { rankReportRedemptions } from './operations-report-rankings';
@@ -427,3 +427,25 @@ assert.equal(split.productReferences[1].hash, refund.sourceHash);
 for (const invalid of [{ status: '1' }, { orderId: 'wrong' }, { amount: '19' }, { refundedAt: '' }])
   assert.equal(dailyReportShiftFacts(splitShifts, [], [refundedSale], [{ ...refund, ...invalid }]).productChecks.length, 2);
 assert.equal(dailyReportShiftFacts(splitShifts, [], [refundedSale, { ...refundedSale, sourceRecordId: 'other' }], [refund]).productChecks.length, 2);
+
+const exclude = dailyProductFilter(['a', 'b', 'c'], [
+  { name: '严选', externalCategoryId: 'a' }, { name: '零食', externalCategoryId: 'b' },
+  { name: '跑腿', externalCategoryId: 'c' }, { name: '饮品', externalCategoryId: 'd' }
+]);
+const basket = ['严选', '零食', '跑腿', '饮品', '其他'].map((categoryName, index) => ({
+  ...newSale, categoryName, amount: 4, sourceRecordId: String(index), externalCategoryId: index === 4 ? 'e' : null
+}));
+const filteredDay = dailyReportShiftFacts([shift], [], basket, [], exclude);
+assert.deepEqual(filteredDay.productChecks, []);
+assert.equal(filteredDay.shifts[0].productSales, 8);
+assert.deepEqual(filteredDay.shifts[0].amounts.slice(2), [4, 0, 0, null, null]);
+const displayed = dailyIncome({ ...partialDay, shifts: [filteredDay.shifts[0]] });
+assert.equal(displayed.rows.find(row => row.label === '其他商品')?.amount, 4);
+assert.equal(dailyReportShiftFacts([shift], [], basket.slice(1), [], exclude).shifts[0].productSales, null);
+assert.equal(dailyCalendarFacts(shift.shiftStartedAt, shift.shiftEndedAt, shift, [], basket, exclude).shifts[0].productSales, 8);
+assert.equal(exclude({ ...newSale, categoryName: '严选', externalCategoryId: 'e' }), false);
+assert.deepEqual(dailyReportShiftFacts(splitShifts, [], [{ ...refundedSale, externalCategoryId: 'a' }], [refund], exclude)
+  .shifts.map(row => row.productSales), [0, 0]);
+const oldDay = { ...partialDay, shifts: [dailyReportShiftFacts([shift], [], basket).shifts[0]] };
+assert.equal(fillMissingProducts(oldDay, { ...partialDay, shifts: filteredDay.shifts }, true).shifts[0].productSales, 8);
+assert.equal(oldDay.shifts[0].productSales, 20);
