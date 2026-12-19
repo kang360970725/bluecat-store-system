@@ -153,8 +153,13 @@ async function verifyDelivery() {
   const deliveries: string[] = [];
   let sends = 0;
   let encrypted = '';
+  const updatedAt=new Date();
+  const results: Array<{status:string;retryAt?:Date|null}>=[];
+  let claimRetry=true;
+  let retryRows:unknown[]=[];
+
   const prisma = {
-    v2Store: { findFirst: async () => ({ id: 'demo' }) },
+    v2Store: { findFirst: async () => ({ id: 'demo' }), count:async()=>1 },
     v2OperationsReport: {
       findUnique: async () => archived,
       findFirst: async ({ where }: { where: { storeId: string; generatedAt: { lte: Date } } }) => {
@@ -163,7 +168,7 @@ async function verifyDelivery() {
         return resyncFound ? { id: 'earlier' } : null;
       }
     },
-    v2WecomWebhookConfig: { findFirst: async () => ({ webhookEncrypted: encrypted }) },
+    v2WecomWebhookConfig: { findFirst: async () => ({ webhookEncrypted: encrypted,updatedAt,enabled:true,name:"演示群" }) },
     v2WecomPushLog: {
       createMany: async ({ data: [claim] }: { data: { id: string; reportType: string }[] }) => {
         if (claims.has(claim.id)) return { count: 0 };
@@ -171,7 +176,9 @@ async function verifyDelivery() {
         deliveries.push(claim.reportType);
         return { count: 1 };
       },
-      update: async () => undefined
+      findMany:async()=>retryRows,
+      updateMany:async()=>({count:claimRetry?1:0}),
+      update:async({data}:{data:{status:string;retryAt?:Date|null}})=>results.push(data)
     }
   } as unknown as PrismaService;
   const operations = new V2OperationsService(prisma, config);
@@ -211,6 +218,32 @@ async function verifyDelivery() {
     await operations.sendManagementReport('store', 'MONTH', month.key, snapshot);
     assert.deepEqual(deliveries, ['WEEK', 'MONTH']);
     assert.equal(sends, 2);
+    const view=await operations.previewManagement('store','admin','WEEK',week.key,snapshot);
+    assert.match(view.image,/^data:image\/png;base64,/);
+    assert.equal(sends,2);
+    await assert.rejects(operations.confirmManagement('other','admin',view.token),/预览过期/);
+    await assert.rejects(operations.confirmManagement('store','other',view.token),/预览过期/);
+    await operations.confirmManagement('store','admin',view.token);
+    await assert.rejects(operations.confirmManagement('store','admin',view.token),/预览过期/);
+    assert.equal(sends,3);
+    globalThis.fetch=async()=>Response.json({errcode:40001});
+    await assert.rejects(operations.sendManagementReport('store','WEEK','failed',snapshot),/40001/);
+    assert.equal(results.at(-1)?.status,'FAILED');
+    assert.ok(results.at(-1)?.retryAt);
+    const retry={id:'retry',createdAt:updatedAt,storeIds:['store'],attempts:1,reportType:'WEEK',snapshot,
+      config:{id:'management-store',updatedAt,enabled:true,scheduleEnabled:true,weeklyEnabled:true,webhookEncrypted:encrypted}};
+    retryRows=[retry];
+    claimRetry=false;
+    const size=results.length;
+    await operations.retryManagement();
+    assert.equal(results.length,size);
+    claimRetry=true;
+    await operations.retryManagement();
+    assert.ok(results.at(-1)?.retryAt);
+    retry.attempts=2;
+    await operations.retryManagement();
+    assert.equal(results.at(-1)?.retryAt,null);
+    assert.equal(results.length,size+2);
   } finally {
     globalThis.fetch = originalFetch;
   }

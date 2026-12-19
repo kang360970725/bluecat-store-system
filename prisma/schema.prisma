@@ -1943,6 +1943,9 @@ model V2WecomWebhookConfig {
   lastTestedAt       DateTime?        @map("last_tested_at")
   lastTestStatus     String?          @map("last_test_status")
   lastTestMessage    String?          @map("last_test_message") @db.Text
+  dailyEnabled       Boolean @default(true) @map("daily_enabled")
+  weeklyEnabled      Boolean @default(true) @map("weekly_enabled")
+  monthlyEnabled     Boolean @default(true) @map("monthly_enabled")
   scheduleEnabled    Boolean          @default(false) @map("schedule_enabled")
   scheduleFrequency  String?          @map("schedule_frequency")
   scheduleTime       String?          @map("schedule_time")
@@ -1966,6 +1969,9 @@ model V2WecomWebhookConfig {
 model V2WecomPushLog {
   id           String               @id @default(cuid())
   configId     String               @map("config_id")
+  attempts     Int @default(1)
+  retryAt      DateTime? @map("retry_at")
+  requestedBy  String? @map("requested_by")
   config       V2WecomWebhookConfig @relation(fields: [configId], references: [id], onDelete: Cascade)
   reportType   String               @map("report_type")
   reportMonth  String               @map("report_month")
@@ -1980,6 +1986,7 @@ model V2WecomPushLog {
 
   @@index([configId, createdAt])
   @@index([status, createdAt])
+  @@index([retryAt])
   @@map("v2_wecom_push_logs")
 }
 

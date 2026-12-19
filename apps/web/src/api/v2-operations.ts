@@ -284,6 +284,7 @@ export type V2WecomWebhookConfig = {
   reportType: 'SINGLE' | 'MULTI' | 'ALL' | 'MANAGEMENT';
   storeIds: string[];
   enabled: boolean;
+  dailyEnabled:boolean;weeklyEnabled:boolean;monthlyEnabled:boolean;
   scheduleEnabled: boolean;
   scheduleFrequency?: 'DAILY' | 'WEEKLY' | 'MONTHLY' | null;
   scheduleTime?: string | null;
@@ -296,6 +297,7 @@ export type V2WecomWebhookConfig = {
   lastTestStatus?: string | null;
   lastTestMessage?: string | null;
   pushLogs: Array<{
+    reportType:string;attempts:number;retryAt?:string|null;requestedBy?:string|null;
     id: string;
     status: string;
     reportMonth: string;
@@ -304,8 +306,8 @@ export type V2WecomWebhookConfig = {
     sentAt?: string | null;
   }>;
 };
-export const getV2WecomWebhooks = () =>
-  request<V2WecomWebhookConfig[]>('/v2/operations/wecom-webhooks');
+export const getV2WecomWebhooks = (storeId?:string) =>
+  request<V2WecomWebhookConfig[]>('/v2/operations/wecom-webhooks'+(storeId?'?storeId='+encodeURIComponent(storeId):''));
 export const createV2WecomWebhook = (body: Record<string, unknown>) =>
   request('/v2/operations/wecom-webhooks', {
     method: 'POST',
@@ -1056,3 +1058,9 @@ export const getUsageWindow = (storeId:string,start:string,end:string,begin:stri
   usageRequest<import('@bluecat/shared').UsageWindow>(
     `/v2/operations/stores/${encodeURIComponent(storeId)}/usage-window?${new URLSearchParams({start,end,begin,finish})}`
   );
+
+export type ManagementPreview={token:string;image:string;period:string;destination:string|null};
+export const previewManagement=(store:string,type:string,period?:string)=>request<ManagementPreview>(
+  '/v2/operations/stores/'+encodeURIComponent(store)+'/reports/preview',{method:'POST',body:JSON.stringify({type,period})});
+export const sendManagement=(store:string,token:string)=>request<{sent:boolean}>(
+  '/v2/operations/stores/'+encodeURIComponent(store)+'/reports/send',{method:'POST',body:JSON.stringify({token})});

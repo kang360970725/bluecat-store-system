@@ -441,7 +441,8 @@
             /></n-form-item-gi>
           </n-grid>
           <template v-if="form.reportType === 'MANAGEMENT'">
-            <n-form-item label="日报推送时间">
+            <n-space><n-checkbox v-model:checked="form.dailyEnabled">日报</n-checkbox><n-checkbox v-model:checked="form.weeklyEnabled">周报</n-checkbox><n-checkbox v-model:checked="form.monthlyEnabled">月报</n-checkbox></n-space>
+            <n-form-item v-if="form.dailyEnabled" label="日报推送时间">
               <n-time-picker v-model:formatted-value="form.scheduleTime" value-format="HH:mm" format="HH:mm" />
             </n-form-item>
             <n-alert type="info" :bordered="false">周报每周日 12:00，月报每月 1 日 12:00，均按北京时间。</n-alert>
@@ -735,6 +736,7 @@ function openWecom(item?: V2WecomWebhookConfig) {
     reportType: item?.reportType ?? 'ALL',
     storeIds: [...(item?.storeIds ?? [])],
     enabled: item?.enabled ?? true,
+    dailyEnabled:item?.dailyEnabled??true,weeklyEnabled:item?.weeklyEnabled??true,monthlyEnabled:item?.monthlyEnabled??true,
     scheduleEnabled: item?.scheduleEnabled ?? false,
     scheduleFrequency: item?.scheduleFrequency ?? 'DAILY',
     scheduleTime: item?.scheduleTime ?? '09:00',
@@ -776,7 +778,7 @@ const weekdayOptions = [
 function scheduleText(item: V2WecomWebhookConfig) {
   if (!item.scheduleEnabled) return '未启用';
   const time = item.scheduleTime ?? '--:--';
-  if (item.reportType === 'MANAGEMENT') return `每日 ${time} · 周日 12:00 · 每月 1 日 12:00`;
+  if (item.reportType === 'MANAGEMENT') return [item.dailyEnabled&&`每日 ${time}`,item.weeklyEnabled&&"周日 12:00",item.monthlyEnabled&&"每月 1 日 12:00"].filter(Boolean).join(" · ")||"未选择报表";
   if (item.scheduleFrequency === 'WEEKLY')
     return `每周${weekdayOptions[(item.scheduleWeekday ?? 1) - 1]?.label ?? ''} ${time}`;
   if (item.scheduleFrequency === 'MONTHLY')

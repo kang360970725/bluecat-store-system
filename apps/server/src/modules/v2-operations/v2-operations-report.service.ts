@@ -463,7 +463,8 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     period: Period,
     resync: boolean,
     generatedBy: string | null,
-    attempt: number
+    attempt: number,
+    previewOnly = false
   ) {
     const store = await this.store(storeId);
     if (!store.dataSource?.externalStoreId)
@@ -531,6 +532,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
       generatedAt: generatedAt.toISOString(),
       machineCount: current.machineCount
     };
+    if (previewOnly) return payload;
     const sourceSummary = {
       otaFilter: rawCurrent.ota.byProduct && rawPrevious.ota.byProduct ? {
         ruleVersion: 'store-brush-v1', signature: policy.signature, attribution: memberProducts.attribution,
@@ -867,6 +869,40 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     }
   }
 
+  async previewDelivery(storeId: string, type: 'DAY' | 'WEEK' | 'MONTH', value: string | undefined, user: CurrentUser) {
+    const store = await this.prisma.v2Store.findFirst({
+      where: { id: storeId, deletedAt: null, status: { notIn: ['CLOSED', 'PREPARING'] } },
+      select: { id: true }
+    });
+    if (!store) throw new BadRequestException('当前门店不可推送');
+    if (value !== undefined) {
+      const date = type === 'MONTH' ? value + '-01' : value;
+      const parsed = this.date(date);
+      if (!Number.isFinite(+parsed) || parsed.toISOString().slice(0, 10) !== date)
+        throw new BadRequestException('请选择有效的报表周期');
+    }
+    if (type === 'DAY') {
+      const report = await this.daily(storeId, value, user);
+      return this.operations.previewManagement(storeId, user.id, type, report.date, report);
+    }
+    const period = type === 'WEEK' ? this.weekPeriod(value) : this.monthPeriod(value);
+    this.assertCompleted(period);
+    const report = await this.prisma.v2OperationsReport.findUnique({
+      where: { storeId_reportType_periodKey: { storeId, reportType: type, periodKey: period.key } }
+    });
+    const payload =
+      report && report.status !== 'FAILED'
+        ? await this.visibleReport(storeId, period, report)
+        : await this.generateOnce(storeId, period, false, user.id, 1, true);
+    return this.operations.previewManagement(
+      storeId,
+      user.id,
+      type,
+      period.key,
+      payload as unknown as ManagementReport
+    );
+  }
+
   private async runScheduler() {
     if (this.schedulerRunning) return;
     const now = new Date();
@@ -887,6 +923,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     this.schedulerRunning = true;
     try {
       await this.scheduleDaily(time);
+      await this.operations.retryManagement();
       if (!periods.length || (!generationDue && !deliveryDue)) return;
       const stores = await this.prisma.v2Store.findMany({
         where: {
@@ -949,8 +986,10 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     const configs = await this.prisma.v2WecomWebhookConfig.findMany({
       where: {
         reportType: 'MANAGEMENT', deletedAt: null, enabled: true, scheduleEnabled: true,
+        [type==='DAY'?'dailyEnabled':type==='WEEK'?'weeklyEnabled':'monthlyEnabled']:true,
         ...(time && { scheduleTime: { lte: time } }),
-        pushLogs: { none: { reportType: type, reportMonth: periodKey } }
+        pushLogs: { none: { reportType: type, reportMonth: periodKey,
+          OR: [{requestedBy: null}, {status: {in:['PROCESSING','SUCCESS']}}] } }
       },
       select: { id: true, storeIds: true }
     });

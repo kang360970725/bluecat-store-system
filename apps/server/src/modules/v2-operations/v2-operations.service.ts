@@ -166,9 +166,9 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
     return this.prisma.v2ShiftTemplate.create({ data: dto });
   }
 
-  listWecomWebhooks() {
+  listWecomWebhooks(storeId?:string) {
     return this.prisma.v2WecomWebhookConfig.findMany({
-      where: { deletedAt: null },
+      where: { deletedAt: null, ...(storeId&&{id:'management-'+storeId,reportType:'MANAGEMENT'}) },
       select: {
         id: true,
         name: true,
@@ -179,6 +179,7 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
         lastTestedAt: true,
         lastTestStatus: true,
         lastTestMessage: true,
+        dailyEnabled:true,weeklyEnabled:true,monthlyEnabled:true,
         scheduleEnabled: true,
         scheduleFrequency: true,
         scheduleTime: true,
@@ -193,13 +194,13 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
           select: {
             id: true,
             status: true,
-            reportMonth: true,
+            reportType:true,attempts:true,retryAt:true,requestedBy:true,reportMonth: true,
             errorMessage: true,
             createdAt: true,
             sentAt: true
           },
           orderBy: { createdAt: 'desc' },
-          take: 5
+          take: storeId?30:5
         }
       },
       orderBy: { createdAt: 'asc' }
@@ -263,6 +264,7 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
       reportType: dto.reportType,
       storeIds,
       enabled: dto.enabled ?? true,
+      ...(management && {dailyEnabled:dto.dailyEnabled??existing?.dailyEnabled??true,weeklyEnabled:dto.weeklyEnabled??existing?.weeklyEnabled??true,monthlyEnabled:dto.monthlyEnabled??existing?.monthlyEnabled??true}),
       scheduleEnabled: dto.scheduleEnabled ?? false,
       scheduleFrequency: management ? null : dto.scheduleEnabled ? dto.scheduleFrequency : null,
       scheduleTime: management ? dto.scheduleTime ?? '10:00' : dto.scheduleEnabled ? dto.scheduleTime : null,
@@ -526,47 +528,227 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  sendManagementReport(storeId: string, type: 'WEEK' | 'MONTH', periodKey: string, snapshot: ManagementReport) {
-    return this.sendManagementSnapshot(storeId, type, periodKey, snapshot, () => managementReportSvg(type, snapshot));
+  private readonly previews = new Map<
+    string,
+    {
+      storeId: string;
+      userId: string;
+      expires: number;
+      version?: number;
+      type: 'DAY' | 'WEEK' | 'MONTH';
+      period: string;
+      snapshot: DailyReport | ManagementReport;
+      png: Buffer;
+    }
+  >();
+
+  private renderManagement(type: 'DAY' | 'WEEK' | 'MONTH', snapshot: DailyReport | ManagementReport) {
+    const svg =
+      type === 'DAY'
+        ? dailyReportSvg(snapshot as DailyReport)
+        : managementReportSvg(type, snapshot as ManagementReport);
+    return sharp(Buffer.from(svg)).png({ compressionLevel: 9, palette: true }).toBuffer();
   }
 
+  async previewManagement(
+    storeId: string,
+    userId: string,
+    type: 'DAY' | 'WEEK' | 'MONTH',
+    period: string,
+    snapshot: DailyReport | ManagementReport
+  ) {
+    const config = await this.prisma.v2WecomWebhookConfig.findFirst({
+      where: { id: 'management-' + storeId, deletedAt: null, reportType: 'MANAGEMENT' },
+      select: { updatedAt: true, enabled: true, name: true, webhookMasked: true }
+    });
+    const png = await this.renderManagement(type, snapshot);
+    if (png.length > 2097152) throw new BadRequestException('报表图片超过企微 2MB 限制');
+    const token = randomBytes(24).toString('hex');
+    for (const [id, row] of this.previews)
+      if (row.expires < Date.now() || this.previews.size >= 24) this.previews.delete(id);
+    this.previews.set(token, {
+      storeId,
+      userId,
+      expires: Date.now() + 300000,
+      version: config?.updatedAt.getTime(),
+      type,
+      period,
+      snapshot,
+      png
+    });
+    return {
+      token,
+      period,
+      image: 'data:image/png;base64,' + png.toString('base64'),
+      destination: config?.enabled ? config.name + ' · ' + config.webhookMasked : null
+    };
+  }
+
+  async confirmManagement(storeId: string, userId: string, token: string) {
+    const item = this.previews.get(token);
+    if (!item || item.userId !== userId || item.storeId !== storeId || item.expires < Date.now())
+      throw new ConflictException('预览过期或已提交，请核对发送记录后重新预览');
+    this.previews.delete(token);
+    const store = await this.prisma.v2Store.findFirst({
+      where: { id: storeId, deletedAt: null, status: { notIn: ['CLOSED', 'PREPARING'] } },
+      select: { id: true }
+    });
+    if (!store) throw new BadRequestException('当前门店不可推送');
+    return this.sendManagementSnapshot(storeId, item.type, item.period, item.snapshot, {
+      token,
+      userId,
+      version: item.version,
+      png: item.png
+    });
+  }
+
+  sendManagementReport(storeId: string, type: 'WEEK' | 'MONTH', periodKey: string, snapshot: ManagementReport) {
+    return this.sendManagementSnapshot(storeId, type, periodKey, snapshot);
+  }
   sendDailyManagementReport(storeId: string, snapshot: DailyReport) {
-    return this.sendManagementSnapshot(storeId, 'DAY', snapshot.date, snapshot, () => dailyReportSvg(snapshot));
+    return this.sendManagementSnapshot(storeId, 'DAY', snapshot.date, snapshot);
   }
 
   private async sendManagementSnapshot(
-    storeId: string, type: 'DAY' | 'WEEK' | 'MONTH', periodKey: string,
-    snapshot: DailyReport | ManagementReport, render: () => string
+    storeId: string,
+    type: 'DAY' | 'WEEK' | 'MONTH',
+    periodKey: string,
+    snapshot: DailyReport | ManagementReport,
+    manual?: { token: string; userId: string; version?: number; png: Buffer }
   ) {
-    const configId = `management-${storeId}`;
+    const configId = 'management-' + storeId;
+    const flag = type === 'DAY' ? 'dailyEnabled' : type === 'WEEK' ? 'weeklyEnabled' : 'monthlyEnabled';
     const config = await this.prisma.v2WecomWebhookConfig.findFirst({
-      where: { id: configId, reportType: 'MANAGEMENT', deletedAt: null, enabled: true, scheduleEnabled: true },
-      select: { webhookEncrypted: true }
+      where: {
+        id: configId,
+        reportType: 'MANAGEMENT',
+        deletedAt: null,
+        enabled: true,
+        ...(!manual && { scheduleEnabled: true, [flag]: true })
+      },
+      select: { webhookEncrypted: true, updatedAt: true }
     });
+    if (manual && (!config || config.updatedAt.getTime() !== manual.version))
+      throw new ConflictException('请先启用管理群并重新预览');
     if (!config) return;
-    const id = createHash('sha256').update(JSON.stringify([configId, type, periodKey])).digest('hex');
+    const id = createHash('sha256')
+      .update(JSON.stringify(manual ? [configId, type, periodKey, manual.token] : [configId, type, periodKey]))
+      .digest('hex');
     const claimed = await this.prisma.v2WecomPushLog.createMany({
-      data: [{
-        id, configId, reportType: type, reportMonth: periodKey, storeIds: [storeId],
-        snapshot: JSON.parse(JSON.stringify(snapshot)), status: 'PROCESSING'
-      }],
+      data: [
+        {
+          id,
+          configId,
+          reportType: type,
+          reportMonth: periodKey,
+          storeIds: [storeId],
+          snapshot: JSON.parse(JSON.stringify(snapshot)),
+          requestedBy: manual?.userId,
+          status: 'PROCESSING'
+        }
+      ],
       skipDuplicates: true
     });
     if (!claimed.count) return;
+    await this.dispatchManagement(id, config.webhookEncrypted, type, snapshot, 1, manual?.png);
+    if (manual)
+      await this.prisma.v2WecomPushLog.updateMany({
+        where: { configId, reportType: type, reportMonth: periodKey, status: 'FAILED', retryAt: { not: null } },
+        data: { retryAt: null }
+      });
+    return { sent: true };
+  }
+
+  private async dispatchManagement(
+    id: string,
+    encrypted: string,
+    type: 'DAY' | 'WEEK' | 'MONTH',
+    snapshot: DailyReport | ManagementReport,
+    attempt: number,
+    preview?: Buffer
+  ) {
+    let imageMd5: string;
+    let png: Buffer;
     try {
-      const png = await sharp(Buffer.from(render()))
-        .png({ compressionLevel: 9, palette: true })
-        .toBuffer();
-      const imageMd5 = await this.sendWecomImage(config.webhookEncrypted, png);
-      await this.prisma.v2WecomPushLog.update({
-        where: { id }, data: { status: 'SUCCESS', imageBytes: png.length, imageMd5, sentAt: new Date() }
-      });
+      png = preview ?? (await this.renderManagement(type, snapshot));
+      imageMd5 = await this.sendWecomImage(encrypted, png);
     } catch (error) {
-      const detail = error instanceof Error ? error.message : '未知错误';
+      const detail =
+        error instanceof Error && /^企微返回错误（HTTP \d+，代码 (\d+|未知)）$/.test(error.message)
+          ? error.message
+          : '企微发送失败，请检查机器人地址、网络及图片大小';
+      const retryAt = !preview && attempt < 3 ? new Date(Date.now() + (attempt === 1 ? 5 : 15) * 60000) : null;
       await this.prisma.v2WecomPushLog.update({
-        where: { id }, data: { status: 'FAILED', errorMessage: detail }
+        where: { id },
+        data: { status: 'FAILED', errorMessage: detail, retryAt }
       });
-      throw error;
+      throw new BadRequestException(detail);
+    }
+    await this.prisma.v2WecomPushLog.update({
+      where: { id },
+      data: {
+        status: 'SUCCESS',
+        imageBytes: png.length,
+        imageMd5,
+        sentAt: new Date(),
+        errorMessage: null,
+        retryAt: null
+      }
+    });
+  }
+
+  async retryManagement() {
+    const logs = await this.prisma.v2WecomPushLog.findMany({
+      where: {
+        status: 'FAILED',
+        requestedBy: null,
+        retryAt: { lte: new Date() },
+        attempts: { lt: 3 },
+        config: { reportType: 'MANAGEMENT' }
+      },
+      include: { config: true },
+      orderBy: { retryAt: 'asc' },
+      take: 20
+    });
+    for (const log of logs) {
+      const { config, reportType: type } = log;
+      const where = { id: log.id, status: 'FAILED', retryAt: log.retryAt, attempts: log.attempts };
+      const storeId = Array.isArray(log.storeIds) ? log.storeIds[0] : null;
+      if (
+        !config.enabled ||
+        config.deletedAt ||
+        !config.scheduleEnabled ||
+        config.updatedAt > log.createdAt ||
+        !(type === 'DAY'
+          ? config.dailyEnabled
+          : type === 'WEEK'
+            ? config.weeklyEnabled
+            : type === 'MONTH' && config.monthlyEnabled) ||
+        typeof storeId !== 'string' ||
+        config.id !== 'management-' + storeId ||
+        !(await this.prisma.v2Store.count({
+          where: { id: storeId, deletedAt: null, status: { notIn: ['PREPARING', 'CLOSED'] } }
+        }))
+      ) {
+        await this.prisma.v2WecomPushLog.updateMany({ where, data: { retryAt: null } });
+        continue;
+      }
+      const claim = await this.prisma.v2WecomPushLog.updateMany({
+        where,
+        data: { status: 'PROCESSING', attempts: { increment: 1 }, retryAt: null }
+      });
+      if (!claim.count) continue;
+      try {
+        await this.dispatchManagement(
+          log.id,
+          config.webhookEncrypted,
+          type as 'DAY' | 'WEEK' | 'MONTH',
+          log.snapshot as unknown as ManagementReport,
+          log.attempts + 1
+        );
+      } catch {
+        this.logger.warn('管理群报表重试失败 ' + log.id);
+      }
     }
   }
 
