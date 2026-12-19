@@ -12,6 +12,8 @@ export type StoreMachineArea = {
   areaId: string;
   name: string;
   machines: string[];
+  isRoom?: boolean | null;
+  roomRates?: StoreMachineRate[] | null;
   rates: StoreMachineRate[] | null;
   ratesCapturedAt: string | null;
 };

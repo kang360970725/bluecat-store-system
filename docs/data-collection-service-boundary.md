@@ -125,3 +125,5 @@ Bridge v1 report-source 增加 ota.byProduct。每项含 platform、externalProd
 2026-12-19 交班商品查询可附带 refunds 数组，按原单、退单及商品明细识别重叠快照，使用成功时间归班。退款证据来自 DATAN Bridge v1，缺失时沿用原核对规则。
 
 2026-12-19 交班商品晨间快照携带 externalCategoryId。日报按同店当月销售过滤分类处理，旧快照允许按同店名称和一致过滤状态识别。
+
+2026-12-19 机位布局 v1 的区域新增可空 isRoom 与 roomRates。仅明确标记为包间才消费整间日历，rates 仍为单机日历。

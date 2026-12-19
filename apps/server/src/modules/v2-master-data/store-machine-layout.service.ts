@@ -56,6 +56,8 @@ export function machineLayoutSnapshot(body: Record<string, unknown>, externalSto
     areas: areas.map((area) => ({
       areaId: area.areaId, name: area.name,
       machines: [...new Set(area.machines.map(machineKey))].sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true })),
+      isRoom: typeof area.isRoom === 'boolean' ? area.isRoom : null,
+      roomRates: area.isRoom === true && Array.isArray(area.roomRates) && area.roomRates.every(validRate) ? area.roomRates : null,
       rates: Array.isArray(area.rates) && area.rates.every(validRate) ? area.rates : null,
       ratesCapturedAt: typeof area.ratesCapturedAt === 'string' && Number.isFinite(Date.parse(area.ratesCapturedAt)) ? area.ratesCapturedAt : null
     }))
