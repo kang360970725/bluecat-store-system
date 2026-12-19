@@ -118,7 +118,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { toPng } from 'html-to-image';
 import { NDatePicker, useMessage } from 'naive-ui';
 import { NSelect } from '@/components/Select';
@@ -224,7 +224,29 @@ function percentText(value: number | null) { return value == null ? '—' : `${m
 function changeText(value: number | null) { return value == null ? '—' : `${value > 0 ? '+' : ''}${money(value * 100)}%`; }
 function changeClass(value: number | null) { return value == null ? '' : value > 0 ? 'positive' : value < 0 ? 'negative' : ''; }
 watch([storeId, month, weekDate, dayDate, dailyBasis, periodType], loadReport);
-onMounted(async () => { await loadStores(); await loadReport(); });
+let morningTimer: ReturnType<typeof setInterval> | undefined;
+async function refreshPendingDaily() {
+  const store = storeId.value;
+  const now = new Date(Date.now() + 8 * 3600000);
+  if (!store || document.hidden || loading.value || exporting.value ||
+      periodType.value !== 'DAY' || dailyBasis.value !== 'HANDOVER' ||
+      now.getUTCHours() < 6 || now.getUTCHours() >= 12 ||
+      dayDate.value !== new Date(+now - 86400000).toISOString().slice(0, 10) ||
+      !dailyReport.value?.shifts.some(row => !row.handedOverAt || row.amounts[2] == null || row.amounts[3] == null)) return;
+  const request = ++reportRequest;
+  try {
+    const result = await getV2OperationsDailyReport(store, dayDate.value, 'HANDOVER');
+    if (request === reportRequest && !exporting.value) dailyReport.value = result;
+  } catch {
+    // Keep the last readable snapshot until the next check.
+  }
+}
+onMounted(async () => {
+  morningTimer = setInterval(refreshPendingDaily, 120_000);
+  await loadStores();
+  await loadReport();
+});
+onUnmounted(() => { clearInterval(morningTimer); reportRequest++; });
 </script>
 
 <style scoped>

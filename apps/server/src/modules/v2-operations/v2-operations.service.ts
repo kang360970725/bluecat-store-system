@@ -1,3 +1,5 @@
+import { dailyReportShiftFacts, type DailyProductSale } from './daily-report-facts';
+import { handoverAttempt } from './handover-products';
 import {
   BadRequestException,
   ConflictException,
@@ -3933,7 +3935,7 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
     externalStoreId = '',
     operatorId = 'system:v2-snapshot-sync'
   ) {
-    if (!CAPTURE_MODULES.has(module))
+    if (module !== 'handover_products' && !CAPTURE_MODULES.has(module))
       throw new BadRequestException(`不支持的采集模块：${module}`);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(businessDate))
       throw new BadRequestException('采集日期格式无效');
@@ -3948,6 +3950,7 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
         'Idempotency-Key': idempotencyKey,
         'X-Operator-Id': operatorId
       },
+      ...(module === 'handover_products' ? { signal: AbortSignal.timeout(60_000) } : {}),
       body: JSON.stringify({ module, businessDate, externalStoreId })
     })) as { ok?: boolean; errorReason?: string; status?: string };
     if (!result.ok) {
@@ -4209,6 +4212,59 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
       `/bridge/bluecat/v1/revenue/live?date=${encodeURIComponent(reportDate)}`
     )) as { rows?: unknown[] };
     return this.ingestLiveRevenue(response.rows ?? []);
+  }
+
+  private readonly handoverAttempts = new Map<string, string>();
+
+  async captureMorningProducts(day: string, now = new Date()) {
+    const start = new Date(day + 'T06:00:00+08:00');
+    const noon = new Date(day + 'T12:00:00+08:00');
+    if (now < start || now >= noon) return;
+    const shifts = await this.prisma.v2ShiftRevenueSnapshot.findMany({
+      where: {
+        handedOverAt: { gte: start, lt: noon },
+        storeShift: { name: { in: ['晚班', '夜班', '白班'] } },
+        store: { deletedAt: null, status: { notIn: ['CLOSED', 'PREPARING'] }, dataSource: { isNot: null } }
+      },
+      select: {
+        externalStoreId: true, handedOverAt: true, shiftStartedAt: true, shiftEndedAt: true,
+        productSales: true, netFeeIncome: true, rental: true, storeShift: { select: { name: true } },
+        store: { select: { dataSource: { select: { externalStoreId: true } } } }
+      },
+      orderBy: { handedOverAt: 'desc' },
+      distinct: ['storeId']
+    });
+    for (const shift of shifts) {
+      const store = shift.externalStoreId.trim().toUpperCase();
+      if (!store || store !== shift.store.dataSource?.externalStoreId.trim().toUpperCase()) continue;
+      const attempt = handoverAttempt(now, day, shift.handedOverAt);
+      if (attempt === null) continue;
+      const scope = `handover:${day}:${store}:${+shift.handedOverAt}`;
+      const key = `${scope}:${attempt}`;
+      const previous = this.handoverAttempts.get(store);
+      if (previous === key || previous === scope) continue;
+      if (attempt > 0) {
+        const query = new URLSearchParams({
+          externalStoreId: store, start: shift.shiftStartedAt.toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' }),
+          end: day, handover: 'true'
+        });
+        const existing = await this.fetchCollector(`/bridge/bluecat/v1/products/sales?${query}`,
+          { signal: AbortSignal.timeout(10_000) }).catch(() => null) as
+          { rows?: DailyProductSale[]; handoverSnapshot?: { through: string } } | null;
+        const through = existing?.handoverSnapshot?.through;
+        if (through && Date.parse(through.replace(' ', 'T') + '+08:00') >= +shift.shiftEndedAt &&
+            existing?.rows && !dailyReportShiftFacts([shift], [], existing.rows).productChecks.length) {
+          this.handoverAttempts.set(store, scope);
+          continue;
+        }
+      }
+      try {
+        await this.runCollectorTask('handover_products', day, key, store);
+        this.handoverAttempts.set(store, key);
+      } catch (error) {
+        this.logger.warn(`晚班商品补采未完成 ${day} ${store} ${error instanceof Error ? error.message : 'unknown'}`);
+      }
+    }
   }
 
   async syncCollectorShifts(start: string, end: string) {
