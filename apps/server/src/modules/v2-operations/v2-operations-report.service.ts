@@ -27,7 +27,7 @@ import { validateMemberAttribution, type MemberAttribution } from './new-member-
 import { dailyIncome } from './management-report-image';
 import type { DailyReport, DailyReportBasis, ManagementReport } from './management-report-image';
 import { isReportRedemption, rankReportRedemptions } from './operations-report-rankings';
-import { dailyCalendarFacts, dailyHandoverWindow, reportShift, dailyReportShiftFacts, isCalendarSettlement, type DailyProductSale } from './daily-report-facts';
+import { dailyCalendarFacts, dailyHandoverWindow, reportShift, dailyReportShiftFacts, isCalendarSettlement, type DailyProductSale, type DailyProductRefund } from './daily-report-facts';
 import { V2UsageAnalyticsService } from './v2-usage-analytics.service';
 import { V2OperationsService } from './v2-operations.service';
 
@@ -243,7 +243,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     const calendarSettlement = settled && isCalendarSettlement(settled.sourcePayload, date, dateAfter) ? settled : null;
     const { shifts: dailyShifts, hasAmbiguousSales, productReferences, productChecks } = calendar
       ? dailyCalendarFacts(from, until, calendarSettlement, redemptions, sales?.rows ?? null)
-      : dailyReportShiftFacts(shifts, redemptions, sales?.rows ?? null);
+      : dailyReportShiftFacts(shifts, redemptions, sales?.rows ?? null, sales?.refunds);
     const time = (stamp: Date) => stamp.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false });
     const report: DailyReport = {
       store: this.storeView(store), date, basis, periodStart: from.toISOString(), periodEnd: until.toISOString(), shifts: dailyShifts,
@@ -292,7 +292,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     return {
       report,
       sourceSummary: {
-        ruleVersion: 'daily-v6',
+        ruleVersion: 'daily-v7',
         productChecks, handoverSnapshot: sales?.handoverSnapshot ?? null,
         brushSignature: policy.signature,
         basis,
@@ -317,6 +317,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     const body = await this.readReportBridge<{
       contractVersion: string;
       rows: DailyProductSale[];
+      refunds?: DailyProductRefund[];
       handoverSnapshot?: { through: string; sourceHash: string; ruleVersion: string };
       warnings?: string[];
     }>(`products/sales?${query}`);

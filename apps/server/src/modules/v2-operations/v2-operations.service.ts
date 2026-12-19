@@ -1,4 +1,4 @@
-import { dailyReportShiftFacts, type DailyProductSale } from './daily-report-facts';
+import { dailyReportShiftFacts, type DailyProductSale, type DailyProductRefund } from './daily-report-facts';
 import { handoverAttempt } from './handover-products';
 import {
   BadRequestException,
@@ -4432,10 +4432,10 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
         });
         const existing = await this.fetchCollector(`/bridge/bluecat/v1/products/sales?${query}`,
           { signal: AbortSignal.timeout(10_000) }).catch(() => null) as
-          { rows?: DailyProductSale[]; handoverSnapshot?: { through: string } } | null;
+          { rows?: DailyProductSale[]; refunds?: DailyProductRefund[]; handoverSnapshot?: { through: string } } | null;
         const through = existing?.handoverSnapshot?.through;
         if (through && Date.parse(through.replace(' ', 'T') + '+08:00') >= +shift.shiftEndedAt &&
-            existing?.rows && !dailyReportShiftFacts([shift], [], existing.rows).productChecks.length) {
+            existing?.rows && !dailyReportShiftFacts([shift], [], existing.rows, existing.refunds).productChecks.length) {
           this.handoverAttempts.set(store, scope);
           continue;
         }

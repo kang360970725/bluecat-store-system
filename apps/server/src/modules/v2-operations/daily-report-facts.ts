@@ -21,6 +21,23 @@ export type DailyProductSale = {
   capturedAt?: string;
   orderStatus?: string | null;
   isAllRefund?: boolean;
+  orderId?: string | null;
+  productName?: string | null;
+};
+
+export type DailyProductRefund = {
+  sourceRecordId: string;
+  refundId: string;
+  orderId: string;
+  productName: string;
+  categoryName: string;
+  paidAt: string;
+  initiatedAt: string;
+  refundedAt: string;
+  capturedAt: string;
+  status: string;
+  amount: string;
+  sourceHash: string;
 };
 
 const shiftNames = [['白班'], ['夜班', '晚班']];
@@ -32,7 +49,7 @@ function sourceTime(text: string | null | undefined) {
   return Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized) ? normalized : normalized + '+08:00');
 }
 
-function latestProductSales(rows: DailyProductSale[]) {
+function latestProductSales(rows: DailyProductSale[], refunds: DailyProductRefund[]) {
   const versions = new Map<string, DailyProductSale>();
   const unkeyed: DailyProductSale[] = [];
   for (const row of rows) {
@@ -44,13 +61,44 @@ function latestProductSales(rows: DailyProductSale[]) {
     if (!previous || (sourceTime(row.capturedAt) || 0) >= (sourceTime(previous.capturedAt) || 0))
       versions.set(row.sourceRecordId, row);
   }
-  return [...versions.values(), ...unkeyed].filter((row) => {
+  const completed = [...versions.values(), ...unkeyed].filter((row) => {
     const status = row.orderStatus?.trim().toUpperCase();
-    return !row.isAllRefund && (!status || ['2', 'COMPLETED', 'FINISHED'].includes(status));
+    return !status || ['2', 'COMPLETED', 'FINISHED'].includes(status);
   });
+  const events = completed.filter(row => !row.isAllRefund);
+  // Overlapping collection windows can repeat a refund or advance its status.
+  const latest = new Map<string, DailyProductRefund>();
+  for (const refund of refunds) {
+    if (!refund.sourceRecordId || !refund.refundId || !refund.orderId || !refund.productName) continue;
+    const key = JSON.stringify([refund.orderId, refund.refundId, refund.sourceRecordId, refund.productName]);
+    const previous = latest.get(key);
+    if (!previous || sourceTime(refund.capturedAt) > sourceTime(previous.capturedAt)) latest.set(key, refund);
+  }
+  const bySale = new Map<DailyProductSale, DailyProductRefund[]>();
+  for (const refund of latest.values()) {
+    if (refund.status !== '3' || !/^\d+(?:\.\d{1,2})?$/.test(refund.amount) || Number(refund.amount) <= 0 ||
+        !(sourceTime(refund.paidAt) <= sourceTime(refund.initiatedAt) &&
+          sourceTime(refund.initiatedAt) <= sourceTime(refund.refundedAt))) continue;
+    const matches = completed.filter(row => row.orderId === refund.orderId && row.productName === refund.productName &&
+      row.categoryName === refund.categoryName && sourceTime(row.occurredAt) === sourceTime(refund.paidAt));
+    if (matches.length !== 1 || !matches[0].isAllRefund) continue;
+    const sale = matches[0];
+    bySale.set(sale, [...(bySale.get(sale) ?? []), refund]);
+  }
+  for (const [sale, payments] of bySale) {
+    // Only reverse the old full-refund exclusion with complete cent-level evidence.
+    const cents = payments.reduce((sum, row) => sum + Math.round(Number(row.amount) * 100), 0);
+    if (cents !== Math.round(sale.amount * 100)) continue;
+    events.push(sale);
+    for (const refund of payments) events.push({
+      occurredAt: refund.refundedAt, categoryName: sale.categoryName, amount: -Number(refund.amount),
+      sourceRecordId: 'refund:' + refund.refundId + ':' + refund.sourceRecordId, sourceHash: refund.sourceHash
+    });
+  }
+  return events;
 }
 
-export function dailyReportShiftFacts(shifts: Shift[], redemptions: Redemption[], sales: DailyProductSale[] | null) {
+export function dailyReportShiftFacts(shifts: Shift[], redemptions: Redemption[], sales: DailyProductSale[] | null, refunds: DailyProductRefund[] = []) {
   const groups = shiftNames.map((names) => shifts.filter((shift) => names.includes(shift.storeShift?.name ?? '')));
   const assignedSales: DailyProductSale[][] = [[], []];
   const assignedRedemptions: Redemption[][] = [[], []];
@@ -63,7 +111,7 @@ export function dailyReportShiftFacts(shifts: Shift[], redemptions: Redemption[]
     if (matches.length === 1) buckets[matches[0]].push(record);
     if (matches.length > 1) matches.forEach((index) => { ambiguous[index] = true; });
   }
-  for (const row of latestProductSales(sales ?? [])) assign(row, sourceTime(row.occurredAt), assignedSales, ambiguousProducts);
+  for (const row of latestProductSales(sales ?? [], refunds)) assign(row, sourceTime(row.occurredAt), assignedSales, ambiguousProducts);
   for (const row of redemptions.filter(isSourceRedemption)) assign(row, row.operatedAt.getTime(), assignedRedemptions, ambiguousRedemptions);
   const productChecks: { label: string; expected: number; actual: number | null; reason: string }[] = [];
   const facts = groups.map((matched, index) => {

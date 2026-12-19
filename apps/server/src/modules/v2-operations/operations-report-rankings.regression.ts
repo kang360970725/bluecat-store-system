@@ -414,3 +414,16 @@ assert.equal(corrected.relabeled, true);
 assert.equal(corrected.end.actual, true);
 assert.deepEqual(corrected.shifts.map(row => row.storeShift?.name), ['白班', '晚班']);
 assert.equal(reversed.storeShift.name, '白班');
+
+const refundedSale = { ...newSale, orderId: 'o1', productName: '茶', orderStatus: '2', isAllRefund: true };
+const refund = { orderId: 'o1', productName: '茶', categoryName: '饮品', sourceRecordId: 'r1', refundId: 'rf',
+  sourceHash: 'refund-hash', status: '3', amount: '20.00', paidAt: newSale.occurredAt,
+  initiatedAt: '2026-12-06 20:59:00', refundedAt: '2026-12-06 21:00:00', capturedAt: '2026-12-07 08:00:00' };
+const splitShifts = [{ ...shift, productSales: 20 }, { ...night, productSales: -20 }];
+const split = dailyReportShiftFacts(splitShifts, [], [refundedSale], [refund, refund]);
+assert.deepEqual(split.productChecks, []);
+assert.deepEqual(split.shifts.map(row => row.amounts[2]), [20, -20]);
+assert.equal(split.productReferences[1].hash, refund.sourceHash);
+for (const invalid of [{ status: '1' }, { orderId: 'wrong' }, { amount: '19' }, { refundedAt: '' }])
+  assert.equal(dailyReportShiftFacts(splitShifts, [], [refundedSale], [{ ...refund, ...invalid }]).productChecks.length, 2);
+assert.equal(dailyReportShiftFacts(splitShifts, [], [refundedSale, { ...refundedSale, sourceRecordId: 'other' }], [refund]).productChecks.length, 2);
