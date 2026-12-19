@@ -3,7 +3,9 @@
     <div class="schedule-toolbar">
       <div>
         <strong>门店排班</strong>
-        <span>按员工设置循环，按岗位查看当班人员。创建新月份时自动沿用个人规则。</span>
+        <span
+          >按员工设置循环，按岗位查看当班人员。创建新月份时自动沿用个人规则。</span
+        >
       </div>
       <n-space>
         <n-date-picker
@@ -24,23 +26,34 @@
     </n-alert>
     <n-spin :show="loading">
       <div v-if="periods.length" class="period-grid">
-        <button
-          v-for="period in periods"
-          :key="period.id"
-          type="button"
-          class="period-card"
-          @click="router.push(`/v2/schedules/${period.id}`)"
-        >
-          <span class="period-status" :class="period.status.toLowerCase()">
-            {{ statusText[period.status] }}
-          </span>
-          <strong
-            >{{ shortDate(period.startsOn) }} 至
-            {{ shortDate(period.endsOn) }}</strong
+        <article v-for="period in periods" :key="period.id" class="period-card">
+          <button
+            type="button"
+            class="open-period"
+            @click="router.push(`/v2/schedules/${period.id}`)"
           >
-          <small>{{ period._count.assignments }} 条排班记录</small>
-          <b>进入排班 →</b>
-        </button>
+            <span class="period-status" :class="period.status.toLowerCase()">
+              {{ statusText[period.status] }}
+            </span>
+            <strong
+              >{{ shortDate(period.startsOn) }} 至
+              {{ shortDate(period.endsOn) }}</strong
+            >
+            <small>{{ period._count.assignments }} 条排班记录</small>
+            <b>进入排班 →</b>
+          </button>
+          <n-button
+            secondary
+            type="primary"
+            @click="
+              router.push({
+                path: `/v2/schedules/${period.id}`,
+                query: { positionMonth: month }
+              })
+            "
+            >岗位月表</n-button
+          >
+        </article>
       </div>
       <n-empty v-else description="所选月份还没有排班周期" />
     </n-spin>
@@ -154,6 +167,14 @@ onMounted(() => void load());
   color: inherit;
   text-align: left;
   cursor: pointer;
+}
+.open-period {
+  display: grid;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  padding: 0;
+  color: inherit;
 }
 .period-card:hover {
   border-color: #7da8e5;
