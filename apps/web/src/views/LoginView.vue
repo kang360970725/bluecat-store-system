@@ -52,6 +52,10 @@
             登录
           </n-button>
         </n-form>
+        <details class="login-meta">
+          <summary>忘记密码？</summary>
+          请联系系统管理员核对登录账号并重置密码。使用临时密码登录后，按提示设置新密码。
+        </details>
 
         <div class="login-footer">
           <div class="footer-status">
@@ -299,12 +303,17 @@ async function submit() {
 }
 
 .login-meta {
-  margin-top: 18px;
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  color: #64748b;
-  font-size: 12px;
+  margin-top: 8px;
+  color: #475569;
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.login-meta summary {
+  width: fit-content;
+  cursor: pointer;
+  line-height: 44px;
+  color: var(--bc-primary);
 }
 
 .login-footer {
@@ -393,10 +402,6 @@ async function submit() {
     margin-bottom: 14px;
   }
 
-  .login-meta {
-    margin-top: 14px;
-  }
-
   .login-footer {
     margin-top: auto;
     padding-top: 20px;
@@ -440,11 +445,6 @@ async function submit() {
   .panel-heading p {
     margin-top: 6px;
     font-size: 13px;
-  }
-
-  .login-meta {
-    flex-direction: column;
-    gap: 6px;
   }
 
   .login-footer {
