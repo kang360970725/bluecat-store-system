@@ -201,7 +201,10 @@
                   labels[a.status]
                 }}</span>
               </span>
-              <span class="phone">{{ a.username }}</span>
+              <span class="phone"
+                >{{ a.username
+                }}{{ a.mustChangePassword ? ' · 下次登录需改密' : '' }}</span
+              >
               <span class="assignment">{{ summary(a) }}</span>
             </span>
             <svg class="glyph arrow" viewBox="0 0 24 24" aria-hidden="true">
@@ -254,6 +257,7 @@
                 >绑定岗位</n-button
               >
               <n-button @click="edit('profile', a)">编辑</n-button>
+              <n-button @click="edit('reset', a)">重置密码</n-button>
               <n-button
                 :type="a.status === 'ACTIVE' ? 'error' : 'primary'"
                 text
@@ -347,6 +351,7 @@
             >绑定岗位</n-button
           >
           <n-button @click="edit('profile', selected)">编辑账号</n-button>
+          <n-button @click="edit('reset', selected)">重置密码</n-button>
           <n-button
             quaternary
             :type="selected.status === 'ACTIVE' ? 'error' : 'primary'"
@@ -451,17 +456,51 @@
               :maxlength="11"
               placeholder="11 位手机号"
           /></n-form-item>
-          <n-form-item
-            :label="mode === 'create' ? '初始密码' : '重置密码（留空不修改）'"
+          <p v-if="mode === 'profile'" class="hint">
+            修改登录手机号会使已有会话失效，账号启停状态保持不变。
+          </p>
+        </template>
+        <template v-if="mode === 'reset' && selected">
+          <n-alert
+            v-if="
+              selected.status !== 'ACTIVE' ||
+              (selected.employee && selected.employee.status !== 'ACTIVE')
+            "
+            type="warning"
+            class="reset-warning"
+          >
+            {{
+              selected.status !== 'ACTIVE'
+                ? '账号已' + labels[selected.status]
+                : '关联员工不在职'
+            }}，仅重置密码无法恢复登录。
+          </n-alert>
+          <p class="hint">
+            重置后原密码和已登录的会话立即失效。请将临时密码私下交给本人，登录后须设置新密码。
+          </p>
+        </template>
+        <template v-if="mode === 'create' || mode === 'reset'">
+          <n-form-item :label="mode === 'create' ? '初始密码' : '临时密码'"
             ><n-input
               v-model:value="password"
               type="password"
               autocomplete="new-password"
-              placeholder="至少 8 位，下次登录须修改"
+              show-password-on="click"
+              :placeholder="
+                mode === 'create'
+                  ? '至少 8 位，下次登录须修改'
+                  : '至少 8 位，最多 72 字节'
+              "
           /></n-form-item>
-          <p v-if="mode === 'profile'" class="hint">
-            修改登录手机号或密码会使已有会话失效，账号启停状态保持不变。
-          </p>
+          <n-form-item v-if="mode === 'reset'" label="确认临时密码">
+            <n-input
+              v-model:value="confirmation"
+              type="password"
+              autocomplete="new-password"
+              show-password-on="click"
+              placeholder="再次输入临时密码"
+            />
+          </n-form-item>
         </template>
         <template v-if="mode === 'bindings' || mode === 'create'">
           <n-alert v-if="selected && !selected.usesStorePosts" type="warning"
@@ -513,7 +552,7 @@
           >{{
             applyAll
               ? '一键添加到全部门店'
-              : mode === 'status'
+              : mode === 'status' || mode === 'reset'
                 ? '确认' + title
                 : mode === 'bindings' && !selected?.usesStorePosts
                   ? '切换为岗位授权'
@@ -532,7 +571,7 @@
       :mask-closable="mode === 'details'"
       :close-on-esc="!saving"
       style="max-height: 92dvh; border-radius: 22px 22px 0 0; overflow: hidden"
-      @after-leave="password = ''"
+      @after-leave="clearPasswords"
     >
       <n-drawer-content
         :title="title"
@@ -560,7 +599,7 @@
       :mask-closable="false"
       :close-on-esc="!saving"
       content-style="max-height:calc(100dvh - 210px);overflow-y:auto"
-      @after-leave="password = ''"
+      @after-leave="clearPasswords"
     >
       <ReuseBody />
       <template v-if="mode !== 'details'" #footer><ReuseActions /></template>
@@ -739,7 +778,7 @@ async function load() {
   }
 }
 const mode = ref<
-  'details' | 'post' | 'create' | 'profile' | 'bindings' | 'status'
+  'details' | 'post' | 'create' | 'profile' | 'reset' | 'bindings' | 'status'
 >('create');
 const fromGroup = ref(false);
 const postScope = ref<'one' | 'all'>('one');
@@ -751,7 +790,11 @@ const selected = ref<Account>(),
   post = ref<Post>();
 const name = ref(''),
   username = ref(''),
-  password = ref('');
+  password = ref(''),
+  confirmation = ref('');
+function clearPasswords() {
+  password.value = confirmation.value = '';
+}
 const employeeId = ref<string | null>(null),
   storeId = ref<string | null>(null),
   roleId = ref<string | null>(null);
@@ -764,6 +807,7 @@ const title = computed(
       post: post.value ? '编辑岗位' : '新增岗位',
       create: '开通账号',
       profile: '编辑账号',
+      reset: '重置密码',
       bindings: '绑定岗位',
       status: enabled.value ? '启用账号' : '停用账号'
     })[mode.value]
@@ -775,7 +819,8 @@ function edit(action: typeof mode.value, account?: Account, position?: Post) {
   selected.value = account;
   post.value = position;
   postScope.value = 'one';
-  formError.value = password.value = '';
+  formError.value = '';
+  clearPasswords();
   name.value = account?.displayName ?? position?.name ?? '';
   username.value = account?.username ?? '';
   employeeId.value = null;
@@ -829,19 +874,22 @@ async function save() {
   if (mode.value === 'create' || mode.value === 'profile') {
     if (!name.value.trim() || !/^1[3-9]\d{9}$/.test(username.value))
       return (formError.value = '请输入显示名称和有效登录手机号');
-    if (
-      (mode.value === 'create' || password.value) &&
-      (password.value.length < 8 ||
-        !password.value.trim() ||
-        new TextEncoder().encode(password.value).length > 72)
-    )
-      return (formError.value = '密码至少 8 位，最多 72 字节');
     Object.assign(body, {
       displayName: name.value.trim(),
       username: username.value,
-      password: password.value || undefined,
       employeeId: employeeId.value ?? undefined
     });
+  }
+  if (mode.value === 'create' || mode.value === 'reset') {
+    if (
+      Array.from(password.value).length < 8 ||
+      !password.value.trim() ||
+      new TextEncoder().encode(password.value).length > 72
+    )
+      return (formError.value = '密码至少 8 位，最多 72 字节，不能全为空格');
+    if (mode.value === 'reset' && password.value !== confirmation.value)
+      return (formError.value = '两次输入的临时密码不一致');
+    body.password = password.value;
   }
   if (mode.value === 'create' || mode.value === 'bindings') {
     if (invalidPosts.value.length)
@@ -942,6 +990,7 @@ onMounted(load);
   overflow-wrap: anywhere;
 }
 .identity {
+  overflow-wrap: anywhere;
   font-weight: 600;
   margin-bottom: 16px;
 }
@@ -1220,8 +1269,8 @@ onMounted(load);
 .detail-actions :deep(.n-button) {
   min-height: 44px;
 }
-.detail-actions :deep(.n-button:last-child) {
-  grid-column: 1/-1;
+.reset-warning {
+  margin-bottom: 12px;
 }
 @media (max-width: 767px) {
   .accounts {

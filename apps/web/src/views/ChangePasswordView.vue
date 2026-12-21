@@ -1,8 +1,8 @@
 <template>
   <main class="password-page">
-    <n-card title="首次登录，请修改密码" class="password-card">
+    <n-card title="请设置新密码" class="password-card">
       <n-alert type="warning" :bordered="false"
-        >当前使用的是系统初始密码。设置新密码后才能进入系统。</n-alert
+        >当前密码请填写本次登录使用的初始密码或临时密码。</n-alert
       >
       <n-form label-placement="top" class="password-form">
         <n-form-item label="当前密码"
