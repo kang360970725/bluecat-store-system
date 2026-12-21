@@ -103,6 +103,7 @@ export async function personalRules(
         employeeId: id,
         employmentId: r.employmentId,
         startedOn: r.employment.startedOn,
+        cycleStartsOn: r.cycleStartsOn,
         anchorOn: r.anchorOn,
         effectiveOn: r.effectiveOn,
         cycle,
@@ -116,7 +117,11 @@ type Rule = Awaited<ReturnType<typeof personalRules>>[number];
 function rowsFor(period: Period, rule: Rule, actor: string) {
   const rows: Prisma.V2ScheduleAssignmentCreateManyInput[] = [];
   for (
-    let day = Math.max(period.startsOn.getTime(), rule.startedOn.getTime());
+    let day = Math.max(
+      period.startsOn.getTime(),
+      rule.startedOn.getTime(),
+      rule.cycleStartsOn?.getTime() ?? -Infinity
+    );
     day <= period.endsOn.getTime();
     day += DAY
   ) {
@@ -180,14 +185,25 @@ export async function savePersonalSchedule(
     throw new ConflictException('个人规则已变更，请刷新后重试');
   const problem = issue(cycle, await resources(db, period.storeId));
   if (problem) throw new BadRequestException(problem);
-  const anchorOn = new Date(
-    Math.max(period.startsOn.getTime(), job.startedOn.getTime()) -
-      dto.phase * DAY
-  );
+  // effectiveOn identifies the period revision. Only regenerate from the chosen day.
+  const first = Math.max(period.startsOn.getTime(), job.startedOn.getTime());
+  const cycleStartsOn = dto.cycleStartsOn
+    ? new Date(dto.cycleStartsOn)
+    : new Date(first);
+  if (
+    !Number.isFinite(cycleStartsOn.getTime()) ||
+    (dto.cycleStartsOn &&
+      cycleStartsOn.toISOString().slice(0, 10) !== dto.cycleStartsOn) ||
+    cycleStartsOn.getTime() < first ||
+    cycleStartsOn > period.endsOn
+  )
+    throw new BadRequestException('循环开始日期须在本期及当前任职范围内');
+  const anchorOn = new Date(cycleStartsOn.getTime() - dto.phase * DAY);
   const rule = await db.v2PersonalScheduleRule.create({
     data: {
       employmentId: job.id,
       effectiveOn: period.startsOn,
+      cycleStartsOn,
       anchorOn,
       cycle,
       createdBy: actor
@@ -212,6 +228,7 @@ export async function savePersonalSchedule(
   const existing = await db.v2ScheduleAssignment.findMany({
     where: {
       periodId: { in: drafts.map((p) => p.id) },
+      workDate: { gte: cycleStartsOn },
       employeeId: job.employeeId
     },
     select: {
@@ -226,10 +243,11 @@ export async function savePersonalSchedule(
       }
     }
   });
+  const overrides = new Set(dto.overrides?.map((d) => d.date));
   const blocked = new Set<number>();
   const remove: string[] = [];
   for (const row of existing) {
-    if (row.overtime) continue;
+    if (row.overtime || row.workDate < cycleStartsOn) continue;
     if (
       row.lockedAt ||
       row._count.attendanceCorrections ||
@@ -237,8 +255,9 @@ export async function savePersonalSchedule(
     )
       throw new BadRequestException('该员工已有锁定或考勤记录，无法重新排班');
     if (
-      !row.personalRuleId &&
-      !(dto.replaceManual && row.periodId === period.id)
+      overrides.has(row.workDate.toISOString().slice(0, 10)) ||
+      (!row.personalRuleId &&
+        !(dto.replaceManual && row.periodId === period.id))
     ) {
       blocked.add(row.workDate.getTime());
       continue;

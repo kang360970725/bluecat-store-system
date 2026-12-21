@@ -73,6 +73,17 @@
             ＋ 排班
           </button>
         </div>
+        <div v-if="group.active" class="staffing">
+          <span
+            v-for="slot in group.staffing"
+            :key="slot.kind"
+            :class="{ shortage: slot.gap }"
+          >
+            {{ slot.kind === 'day' ? '白班' : '晚班' }} {{ slot.count }} /
+            {{ slot.required }} 人
+            <b v-if="slot.gap">缺 {{ slot.gap }} 人</b>
+          </span>
+        </div>
         <div v-for="item in group.items" :key="item.id" class="shift">
           <div class="person">
             {{ item.employee.name }}<small v-if="item.overtime">加班</small>
@@ -133,7 +144,12 @@
 import { computed, ref, nextTick, watch } from 'vue';
 import { NRadioGroup, NRadioButton } from 'naive-ui';
 import PositionMonthBoard from './PositionMonthBoard.vue';
-import type { CoverageShift } from './position-month';
+import {
+  requiredStaff,
+  shiftBucket,
+  staffingGap,
+  type CoverageShift
+} from './position-month';
 import { NSelect } from '@/components/Select';
 import type { V2ScheduleDetail, V2ScheduleOptions } from '@/api/v2-operations';
 type Assignment = V2ScheduleDetail['assignments'][number];
@@ -227,7 +243,18 @@ const groups = computed(() => {
       map.set(a.position.id, { ...a.position, active: false, items: [] });
     map.get(a.position.id)!.items.push(a);
   }
-  return [...map.values()];
+  return [...map.values()].map((group) => ({
+    ...group,
+    staffing: (['day', 'night'] as const).map((kind) => {
+      const items = group.items.filter((a) => shiftBucket(a.shift) === kind);
+      return {
+        kind,
+        count: new Set(items.map((a) => a.employee.id)).size,
+        required: requiredStaff(group, kind),
+        gap: staffingGap(group, kind, items)
+      };
+    })
+  }));
 });
 const canAdjust = (item: Assignment) =>
   props.editable &&
@@ -235,6 +262,17 @@ const canAdjust = (item: Assignment) =>
   props.activeEmployees.some((e) => e.employee.id === item.employee.id);
 </script>
 <style scoped>
+.staffing {
+  display: flex;
+  gap: 6px 18px;
+  flex-wrap: wrap;
+  color: var(--bc-muted);
+  font-size: 13px;
+  margin: 3px 0 8px;
+}
+.shortage {
+  color: #98410a;
+}
 .board-mode {
   display: flex;
   gap: 12px;

@@ -1131,6 +1131,8 @@ model V2ShiftTemplate {
 }
 
 model V2StorePosition {
+  dayRequired   Int @default(1) @map("day_required") @db.UnsignedSmallInt
+  nightRequired Int @default(1) @map("night_required") @db.UnsignedSmallInt
   id          String                 @id @default(cuid())
   storeId     String                 @map("store_id")
   store       V2Store                @relation(fields: [storeId], references: [id])
@@ -1791,6 +1793,7 @@ model V2SchedulePeriod {
 
 // Immutable revisions keep the exact employee cycle used to generate each draft.
 model V2PersonalScheduleRule {
+  cycleStartsOn DateTime? @map("cycle_starts_on") @db.Date
   id           Int          @id @default(autoincrement())
   employmentId String       @map("employment_id")
   employment   V2Employment @relation(fields: [employmentId], references: [id])

@@ -65,6 +65,34 @@ async function run() {
       }
     },
     v2StorePosition: {
+      updateMany: async ({
+        where,
+        data
+      }: {
+        where: Record<string, unknown>;
+        data: Record<string, unknown>;
+      }) => {
+        assert.equal(where.storeId, 'shop');
+        assert.deepEqual(where.store, {
+          deletedAt: null,
+          status: { not: 'CLOSED' }
+        });
+        assert.equal(where.enabled, true);
+        assert.equal(where.deletedAt, null);
+        assert.deepEqual(data, {
+          dayRequired: 3,
+          nightRequired: 0,
+          updatedBy: user.id
+        });
+        return {
+          count:
+            where.id === 'floor' &&
+            where.dayRequired === 1 &&
+            where.nightRequired === 1
+              ? 1
+              : 0
+        };
+      },
       findFirst: async ({ where }: { where: Record<string, unknown> }) => {
         assert.equal(where.storeId, period.storeId);
         assert.deepEqual(where.store, {
@@ -105,6 +133,26 @@ async function run() {
     }
   } as unknown as PrismaService;
   const svc = new V2OperationsService(db, {} as ConfigService);
+  const staffing = {
+    positionId: 'floor',
+    dayRequired: 3,
+    nightRequired: 0,
+    previousDay: 1,
+    previousNight: 1
+  };
+  const saveStaffing = (positions: (typeof staffing)[], store = 'shop') =>
+    svc.saveStaffing(store, { positions }, user);
+  assert.deepEqual(await saveStaffing([staffing]), { changed: 1 });
+  await assert.rejects(saveStaffing([staffing], 'other'), /无权/);
+  await assert.rejects(saveStaffing([staffing, staffing]), /重复/);
+  await assert.rejects(
+    saveStaffing([{ ...staffing, positionId: 'inactive' }]),
+    /已变化/
+  );
+  await assert.rejects(
+    saveStaffing([{ ...staffing, previousNight: 0 }]),
+    /已变化/
+  );
   assert.equal((await svc.createAssignment(input, user)).positionId, 'floor');
   await assert.rejects(
     svc.createAssignment(input, { ...user, accessibleStoreIds: [] }),

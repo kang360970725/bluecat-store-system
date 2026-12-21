@@ -8,24 +8,27 @@
         filterable
         aria-label="筛选岗位"
       />
-      <n-checkbox v-model:checked="gapsOnly">只看有空班的日期</n-checkbox>
+      <n-checkbox v-model:checked="gapsOnly">只看缺人日期</n-checkbox>
     </div>
     <div class="coverage" aria-live="polite">
       <strong>{{ heading }}</strong>
       <span
-        >白班空缺 <b>{{ coverage.dayGaps }}</b></span
+        >白班缺 <b>{{ coverage.dayGaps }}</b> 人次</span
       >
       <span
-        >晚班空缺 <b>{{ coverage.nightGaps }}</b></span
+        >晚班缺 <b>{{ coverage.nightGaps }}</b> 人次</span
       >
     </div>
     <p class="hint">
-      白班、晚班分别统计，其他班次单列。{{
-        editable ? '点「未排」可补排，点姓名看当天。' : '点日期或姓名查看当天。'
+      按本店岗位人数核对，其他班次单列。{{
+        editable ? '点「缺人」可补排，点姓名看当天。' : '点日期或姓名查看当天。'
       }}
     </p>
     <n-empty v-if="!coverage.columns.length" description="本月暂无排班岗位" />
-    <n-empty v-else-if="!rows.length" description="当前筛选范围内没有空班" />
+    <n-empty
+      v-else-if="!rows.length"
+      description="当前范围内白晚班人数已满足"
+    />
     <div
       v-else
       ref="wrap"
@@ -47,7 +50,16 @@
                 >{{ position.name
                 }}{{ position.active ? '' : ' · 已停用' }}</strong
               >
-              <div class="labels"><span>白班</span><span>晚班</span></div>
+              <div class="labels">
+                <span v-for="kind in kinds" :key="kind"
+                  >{{ kind === 'day' ? '白班' : '晚班'
+                  }}{{
+                    position.active
+                      ? ' · ' + requiredStaff(position, kind) + '人'
+                      : ''
+                  }}</span
+                >
+              </div>
             </th>
           </tr>
         </thead>
@@ -68,7 +80,7 @@
               >
                 <b>{{ row.date.slice(8) }}日</b><span>周{{ row.weekday }}</span>
                 <small v-if="row.gaps" class="gap-count"
-                  >{{ row.gaps }} 个空班</small
+                  >缺 {{ row.gaps }} 人次</small
                 >
               </button>
               <div class="mobile-labels">
@@ -106,16 +118,21 @@
                     </span>
                   </button>
                   <button
-                    v-else-if="cell.position.active"
+                    v-if="cell.gaps[kind]"
                     class="gap"
                     :aria-label="
-                      label(row.date, cell.position.name, kind) + ' 未排'
+                      label(row.date, cell.position.name, kind) +
+                      ' 缺 ' +
+                      cell.gaps[kind] +
+                      ' 人'
                     "
                     @click="emit('open', row.date, cell.position.id, kind)"
                   >
-                    未排
+                    缺 {{ cell.gaps[kind] }} 人
                   </button>
-                  <span v-else class="inactive">—</span>
+                  <span v-else-if="!cell[kind].length" class="inactive">{{
+                    cell.position.active ? '无需排' : '—'
+                  }}</span>
                 </div>
                 <button
                   v-if="cell.other.length"
@@ -143,6 +160,7 @@ import type { V2ScheduleDetail, V2ScheduleOptions } from '@/api/v2-operations';
 import {
   buildPositionMonth,
   monthCoverage,
+  requiredStaff,
   type CoverageShift
 } from './position-month';
 type Assignment = V2ScheduleDetail['assignments'][number];
@@ -348,6 +366,7 @@ button:hover {
 }
 .slot {
   display: flex;
+  flex-direction: column;
   align-items: stretch;
   justify-content: center;
   min-width: 0;
@@ -381,6 +400,9 @@ button:hover {
   padding-left: 3px;
   color: #864414;
 }
+.slot .names + .gap {
+  min-height: 32px;
+}
 .gap {
   color: #93440d;
   background: #fff7ed;
@@ -388,7 +410,8 @@ button:hover {
 }
 .inactive {
   align-self: center;
-  color: #94a3b8;
+  color: #65758b;
+  font-size: 12px;
 }
 .other {
   grid-column: 1/-1;

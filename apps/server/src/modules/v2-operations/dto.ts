@@ -10,6 +10,7 @@ import {
   IsIn,
   IsInt,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   IsUrl,
@@ -109,7 +110,38 @@ export class ScheduleDatesDto extends ScheduleChoiceDto {
   days!: ScheduleDateDto[];
 }
 
+class PositionStaffingDto {
+  @ApiProperty() @IsString() @MaxLength(191) positionId!: string;
+  @ApiProperty() @IsInt() @Min(0) @Max(999) dayRequired!: number;
+  @ApiProperty() @IsInt() @Min(0) @Max(999) nightRequired!: number;
+  @ApiProperty() @IsInt() @Min(0) @Max(999) previousDay!: number;
+  @ApiProperty() @IsInt() @Min(0) @Max(999) previousNight!: number;
+}
+
+export class SaveStaffingDto {
+  @ApiProperty({ type: [PositionStaffingDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ValidateNested({ each: true })
+  @IsObject({ each: true })
+  @Type(() => PositionStaffingDto)
+  positions!: PositionStaffingDto[];
+}
+
 export class SavePersonalScheduleDto {
+  @ApiPropertyOptional()
+  @ValidateIf((_, value) => value !== undefined)
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  @IsDateString({ strict: true })
+  cycleStartsOn?: string;
+  @ApiPropertyOptional({ type: [ScheduleDateDto] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(31)
+  @ValidateNested({ each: true })
+  @Type(() => ScheduleDateDto)
+  overrides?: ScheduleDateDto[];
+
   @ApiProperty() @IsString() employmentId!: string;
   @ApiProperty() @IsInt() @Min(0) @Max(30) phase!: number;
   @ApiProperty() @IsInt() @Min(0) expectedRuleId!: number;

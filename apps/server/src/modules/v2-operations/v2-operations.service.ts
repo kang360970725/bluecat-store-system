@@ -44,6 +44,7 @@ import {
   CreateV2ScorePlanDto,
   CreateV2ShiftTemplateDto,
   ApplyV2ScheduleCycleDto,
+  SaveStaffingDto,
   SavePersonalScheduleDto,
   ScheduleDatesDto,
   GenerateV2TargetAllocationsDto,
@@ -3032,6 +3033,14 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
       if (!period || period.status !== 'DRAFT')
         throw new BadRequestException('仅可配置草稿排班');
       this.assertScheduleStore(user, period.storeId);
+      if (dto.overrides?.length) {
+        const job = await tx.v2Employment.findFirst({
+          where: { id: dto.employmentId, storeId: period.storeId, deletedAt: null, endedOn: null },
+          select: { employeeId: true }
+        });
+        if (!job) throw new BadRequestException('当前任职无效，请刷新后重试');
+        await this.saveDatesInStore(tx, id, { employeeId: job.employeeId, days: dto.overrides }, user);
+      }
       return savePersonalSchedule(tx, period, dto, user.id);
     });
   }
@@ -3055,7 +3064,46 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
     });
     if (!period) throw new NotFoundException('排班周期不存在');
     this.assertScheduleStore(user, period.storeId);
-    return { ...period, personalRules: await personalRules(this.prisma, period) };
+    // A transfer between positions can end one employment and start another in the same store.
+    const [rules, previousEmployments] = await Promise.all([
+      personalRules(this.prisma, period),
+      this.prisma.v2Employment.findMany({
+        where: {
+          storeId: period.storeId,
+          deletedAt: null,
+          startedOn: { lte: period.endsOn },
+          endedOn: { gte: period.startsOn },
+          employee: {
+            status: 'ACTIVE', deletedAt: null,
+            employments: { some: { storeId: period.storeId, endedOn: null, deletedAt: null } }
+          }
+        },
+        select: { employeeId: true, startedOn: true, endedOn: true }
+      })
+    ]);
+    return { ...period, personalRules: rules, previousEmployments };
+  }
+
+  async saveStaffing(storeId: string, dto: SaveStaffingDto, user: CurrentUser) {
+    this.assertScheduleStore(user, storeId);
+    const ids = new Set(dto.positions.map((p) => p.positionId));
+    if (!ids.size || ids.size !== dto.positions.length)
+      throw new BadRequestException('请选择有效且不重复的岗位');
+    return this.writeSchedule(async (tx) => {
+      for (const p of dto.positions) {
+        const result = await tx.v2StorePosition.updateMany({
+          where: {
+            id: p.positionId, storeId, enabled: true, deletedAt: null,
+            store: { deletedAt: null, status: { not: 'CLOSED' } },
+            dayRequired: p.previousDay, nightRequired: p.previousNight
+          },
+          data: { dayRequired: p.dayRequired, nightRequired: p.nightRequired, updatedBy: user.id }
+        });
+        if (result.count !== 1)
+          throw new ConflictException('岗位或需求人数已变化，请刷新后重试');
+      }
+      return { changed: ids.size };
+    });
   }
 
   async storeScheduleOptions(storeId: string, user: CurrentUser) {
@@ -3083,7 +3131,7 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
         }),
         this.prisma.v2StorePosition.findMany({
           where: { storeId, enabled: true, deletedAt: null },
-          select: { id: true, name: true, code: true },
+          select: { id: true, name: true, code: true, dayRequired: true, nightRequired: true },
           orderBy: [{ name: 'asc' }, { code: 'asc' }]
         }),
         this.prisma.v2ScheduleAssignment.findMany({
@@ -3323,6 +3371,12 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async scheduleDates(id: string, dto: ScheduleDatesDto, user: CurrentUser) {
+    return this.writeSchedule((tx) => this.saveDatesInStore(tx, id, dto, user));
+  }
+
+  private async saveDatesInStore(
+    tx: Prisma.TransactionClient, id: string, dto: ScheduleDatesDto, user: CurrentUser
+  ) {
     const dates = dto.days.map((item) => item.date);
     if (
       !dates.length ||
@@ -3351,63 +3405,61 @@ export class V2OperationsService implements OnModuleInit, OnModuleDestroy {
         throw new BadRequestException(day.date + ' 请选择岗位以及班次或休息');
       return { day, change: { positionId, shiftId, isRest } };
     });
-    return this.writeSchedule(async (tx) => {
-      const period = await tx.v2SchedulePeriod.findUnique({ where: { id } });
-      if (!period || period.status !== 'DRAFT')
-        throw new BadRequestException('仅草稿可以按日期批量排班');
-      this.assertScheduleStore(user, period.storeId);
-      const existing = await tx.v2ScheduleAssignment.findMany({
-        where: {
-          periodId: id,
-          employeeId: dto.employeeId,
-          workDate: { in: dates.map((date) => new Date(date)) },
-          overtime: false
-        },
-        select: { id: true, workDate: true, updatedAt: true, note: true }
-      });
-      const byDate = new Map(
-        existing.map((row) => [row.workDate.toISOString().slice(0, 10), row])
-      );
-      if (byDate.size !== existing.length)
-        throw new ConflictException('同一天有多条排班，请先单独核对');
-      for (const { day, change } of changes) {
-        const current = byDate.get(day.date);
-        if (
-          day.assignmentId !== current?.id ||
-          day.updatedAt !== current?.updatedAt.toISOString()
-        )
-          throw new ConflictException(day.date + ' 排班已变化，请刷新后重试');
-        try {
-          if (current) {
-            await this.adjustInStore(
-              tx,
-              current.id,
-              {
-                ...change,
-                note: current.note ?? undefined
-              },
-              user
-            );
-          } else {
-            await this.assignInStore(
-              tx,
-              {
-                ...change,
-                periodId: id,
-                employeeId: dto.employeeId,
-                workDate: day.date
-              },
-              user
-            );
-          }
-        } catch (error) {
-          if (error instanceof BadRequestException)
-            throw new BadRequestException(day.date + ' ' + error.message);
-          throw error;
-        }
-      }
-      return { changed: dates.length };
+    const period = await tx.v2SchedulePeriod.findUnique({ where: { id } });
+    if (!period || period.status !== 'DRAFT')
+      throw new BadRequestException('仅草稿可以按日期批量排班');
+    this.assertScheduleStore(user, period.storeId);
+    const existing = await tx.v2ScheduleAssignment.findMany({
+      where: {
+        periodId: id,
+        employeeId: dto.employeeId,
+        workDate: { in: dates.map((date) => new Date(date)) },
+        overtime: false
+      },
+      select: { id: true, workDate: true, updatedAt: true, note: true }
     });
+    const byDate = new Map(
+      existing.map((row) => [row.workDate.toISOString().slice(0, 10), row])
+    );
+    if (byDate.size !== existing.length)
+      throw new ConflictException('同一天有多条排班，请先单独核对');
+    for (const { day, change } of changes) {
+      const current = byDate.get(day.date);
+      if (
+        day.assignmentId !== current?.id ||
+        day.updatedAt !== current?.updatedAt.toISOString()
+      )
+        throw new ConflictException(day.date + ' 排班已变化，请刷新后重试');
+      try {
+        if (current) {
+          await this.adjustInStore(
+            tx,
+            current.id,
+            {
+              ...change,
+              note: current.note ?? undefined
+            },
+            user
+          );
+        } else {
+          await this.assignInStore(
+            tx,
+            {
+              ...change,
+              periodId: id,
+              employeeId: dto.employeeId,
+              workDate: day.date
+            },
+            user
+          );
+        }
+      } catch (error) {
+        if (error instanceof BadRequestException)
+          throw new BadRequestException(day.date + ' ' + error.message);
+        throw error;
+      }
+    }
+    return { changed: dates.length };
   }
 
   async applyScheduleCycle(

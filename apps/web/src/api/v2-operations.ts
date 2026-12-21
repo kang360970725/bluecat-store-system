@@ -90,6 +90,7 @@ export type PersonalScheduleRule = {
   employmentId: string;
   employeeId: string;
   effectiveOn: string;
+  cycleStartsOn?: string | null;
   anchorOn: string;
   startedOn: string;
   cycle: PersonalScheduleDay[];
@@ -119,6 +120,8 @@ export const savePersonalSchedule = (
   body: {
     employmentId: string;
     phase: number;
+    cycleStartsOn: string;
+    overrides?: Parameters<typeof saveScheduleDates>[1]['days'];
     cycle: PersonalScheduleDay[];
     expectedRuleId: number;
     replaceManual: boolean;
@@ -130,6 +133,11 @@ export const savePersonalSchedule = (
   );
 
 export type V2ScheduleDetail = {
+  previousEmployments?: Array<{
+    employeeId: string;
+    startedOn: string;
+    endedOn: string;
+  }>;
   personalRules: PersonalScheduleRule[];
   id: string;
   storeId: string;
@@ -174,7 +182,13 @@ export type V2ScheduleOptions = {
     employee: { id: string; name: string; employeeNo: string; status: string };
     position: { id: string; name: string; code: string };
   }>;
-  positions: Array<{ id: string; name: string; code: string }>;
+  positions: Array<{
+    id: string;
+    name: string;
+    code: string;
+    dayRequired?: number;
+    nightRequired?: number;
+  }>;
   formerEmployees: Array<{ id: string; name: string; employeeNo: string }>;
   successions: Array<{
     id: string;
@@ -186,6 +200,23 @@ export type V2ScheduleOptions = {
 };
 export const getV2Schedule = (id: string) =>
   request<V2ScheduleDetail>(`/v2/operations/schedules/${id}`);
+export const saveScheduleStaffing = (
+  storeId: string,
+  positions: Array<{
+    positionId: string;
+    dayRequired: number;
+    nightRequired: number;
+    previousDay: number;
+    previousNight: number;
+  }>
+) =>
+  request<{ changed: number }>(
+    `/v2/operations/stores/${encodeURIComponent(storeId)}/schedule-staffing`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ positions })
+    }
+  );
 export const getV2ScheduleOptions = (storeId: string) =>
   request<V2ScheduleOptions>(
     `/v2/operations/stores/${storeId}/schedule-options`
