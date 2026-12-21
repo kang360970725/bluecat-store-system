@@ -2,7 +2,7 @@ import { fillMissingProducts, handoverAttempt, pendingProducts } from './handove
 import { brushPolicy, filterReportSource, projectBrushReport, summarizeOta } from './report-brush';
 import { metric } from './operations-dashboard.metrics';
 import type { CurrentUser } from '@bluecat/shared';
-import { exceedsPeriodCapacity } from './usage-report-quality';
+import { exceedsPeriodCapacity, guardReportHours } from './usage-report-quality';
 import assert from 'node:assert/strict';
 import { ConfigService } from '@nestjs/config';
 import type { PrismaService } from '../../database/prisma.service';
@@ -279,6 +279,36 @@ assert.equal(exceedsPeriodCapacity(reportedHours(1440), '2026-11-01', '2026-11-3
 const legacyHours = reportedHours(1440.01);
 assert.equal(exceedsPeriodCapacity(legacyHours, '2026-11-01', '2026-11-30'), true);
 assert.equal(legacyHours.groups[0].metrics[0].current, 1440.01);
+
+const hourFixture = {
+  store: { name: '示例' }, startDate: '2026-11-01', endDate: '2026-11-30',
+  previousStartDate: '2026-10-01', previousEndDate: '2026-10-31',
+  machineCount: 2, previousMachineCount: 1,
+  groups: [{ label: '上机', metrics: [
+    metric('SESSION_HOURS', '上机时长', 'HOURS', 500000, 1440, null),
+    metric('HOURS_PER_MACHINE_DAY', '单台日均', 'HOURS', 21, 24, null),
+    metric('HOURS_PER_SESSION', '每人次', 'HOURS', 5, 2, null),
+    metric('UTILIZATION_RATE', '上机率', 'PERCENT', 0.5, 1, null),
+    metric('SESSION_COUNT', '人次', 'COUNT', 201, 202, null)
+  ] }]
+};
+const safeHours = guardReportHours(hourFixture);
+for (const item of safeHours.groups[0].metrics.slice(0, 4)) {
+  assert.equal(item.previous, null);
+  assert.equal(item.changeRate, null);
+  assert.notEqual(item.current, null);
+}
+assert.equal(safeHours.groups[0].metrics[4].previous, 201);
+assert.equal(hourFixture.groups[0].metrics[0].previous, 500000);
+assert.deepEqual(guardReportHours(safeHours), safeHours);
+const protectedImage = managementReportSvg('MONTH', hourFixture);
+assert.match(protectedImage, /上期上机时长待核/);
+assert.doesNotMatch(protectedImage, /500,?000/);
+assert.equal(guardReportHours({ ...hourFixture, machineDays: 59 }).groups[0].metrics[0].current, null);
+assert.equal(exceedsPeriodCapacity(reportedHours(-1), '2026-11-01', '2026-11-30'), true);
+assert.equal(exceedsPeriodCapacity(reportedHours(NaN), '2026-11-01', '2026-11-30'), true);
+assert.equal(exceedsPeriodCapacity({ ...hourFixture, previousMachineCount: 1,
+  groups: [{ metrics: [{ code: 'SESSION_HOURS', previous: 744 }] }] }, '2026-10-01', '2026-10-31', 'previous'), false);
 
 const brush = brushPolicy([{ platform: 'MEITUAN', externalProductId: 'X', name: '正常标题新会员' }]);
 const bucket = { platform: 'MEITUAN', externalProductId: 'X', productName: '正常标题新会员', channel: 'MEITUAN',

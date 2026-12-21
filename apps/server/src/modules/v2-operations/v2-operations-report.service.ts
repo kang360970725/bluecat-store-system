@@ -1,7 +1,7 @@
 import { fillMissingProducts, pendingProducts } from './handover-products';
 import { brushPolicy, filterReportSource, localBucket, memberRanking, projectBrushReport,
   type OtaArchive, type OtaBucket, type BrushPolicy } from './report-brush';
-import { exceedsPeriodCapacity } from './usage-report-quality';
+import { guardReportHours } from './usage-report-quality';
 import {
   BadRequestException,
   ForbiddenException,
@@ -405,8 +405,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
     return {
       generated: true,
       ...payload,
-      usageReview: payload.usageReview === true || legacyResync ||
-        exceedsPeriodCapacity(payload, period.start, period.end),
+      usageReview: payload.usageReview === true || legacyResync,
       pricingEligible: false
     };
   }
@@ -418,7 +417,7 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
   }
 
   private async visibleReport(storeId: string, period: Period, report: { payload: unknown; sourceSummary: unknown }) {
-    const payload = report.payload as Record<string, unknown>;
+    const payload = guardReportHours(report.payload as Record<string, unknown>);
     if (!Array.isArray(payload.groupPurchase) || !payload.groupPurchase.length) return payload;
     const policy = await this.reportPolicy(storeId);
     const archive = (report.sourceSummary as { otaFilter?: OtaArchive } | null)?.otaFilter;
@@ -540,10 +539,8 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
         ['surf_invalid_duration_excluded', 'surf_capacity_review_required'].includes(warning)
       )
     );
-    const status = (usageReview || memberProducts.incomplete || rankings.some((ranking) => ranking.note && ranking.code !== 'NEW_MEMBER') || currentSource.warnings.some((item) => item.includes('coverage_incomplete')))
-      ? 'PARTIAL'
-      : 'COMPLETE';
-    const payload = {
+    const partial = (usageReview || memberProducts.incomplete || rankings.some((ranking) => ranking.note && ranking.code !== 'NEW_MEMBER') || currentSource.warnings.some((item) => item.includes('coverage_incomplete')));
+    const payload = guardReportHours({
       store: this.storeView(store),
       generated: true,
       periodType: period.type,
@@ -560,8 +557,12 @@ export class V2OperationsReportService implements OnModuleInit, OnModuleDestroy 
       groupPurchase: this.groupPurchaseRows(previous, current),
       incomeComposition: this.incomeComposition(currentSource, current),
       generatedAt: generatedAt.toISOString(),
-      machineCount: current.machineCount
-    };
+      machineCount: current.machineCount,
+      machineDays: current.machineDays,
+      previousMachineCount: previous.machineCount,
+      previousMachineDays: previous.machineDays
+    });
+    const status = partial || payload.usageReview ? 'PARTIAL' : 'COMPLETE';
     if (previewOnly) return payload;
     const sourceSummary = {
       otaFilter: rawCurrent.ota.byProduct && rawPrevious.ota.byProduct ? {
