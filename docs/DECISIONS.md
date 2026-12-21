@@ -1,5 +1,9 @@
 # Confirmed Decisions
 
+## 2026-12-21 周月报上机时长校验与历史修正
+
+周月报按本期和上期各自机器台数与有效营业天数校验，旧快照使用已保存的机器数和各自日历跨度。时长无效、超容量、单台日均超过 24 小时或上机率超过 100% 时，异常侧时长、单台日均、每人次时长、上机率及环比待核，保留正常侧与无关指标。生成、查询、图片和推送重试执行同一校验。剔除异常原始时段后可核实的合计保留复核标记。本次授权仅覆盖已核实的三份历史报表，源流水和其他历史记录不变。
+
 ## 2026-12-19 包间与单机价格
 
 区域与设备按 X 管家包间标识展示整间、单机两套价格。机位行和资产导出默认蓝猫会员，整间金额为共用的报价，不按电脑数拆分或重复求和。明细按会员和时段展示。保留源端零元基础费率，缺报价显示横线。
@@ -195,6 +199,8 @@ This is the current business-rule register. New decisions are appended with a da
 - The mini-program will cover the existing Web business content and management functions in phases, starting with employee attendance and tasks. The mobile interface may adapt navigation, lists and forms while preserving business rules and access controls.
 
 ## Store workforce scheduling (2026-11-19)
+
+- 2026-12-21 · 白班和晚班所需人数由门店逐岗位分别设置。人数为 0 时不提示漏排。按每天、岗位和班次分别比较实排人数与需求人数，只统计不足部分。一个班次的富余人数不能抵扣另一个班次的缺口。此规则取代仅在无人排班时提示的判断。
 
 - 2026-12-18 · 店长可以按月核对每个岗位每天的白班和晚班人员。同一岗位同一班次可显示多人，无人安排的班次要清楚标出，便于排查漏排。
 

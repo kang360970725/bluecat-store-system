@@ -32,13 +32,16 @@ type Assignment = {
 
 export function dateChanges(
   days: Array<{ date: string; assignment?: Assignment }>,
-  plan: DatePlan
+  plan: DatePlan,
+  cycleStart?: string
 ) {
   return days.flatMap(({ date, assignment }) => {
     const choice = plan[date];
     if (!choice) return [];
     const isRest = choice.shiftValue === 'REST';
     if (
+      // An explicitly painted day must survive a new cycle even when its old value matches.
+      (!cycleStart || date < cycleStart) &&
       assignment &&
       (isRest
         ? assignment.isRest
@@ -57,4 +60,23 @@ export function dateChanges(
       }
     ];
   });
+}
+
+// Use the union of the employee's actual store tenures, never fill a gap between jobs.
+export function eligibleOn(
+  job: { employee: { id: string }; startedOn: string; endedOn?: string | null },
+  date: string,
+  history: Array<{
+    employeeId: string;
+    startedOn: string;
+    endedOn: string;
+  }> = []
+) {
+  const covers = (range: { startedOn: string; endedOn?: string | null }) =>
+    range.startedOn.slice(0, 10) <= date &&
+    (!range.endedOn || range.endedOn.slice(0, 10) >= date);
+  return (
+    covers(job) ||
+    history.some((h) => h.employeeId === job.employee.id && covers(h))
+  );
 }

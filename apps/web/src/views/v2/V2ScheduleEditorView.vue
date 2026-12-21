@@ -11,6 +11,11 @@
       </div>
       <n-space v-if="schedule && options && !loadError && !loading">
         <n-button v-if="canManage" @click="openShifts">班次设置</n-button>
+        <n-button
+          v-if="canManage && schedule.status !== 'LOCKED'"
+          @click="staffingOpen = true"
+          >岗位人数</n-button
+        >
         <n-button v-if="canManage" @click="successionOpen = true"
           >工作继承</n-button
         >
@@ -182,6 +187,7 @@
                   <td
                     v-for="date in visibleDates"
                     :key="date"
+                    :title="cellFor(row.employee.id, date)?.shift?.startsAt"
                     :class="
                       employmentActiveOn(row, date)
                         ? cellClass(cellFor(row.employee.id, date))
@@ -203,7 +209,7 @@
                       <small>{{
                         cellFor(row.employee.id, date)?.position.name
                       }}</small>
-                      <small>{{
+                      <small v-if="viewMode === 'WEEK'">{{
                         cellFor(row.employee.id, date)?.shift?.startsAt
                       }}</small>
                     </template>
@@ -234,6 +240,17 @@
       </div>
     </n-card>
 
+    <StaffingSettings
+      v-if="staffingOpen && options && schedule"
+      :positions="options.positions"
+      :store-id="schedule.storeId"
+      :store-name="storeDisplayName(schedule.store)"
+      @close="staffingOpen = false"
+      @saved="
+        staffingOpen = false;
+        load();
+      "
+    />
     <n-modal
       v-model:show="cellOpen"
       preset="card"
@@ -687,6 +704,8 @@ import {
   type V2ScheduleOptions
 } from '@/api/v2-operations';
 import ScheduleChoices from './ScheduleChoices.vue';
+import StaffingSettings from './StaffingSettings.vue';
+import { eligibleOn } from './schedule-date-plan';
 import PersonalScheduleBoard from './PersonalScheduleBoard.vue';
 import { shiftBucket, type CoverageShift } from './position-month';
 import PositionScheduleBoard from './PositionScheduleBoard.vue';
@@ -715,6 +734,7 @@ const viewMode = ref<'PERSON' | 'POSITION' | 'WEEK' | 'MONTH'>(
 const matrixMode = computed(
   () => viewMode.value === 'WEEK' || viewMode.value === 'MONTH'
 );
+const staffingOpen = ref(false);
 const selectedDate = ref('');
 const pickingEmployee = ref(false);
 const batchPositionId = ref<string | null>(null);
@@ -988,11 +1008,7 @@ function positionRestTarget(positionName: string) {
   return /(吧员|机动|客服)/.test(positionName);
 }
 function employmentActiveOn(employment: Employment, date: string) {
-  const value = date.slice(0, 10);
-  return (
-    employment.startedOn.slice(0, 10) <= value &&
-    (!employment.endedOn || employment.endedOn.slice(0, 10) >= value)
-  );
+  return eligibleOn(employment, date, schedule.value?.previousEmployments);
 }
 function cellClass(item?: Assignment) {
   if (!item) return 'is-missing';
@@ -1494,7 +1510,30 @@ onMounted(async () => {
   table-layout: fixed;
 }
 .schedule-matrix.monthly {
-  min-width: 2600px;
+  min-width: 974px;
+}
+.schedule-matrix.monthly .employee-column {
+  width: 104px;
+  min-width: 104px;
+}
+.schedule-matrix.monthly td,
+.schedule-matrix.monthly th {
+  height: 46px;
+  padding: 2px 1px;
+  font-size: 12px;
+  line-height: 1.3;
+}
+.schedule-matrix.monthly td small {
+  margin-top: 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+}
+@media (max-width: 760px) {
+  .schedule-matrix.monthly {
+    min-width: 1530px;
+  }
 }
 .schedule-matrix th,
 .schedule-matrix td {

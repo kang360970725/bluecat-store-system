@@ -178,6 +178,47 @@ async function run() {
   );
   assert.ok(rows.every((r) => r.employeeId === 'a' && r.personalRuleId === 4));
 
+  await assert.rejects(
+    savePersonalSchedule(
+      editDb,
+      period,
+      { ...dto, cycleStartsOn: '2027-01-05' },
+      'manager'
+    ),
+    /开始日期/
+  );
+  rows.length = 0;
+  const partial = await savePersonalSchedule(
+    editDb,
+    period,
+    {
+      ...dto,
+      cycleStartsOn: '2027-01-02',
+      replaceManual: true,
+      overrides: [{ date: '2027-01-02', positionId: 'cs', isRest: true }]
+    },
+    'manager'
+  );
+  // The first day's existing cycle stays intact. The override consumes day one.
+  assert.equal(partial.preserved, 1);
+  assert.deepEqual(
+    rows.map((r) => [new Date(r.workDate).getUTCDate(), r.positionId]),
+    [
+      [3, 'floor'],
+      [4, 'desk']
+    ]
+  );
+  rows.length = 0;
+  await savePersonalSchedule(
+    editDb,
+    period,
+    { ...dto, cycleStartsOn: '2027-01-03' },
+    'manager'
+  );
+  assert.deepEqual(
+    rows.map((r) => r.positionId),
+    ['cs', 'floor']
+  );
   positions.pop();
   rows.length = 0;
   assert.match((await personalRules(db, period))[0].problem ?? '', /岗位/);

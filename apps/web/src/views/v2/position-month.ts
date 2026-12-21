@@ -26,6 +26,20 @@ export function shiftBucket(
   return 'other';
 }
 
+export function requiredStaff(position: Position, kind: CoverageShift) {
+  return (kind === 'day' ? position.dayRequired : position.nightRequired) ?? 1;
+}
+
+export function staffingGap(
+  position: PositionColumn,
+  kind: CoverageShift,
+  entries: Assignment[]
+) {
+  if (!position.active) return 0;
+  const people = new Set(entries.map((a) => a.employee.id));
+  return Math.max(0, requiredStaff(position, kind) - people.size);
+}
+
 export function buildPositionMonth(
   dates: string[],
   positions: Position[],
@@ -71,13 +85,18 @@ export function monthCoverage(
   let dayGaps = 0,
     nightGaps = 0;
   const rows = Array.from(month.grid, ([date, slots]) => {
-    const cells = columns.map((p) => slots.get(p.id)!);
-    const missingDay = cells.filter(
-      (c) => c.position.active && !c.day.length
-    ).length;
-    const missingNight = cells.filter(
-      (c) => c.position.active && !c.night.length
-    ).length;
+    const cells = columns.map((p) => {
+      const slot = slots.get(p.id)!;
+      return {
+        ...slot,
+        gaps: {
+          day: staffingGap(p, 'day', slot.day),
+          night: staffingGap(p, 'night', slot.night)
+        }
+      };
+    });
+    const missingDay = cells.reduce((n, c) => n + c.gaps.day, 0);
+    const missingNight = cells.reduce((n, c) => n + c.gaps.night, 0);
     dayGaps += missingDay;
     nightGaps += missingNight;
     return {

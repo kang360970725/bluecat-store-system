@@ -1,3 +1,4 @@
+import { guardReportHours } from './usage-report-quality';
 type MetricValue = number | null;
 type MetricItem = { label: string; previous: MetricValue; current: MetricValue; unit: string; changeRate: MetricValue };
 
@@ -17,6 +18,7 @@ export type DailyReport = {
 export const dailyIncomeLabels = ['X 网费', '团购', '饮品', '餐食', '租赁', '零食', '跑腿'];
 
 export type ManagementReport = {
+  usageBlocked?: string;
   store: { name: string; shortName?: string | null };
   startDate: string;
   endDate: string;
@@ -41,6 +43,7 @@ function valueText(value: MetricValue, unit?: string) {
 }
 
 export function managementReportSvg(type: 'WEEK' | 'MONTH', report: ManagementReport) {
+  report = guardReportHours(report);
   let y = 120;
   const elements: string[] = [];
   function text(value: string, x: number, size = 20, bold = false) {
@@ -59,11 +62,15 @@ export function managementReportSvg(type: 'WEEK' | 'MONTH', report: ManagementRe
     const display = compact.length > 24 ? compact.slice(0, 23).join('') + '…' : label;
     elements.push(text(display, 43, 18), ...values.map((value, index) => text(value, 516 + index * 140, 18)));
   }
+  if (report.usageBlocked) {
+    elements.push(text(report.usageBlocked + '上机时长待核，相关指标和环比暂以横线显示。', 42, 18));
+    y += 24;
+  }
   for (const group of report.groups ?? []) {
     section(group.label);
     row('指标', ['上期', '本期', '环比']);
     for (const item of group.metrics)
-      row(item.label, [
+      row(item.unit === 'HOURS' ? item.label + '（小时）' : item.label, [
         valueText(item.previous, item.unit),
         valueText(item.current, item.unit),
         valueText(item.changeRate, 'PERCENT')

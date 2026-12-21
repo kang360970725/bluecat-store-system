@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { dateChanges, paintDates } from '../src/views/v2/schedule-date-plan.ts';
+import {
+  dateChanges,
+  paintDates,
+  eligibleOn
+} from '../src/views/v2/schedule-date-plan.ts';
 
 const dates = [1, 2, 3, 4].map((n) => '2027-01-0' + n);
 const day = { positionId: 'desk', shiftValue: 'early' };
@@ -60,4 +64,37 @@ test('相同安排跳过，只对实际变更的日期提交原记录版本', ()
       isRest: false
     }
   ]);
+});
+
+test('允许在本店有效历史任职内补排，不跨越任职空档或借用他人记录', () => {
+  const job = { employee: { id: 'a' }, startedOn: '2026-12-19T00:00:00Z' };
+  const history = [
+    { employeeId: 'a', startedOn: '2026-12-02', endedOn: '2026-12-15' },
+    { employeeId: 'b', startedOn: '2026-12-01', endedOn: '2026-12-31' }
+  ];
+  assert.deepEqual(
+    ['01', '02', '15', '16', '18', '19', '31'].map((d) =>
+      eligibleOn(job, '2026-12-' + d, history)
+    ),
+    [false, true, true, false, false, true, true]
+  );
+});
+
+test('合并保存循环时，手点的同班次也保留为例外，循环之前的相同安排不重写', () => {
+  const days = dates.map((date) => ({
+    date,
+    assignment: {
+      id: date,
+      updatedAt: 'v1',
+      position: { id: day.positionId },
+      shift: { id: day.shiftValue },
+      isRest: false
+    }
+  }));
+  const plan = paintDates({}, dates, day);
+  assert.deepEqual(dateChanges(days, plan), []);
+  assert.deepEqual(
+    dateChanges(days, plan, dates[2]).map((d) => d.date),
+    dates.slice(2)
+  );
 });

@@ -14,7 +14,7 @@ const night = { name: '晚班', code: 'SHIFT_2', spansNextDay: true };
 const dates = ['2028-02-28', '2028-02-29'];
 function assign(name, date, position, shift, overtime = false) {
   return {
-    employee: { name },
+    employee: { id: name, name },
     workDate: date + 'T00:00:00.000Z',
     position,
     shift,
@@ -118,4 +118,38 @@ test('未录入排班时仍列出完整月份，按筛选的岗位数计算每�
     assert.equal(monthCoverage(grid, 'floor').nightGaps, length);
     assert.ok(all.rows.every((r) => r.gaps === 4));
   }
+});
+
+test('每个岗位独立计算缺口，零需求不报缺，多排不抵扣其他岗位或班次', () => {
+  const positions = [
+    { ...desk, dayRequired: 3, nightRequired: 0 },
+    { ...floor, dayRequired: 0, nightRequired: 2 }
+  ];
+  const grid = buildPositionMonth(dates, positions, [
+    assign('甲', dates[0], desk, day),
+    assign('甲', dates[0], desk, day, true),
+    assign('乙', dates[0], desk, day),
+    assign('丙', dates[0], desk, night),
+    assign('丁', dates[0], floor, night, true),
+    assign('戊', dates[0], floor, null),
+    assign('己', dates[0], floor, { name: '中班', code: 'MID' }),
+    ...['甲', '乙', '丙', '丁'].map((n) => assign(n, dates[1], desk, day)),
+    ...['戊', '己'].map((n) => assign(n, dates[1], floor, night))
+  ]);
+  const result = monthCoverage(grid, '');
+  assert.deepEqual(
+    result.rows[0].cells.map((c) => c.gaps),
+    [
+      { day: 1, night: 0 },
+      { day: 0, night: 1 }
+    ]
+  );
+  assert.equal(result.rows[0].cells[0].night[0].employee.name, '丙');
+  assert.deepEqual(
+    result.rows.map((r) => r.gaps),
+    [2, 0]
+  );
+  assert.deepEqual([result.dayGaps, result.nightGaps], [1, 1]);
+  assert.equal(monthCoverage(grid, 'desk').nightGaps, 0);
+  assert.equal(monthCoverage(grid, 'floor').dayGaps, 0);
 });

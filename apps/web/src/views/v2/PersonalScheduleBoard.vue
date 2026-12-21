@@ -3,86 +3,177 @@
     <div class="summary">
       <strong>{{ staff.length }} 名员工</strong
       ><span>已设规则 {{ configured }} 人</span>
+      <button class="expand layout-switch" @click="compact = !compact">
+        {{ compact ? '切换员工卡片' : '查看全员月表' }}
+      </button>
     </div>
     <n-empty v-if="!staff.length" description="本店暂无在职员工" />
-    <article
-      v-for="item in people"
-      :key="item.job.employee.id"
-      class="person-row"
-    >
-      <div class="row-head">
-        <div class="identity">
-          <strong>{{ item.job.employee.name }}</strong>
-          <span
-            >{{ item.job.position.name }} ·
-            {{ item.job.employee.employeeNo }}</span
-          >
-        </div>
-        <n-button
-          v-if="editable && period.status === 'DRAFT'"
-          secondary
-          type="primary"
-          :disabled="!item.days.length"
-          @click="open(item)"
-        >
-          {{ item.rule ? '调整规则' : '设置排班' }}
-        </n-button>
-      </div>
-      <p v-if="item.rule?.problem" class="warning">
-        {{ item.rule.problem }}，请调整个人规则。
-      </p>
-      <div class="summary">
-        <span>{{ item.rule ? describe(item.rule.cycle) : '未设循环' }}</span>
-        <span
-          >上 {{ item.work }} 天 · 休 {{ item.rest }} 天 · 未排
-          {{ item.days.length - item.work - item.rest }} 天</span
-        >
-      </div>
-      <div v-if="item.days.length" class="strip">
+    <template v-else-if="compact">
+      <div v-if="dates.length > 7" class="jump">
+        <span>跳到</span>
         <button
-          v-for="day in item.days.slice(
-            0,
-            expanded.has(item.job.employee.id) ? undefined : 7
-          )"
-          :key="day.date"
-          :class="{
-            off: day.assignment?.isRest,
-            filled: day.assignment && !day.assignment.isRest
-          }"
-          :disabled="
-            !editable ||
-            period.status === 'LOCKED' ||
-            !!day.assignment?.lockedAt
-          "
-          @click="
-            period.status === 'DRAFT'
-              ? open(item, day.date)
-              : emit('edit', item.job, day.date)
-          "
+          v-for="(date, i) in dates.filter((_, i) => i % 7 === 0)"
+          :key="date"
+          @click="jumpTo(i * 7)"
         >
-          <small>{{ shortDate(day.date) }}</small>
-          <b>{{
-            day.assignment?.isRest
-              ? '休息'
-              : day.assignment?.position.name || '未排'
-          }}</b>
-          <small v-if="day.assignment?.shift">{{
-            day.assignment.shift.name
-          }}</small>
+          {{ shortDate(date) }}
         </button>
       </div>
-      <small v-else>本期尚未入职</small>
-      <button
-        v-if="item.days.length > 7"
-        class="expand"
-        :aria-expanded="expanded.has(item.job.employee.id)"
-        @click="toggleMonth(item.job.employee.id)"
+      <div
+        ref="roster"
+        class="roster-scroll"
+        tabindex="0"
+        aria-label="全员月表"
       >
-        {{
-          expanded.has(item.job.employee.id) ? '收起整月安排' : '查看整月安排'
-        }}
-      </button>
-    </article>
+        <table :style="{ '--days': dates.length }">
+          <thead>
+            <tr>
+              <th>员工</th>
+              <th
+                v-for="date in dates"
+                :key="date"
+                :class="{ weekend: weekday(date) >= 5 }"
+              >
+                {{ Number(date.slice(8))
+                }}<small>{{ weekdays[weekday(date)] }}</small>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="item in people" :key="item.job.id">
+              <th scope="row">
+                <button
+                  class="employee-name"
+                  :disabled="
+                    !editable || period.status !== 'DRAFT' || !item.days.length
+                  "
+                  :aria-label="item.job.employee.name + ' 设置排班'"
+                  @click="open(item)"
+                >
+                  {{ item.job.employee.name
+                  }}<small :class="{ warning: item.rule?.problem }">{{
+                    item.rule?.problem
+                      ? '检查规则'
+                      : '上 ' + item.work + ' 休 ' + item.rest
+                  }}</small>
+                </button>
+              </th>
+              <td v-for="d in item.calendar" :key="d.date" :class="d.tone">
+                <button
+                  :disabled="
+                    !editable ||
+                    !d.eligible ||
+                    period.status === 'LOCKED' ||
+                    !!d.assignment?.lockedAt
+                  "
+                  :title="d.description"
+                  :aria-label="d.description"
+                  @click="
+                    period.status === 'DRAFT'
+                      ? open(item, d.date)
+                      : emit('edit', item.job, d.date)
+                  "
+                >
+                  {{ d.label }}<small v-if="d.jobName">{{ d.jobName }}</small
+                  ><sup v-if="d.overtime">加</sup>
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted roster-tip">
+        <span v-if="editable && period.status === 'DRAFT'"
+          >点姓名设置循环，点日期安排班次或从当天起排。</span
+        >
+        <span v-else-if="editable && period.status !== 'LOCKED'"
+          >已发布，可点日期补排或调整单日班次。</span
+        >
+        <span v-if="people.some((p) => p.days.length !== dates.length)"
+          >灰色「—」表示当日本店无有效任职，请核对任职日期。</span
+        >
+      </p>
+    </template>
+    <template v-else>
+      <article
+        v-for="item in people"
+        :key="item.job.employee.id"
+        class="person-row"
+      >
+        <div class="row-head">
+          <div class="identity">
+            <strong>{{ item.job.employee.name }}</strong>
+            <span
+              >{{ item.job.position.name }} ·
+              {{ item.job.employee.employeeNo }}</span
+            >
+          </div>
+          <n-button
+            v-if="editable && period.status === 'DRAFT'"
+            secondary
+            type="primary"
+            :disabled="!item.days.length"
+            @click="open(item)"
+          >
+            {{ item.rule ? '调整规则' : '设置排班' }}
+          </n-button>
+        </div>
+        <p v-if="item.rule?.problem" class="warning">
+          {{ item.rule.problem }}，请调整个人规则。
+        </p>
+        <div class="summary">
+          <span>{{ item.rule ? describe(item.rule.cycle) : '未设循环' }}</span>
+          <span
+            >上 {{ item.work }} 天 · 休 {{ item.rest }} 天 · 未排
+            {{ item.days.length - item.work - item.rest }} 天</span
+          >
+        </div>
+        <div v-if="item.days.length" class="strip">
+          <button
+            v-for="day in item.days.slice(
+              0,
+              expanded.has(item.job.employee.id) ? undefined : 7
+            )"
+            :key="day.date"
+            :class="{
+              off: day.assignment?.isRest,
+              filled: day.assignment && !day.assignment.isRest
+            }"
+            :disabled="
+              !editable ||
+              period.status === 'LOCKED' ||
+              !!day.assignment?.lockedAt
+            "
+            @click="
+              period.status === 'DRAFT'
+                ? open(item, day.date)
+                : emit('edit', item.job, day.date)
+            "
+          >
+            <small>{{ shortDate(day.date) }}</small>
+            <b>{{
+              day.assignment?.isRest
+                ? '休息'
+                : day.assignment?.position.name || '未排'
+            }}</b>
+            <small v-if="day.assignment?.shift">{{
+              day.assignment.shift.name
+            }}</small>
+          </button>
+        </div>
+        <small v-else>本期尚未入职</small>
+        <button
+          v-if="item.days.length > 7"
+          class="expand"
+          :aria-expanded="expanded.has(item.job.employee.id)"
+          @click="toggleMonth(item.job.employee.id)"
+        >
+          {{
+            expanded.has(item.job.employee.id) ? '收起整月安排' : '查看整月安排'
+          }}
+        </button>
+      </article>
+    </template>
     <n-modal
       v-model:show="visible"
       preset="card"
@@ -111,6 +202,9 @@
           </button>
         </div>
         <template v-if="mode === 'dates'">
+          <span v-if="selected.days.length !== dates.length" class="muted"
+            >「无任职」日期不能补排，请核对员工在本店的任职日期。</span
+          >
           <ScheduleChoices
             :options="options"
             :disabled="saving"
@@ -148,12 +242,14 @@
             <div class="calendar">
               <small v-for="w in weekdays" :key="w">{{ w }}</small>
               <button
-                v-for="(day, i) in selected.days"
+                v-for="(day, i) in selected.calendar"
                 :key="day.date"
                 :style="
                   i === 0 ? { gridColumnStart: weekday(day.date) + 1 } : {}
                 "
-                :disabled="saving || !!day.assignment?.lockedAt"
+                :disabled="
+                  saving || !day.eligible || !!day.assignment?.lockedAt
+                "
                 :aria-pressed="!!plan[day.date] || pending.has(day.date)"
                 :class="dayClass(day)"
                 :title="dayDescription(day)"
@@ -180,6 +276,16 @@
           </div>
         </template>
         <template v-else>
+          <div class="cycle-origin">
+            <strong>循环从哪天开始</strong>
+            <n-select
+              v-model:value="cycleStart"
+              :options="startOptions"
+              :disabled="saving"
+              aria-label="循环开始日期"
+              @update:value="resetStart"
+            />
+          </div>
           <div class="templates">
             <button
               v-for="t in templates"
@@ -194,12 +300,12 @@
           <div class="row-head">
             <strong>{{ steps.length }} 天循环</strong>
             <div class="inline">
-              首日从<n-select
+              轮次<n-select
                 class="phase"
                 v-model:value="phase"
                 :options="phases"
                 :disabled="saving"
-              />开始
+              />
             </div>
           </div>
           <div
@@ -283,8 +389,8 @@
             </div>
             <p>
               从
-              {{ selected.days[0]?.date }}
-              起按天循环，跨月接着排。只更新本人的草稿，遇到后续新规则即停止。
+              {{ cycleStart }}
+              起循环，之前的日期保持不变。跨月接着排，仅更新本人草稿，遇到后续新规则即停止。
             </p>
             <n-checkbox
               v-if="manualCount"
@@ -296,6 +402,12 @@
         </template>
       </div>
       <template #footer>
+        <n-checkbox
+          v-if="mode === 'dates' && visitedCycle && Object.keys(plan).length"
+          v-model:checked="includeCycle"
+          :disabled="saving"
+          >同时应用 {{ cycleStart }} 起的循环</n-checkbox
+        >
         <div v-if="mode === 'dates'" class="result" aria-live="polite">
           <span>{{ changeSummary || '仅修改本期选中的日期' }}</span>
           <span v-if="changed.length"
@@ -303,7 +415,10 @@
           >
         </div>
         <div v-else-if="selected" class="result">
-          <span>{{ selected.days[0]?.date }} 起跨月循环</span>
+          <span>{{ cycleStart }} 起跨月循环</span>
+          <span v-if="changed.length"
+            >同时保存 {{ changed.length }} 天单独安排，单独安排优先</span
+          >
           <span v-if="manualCount"
             >{{ replaceManual ? '覆盖本期' : '保留' }}
             {{ manualCount }} 天原安排</span
@@ -317,10 +432,17 @@
             type="primary"
             :loading="saving"
             :disabled="!changed.length"
-            @click="saveDates"
-            >保存 {{ changed.length }} 天</n-button
+            @click="includeCycle ? save() : saveDates()"
+            >{{
+              includeCycle ? '保存班次和循环' : '保存 ' + changed.length + ' 天'
+            }}</n-button
           >
-          <n-button v-else type="primary" :loading="saving" @click="save"
+          <n-button
+            v-else
+            type="primary"
+            :loading="saving"
+            :disabled="!cycleStart"
+            @click="save"
             >应用个人排班</n-button
           ></n-space
         >
@@ -331,7 +453,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useMessage } from 'naive-ui';
-import { paintDates, dateChanges, type DatePlan } from './schedule-date-plan';
+import {
+  eligibleOn,
+  paintDates,
+  dateChanges,
+  type DatePlan
+} from './schedule-date-plan';
+import { shiftBucket } from './position-month';
 import ScheduleChoices from './ScheduleChoices.vue';
 import { NSelect } from '@/components/Select';
 import {
@@ -360,6 +488,14 @@ const emit = defineEmits<{
   ];
 }>();
 const message = useMessage();
+const roster = ref<HTMLElement>();
+function jumpTo(index: number) {
+  const box = roster.value;
+  const header = box?.querySelectorAll<HTMLTableCellElement>('thead th');
+  if (box && header?.[index + 1])
+    box.scrollLeft = header[index + 1].offsetLeft - header[1].offsetLeft;
+}
+const compact = ref(true);
 const expanded = ref(new Set<string>());
 function toggleMonth(id: string) {
   if (expanded.value.has(id)) expanded.value.delete(id);
@@ -376,23 +512,65 @@ const people = computed(() => {
       .filter((a) => !a.overtime)
       .map((a) => [a.employee.id + ':' + a.workDate.slice(0, 10), a])
   );
+  const extras = new Map(
+    props.period.assignments
+      .filter((a) => a.overtime)
+      .map((a) => [a.employee.id + ':' + a.workDate.slice(0, 10), a])
+  );
   return props.staff.map((job) => {
     const rule = props.period.personalRules?.find(
       (r) => r.employeeId === job.employee.id
     );
-    const days = props.dates
-      .filter(
-        (d) =>
-          d >= job.startedOn.slice(0, 10) &&
-          (!job.endedOn || d <= job.endedOn.slice(0, 10))
-      )
-      .map((date) => ({
+    const calendar = props.dates.map((date) => {
+      const key = job.employee.id + ':' + date;
+      const assignment = assignments.get(key);
+      const overtime = extras.get(key);
+      const eligible = eligibleOn(job, date, props.period.previousEmployments);
+      const entry = overtime ?? assignment;
+      const label = entry?.isRest
+        ? '休'
+        : (entry?.shift?.name ?? (eligible ? '未排' : '—'));
+      const jobName = entry && !entry.isRest ? entry.position.name : '';
+      const tone = !eligible
+        ? 'inactive'
+        : !entry
+          ? 'empty'
+          : entry.isRest
+            ? 'rest'
+            : shiftBucket(entry.shift);
+      const shift = entry?.shift;
+      const description = [
+        job.employee.name,
         date,
-        assignment: assignments.get(job.employee.id + ':' + date)
-      }));
+        label,
+        jobName,
+        shift &&
+          shift.startsAt +
+            '–' +
+            (shift.spansNextDay ? '次日' : '') +
+            shift.endsAt,
+        overtime && '加班',
+        !eligible && '当日本店无有效任职',
+        assignment?.lockedAt && '已锁定'
+      ]
+        .filter(Boolean)
+        .join(' ');
+      return {
+        date,
+        assignment,
+        eligible,
+        label,
+        jobName,
+        tone,
+        description,
+        overtime
+      };
+    });
+    const days = calendar.filter((d) => d.eligible);
     return {
       job,
       rule,
+      calendar,
       days,
       work: days.filter((d) => d.assignment && !d.assignment.isRest).length,
       rest: days.filter((d) => d.assignment?.isRest).length
@@ -428,11 +606,34 @@ const shifts = computed(() =>
 const phases = computed(() =>
   steps.value.map((_, i) => ({ label: '第 ' + (i + 1) + ' 天', value: i }))
 );
+const cycleStart = ref('');
+const includeCycle = ref(false),
+  visitedCycle = ref(false);
+const startOptions = computed(
+  () =>
+    selected.value?.days
+      .filter(
+        (d) =>
+          d.date >= selected.value!.job.startedOn.slice(0, 10) &&
+          !d.assignment?.lockedAt
+      )
+      .map((d) => ({
+        value: d.date,
+        label: d.date + ' 周' + weekdays[weekday(d.date)]
+      })) ?? []
+);
+function resetStart() {
+  phase.value = 0;
+  replaceManual.value = false;
+}
+const cycleDays = computed(
+  () => selected.value?.days.filter((d) => d.date >= cycleStart.value) ?? []
+);
 const manualCount = computed(
   () =>
-    selected.value?.days.filter(
-      (d) => d.assignment && !d.assignment.personalRuleId
-    ).length ?? 0
+    cycleDays.value.filter(
+      (d) => d.assignment && !d.assignment.personalRuleId && !plan.value[d.date]
+    ).length
 );
 function describe(cycle: Step[]) {
   const n = cycle.filter((d) => d.shiftId !== null).length;
@@ -447,11 +648,9 @@ function describe(cycle: Step[]) {
   );
 }
 function apply(t: (typeof templates)[number]) {
-  const day = props.options.shifts.find((s) =>
-    /day|早|白/i.test(s.code + s.name)
-  )?.id;
-  const night = props.options.shifts.find((s) =>
-    /night|晚|夜/i.test(s.code + s.name)
+  const day = props.options.shifts.find((s) => shiftBucket(s) === 'day')?.id;
+  const night = props.options.shifts.find(
+    (s) => shiftBucket(s) === 'night'
   )?.id;
   activeDay.value = 0;
   preset.value = t.name;
@@ -468,8 +667,18 @@ function apply(t: (typeof templates)[number]) {
 }
 function open(item: (typeof people.value)[number], date?: string) {
   activeDay.value = 0;
-  mode.value = date ? 'dates' : 'cycle';
   selected.value = item;
+  mode.value = date || !startOptions.value.length ? 'dates' : 'cycle';
+  visitedCycle.value = mode.value === 'cycle';
+  includeCycle.value = false;
+  const firstDay = startOptions.value[0]?.value ?? '';
+  const priorStart = item.rule?.cycleStartsOn?.slice(0, 10);
+  cycleStart.value =
+    date && date >= firstDay
+      ? date
+      : priorStart && startOptions.value.some((s) => s.value === priorStart)
+        ? priorStart
+        : firstDay;
   error.value = '';
   replaceManual.value = false;
   const first = item.rule?.cycle.find((d) => d.shiftId);
@@ -479,7 +688,7 @@ function open(item: (typeof people.value)[number], date?: string) {
     '';
   baseShift.value =
     shifts.value.find((s) => s.value === first?.shiftId)?.value ??
-    props.options.shifts.find((s) => /day|早|白/i.test(s.code + s.name))?.id ??
+    props.options.shifts.find((s) => shiftBucket(s) === 'day')?.id ??
     shifts.value[0]?.value ??
     null;
   if (item.rule) {
@@ -497,11 +706,12 @@ function open(item: (typeof people.value)[number], date?: string) {
     }));
     phase.value =
       Math.floor(
-        (Date.parse(item.days[0].date) -
+        (Date.parse(cycleStart.value || item.days[0].date) -
           Date.parse(item.rule.anchorOn.slice(0, 10))) /
           86400000
       ) % steps.value.length;
   } else apply(templates[0]);
+  if (date) phase.value = 0;
   const start =
     item.days.find((d) => d.date === date) ??
     item.days.find((d) => !d.assignment) ??
@@ -583,7 +793,11 @@ const picked = computed(
     ) ?? []
 );
 const changed = computed(() =>
-  dateChanges(selected.value?.days ?? [], plan.value)
+  dateChanges(
+    selected.value?.days ?? [],
+    plan.value,
+    mode.value === 'cycle' || includeCycle.value ? cycleStart.value : undefined
+  )
 );
 const added = computed(
   () => changed.value.filter((d) => !d.assignmentId).length
@@ -599,6 +813,7 @@ const changeSummary = computed(() => {
     .join(' · ');
 });
 function dayLabel(d: Day) {
+  if (!d.eligible) return '无任职';
   if (d.assignment?.lockedAt) return '锁定';
   const entry = plan.value[d.date];
   if (entry)
@@ -637,6 +852,23 @@ function dayDescription(d: Day) {
 }
 function switchMode(next: 'cycle' | 'dates') {
   if (mode.value === next) return;
+  if (next === 'cycle') {
+    if (!startOptions.value.length) {
+      error.value = '本期无当前任职日期，请按班次补排。';
+      return;
+    }
+    if (pending.value.size === 1) {
+      const [date] = pending.value;
+      if (!startOptions.value.some((d) => d.value === date)) {
+        error.value = '该日属于此前任职，请按班次补排。';
+        return;
+      }
+      cycleStart.value = date;
+      resetStart();
+      pending.value.clear();
+    }
+    visitedCycle.value = true;
+  }
   mode.value = next;
   error.value = '';
 }
@@ -655,6 +887,7 @@ function undo() {
 function clearPlan() {
   if (Object.keys(plan.value).length) remember({});
   pending.value.clear();
+  includeCycle.value = false;
 }
 function paint(dates: string[], fillOnly = false) {
   if (!canPaint.value || !dates.length) return;
@@ -759,9 +992,21 @@ function add(rest: boolean) {
 }
 const preview = computed(
   () =>
-    selected.value?.days.map((day, i) => {
+    cycleDays.value.map((day, i) => {
       const d = steps.value[(phase.value + i) % steps.value.length],
         a = day.assignment;
+      const choice = plan.value[day.date];
+      if (choice)
+        return {
+          date: day.date,
+          off: choice.shiftValue === 'REST',
+          name:
+            choice.shiftValue === 'REST'
+              ? '休息'
+              : positionName(choice.positionId),
+          shift:
+            choice.shiftValue === 'REST' ? '' : shiftName(choice.shiftValue)
+        };
       if (!replaceManual.value && a && !a.personalRuleId)
         return {
           date: day.date,
@@ -786,6 +1031,7 @@ async function save() {
   const item = selected.value;
   if (!item || saving.value) return;
   error.value = '';
+  if (!cycleStart.value) return (error.value = '请选择循环开始日期');
   const first = steps.value.find((d) => d.shiftId);
   if (!first) return (error.value = '请选择至少一个工作日和班次');
   const cycle = steps.value.map((d) =>
@@ -802,15 +1048,20 @@ async function save() {
   saving.value = true;
   try {
     const result = await savePersonalSchedule(props.period.id, {
-      employmentId: item.rule?.employmentId ?? item.job.id,
+      employmentId: item.job.id,
       cycle,
       phase: phase.value,
+      cycleStartsOn: cycleStart.value,
+      overrides: changed.value.length ? changed.value : undefined,
       expectedRuleId: item.rule?.id ?? 0,
       replaceManual: replaceManual.value
     });
     visible.value = false;
     message.success(
-      '已更新 ' +
+      (changed.value.length
+        ? '单独安排 ' + changed.value.length + ' 天，'
+        : '') +
+        '已更新 ' +
         result.drafts +
         ' 期草稿，生成 ' +
         result.generated +
@@ -827,6 +1078,172 @@ async function save() {
 }
 </script>
 <style scoped>
+.personal-board {
+  container-type: inline-size;
+}
+.jump {
+  display: none;
+}
+@container (max-width:940px) {
+  .jump {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    margin: 0 0 12px;
+    color: var(--bc-muted);
+    font-size: 12px;
+  }
+  .jump button {
+    cursor: pointer;
+    flex: 1;
+    padding: 8px 0;
+    color: #214f9c;
+    background: #eff5ff;
+    border-radius: 6px;
+  }
+}
+@media (min-width: 1024px) and (pointer: fine) {
+  .personal-board .roster-scroll button {
+    min-height: 36px;
+    padding: 1px;
+  }
+  .personal-board .roster-scroll {
+    max-height: 76dvh;
+  }
+  .personal-board .summary {
+    margin: 0 0 5px;
+  }
+}
+.layout-switch {
+  margin-left: auto;
+}
+.roster-scroll {
+  max-height: 68dvh;
+  overflow: auto;
+  isolation: isolate;
+  border: 1px solid var(--bc-border);
+  border-radius: 12px;
+}
+.roster-scroll table {
+  width: 100%;
+  min-width: calc(96px + var(--days) * 27px);
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.35;
+}
+.roster-scroll th,
+.roster-scroll td {
+  padding: 0;
+  border-right: 1px solid #fff;
+  border-bottom: 1px solid #fff;
+  background: #f3f6fa;
+}
+.roster-scroll th:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 96px;
+  border-right: 1px solid var(--bc-border);
+}
+.roster-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 5px 0;
+  font-size: 13px;
+}
+.roster-scroll thead th:first-child {
+  z-index: 3;
+}
+.roster-scroll .weekend {
+  color: #9a4309;
+}
+.roster-scroll small {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.roster-scroll button {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-height: 46px;
+  padding: 4px 1px;
+  font-size: 12px;
+  color: inherit;
+  cursor: pointer;
+}
+.roster-scroll .employee-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: #234979;
+}
+.roster-scroll button:disabled {
+  cursor: default;
+}
+.roster-scroll button:not(:disabled):is(:focus-visible, :hover) {
+  outline: 2px solid var(--bc-primary);
+  outline-offset: -2px;
+}
+.roster-scroll .day {
+  background: #e4efff;
+  color: #194a98;
+}
+.roster-scroll .night {
+  background: #ece7ff;
+  color: #55388d;
+}
+.roster-scroll .rest {
+  background: #dff6ed;
+  color: #13684b;
+}
+.roster-scroll .empty {
+  background: #fff4e5;
+  color: #935207;
+}
+.roster-scroll .inactive {
+  color: #798599;
+}
+.roster-scroll sup {
+  position: absolute;
+  right: 0;
+  top: 0;
+  line-height: 1;
+  background: #ffedd5;
+  font-size: 10px;
+  color: #9a4309;
+}
+.roster-tip {
+  margin: 10px 0 0;
+}
+.cycle-origin {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.calendar button:disabled {
+  opacity: 0.6;
+}
+@media (max-width: 760px) {
+  .roster-scroll table {
+    min-width: calc(84px + var(--days) * 46px);
+  }
+  .roster-scroll th:first-child {
+    width: 84px;
+  }
+  .cycle-origin {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+}
+
 .personal-board,
 .cycle-form {
   min-width: 0;
