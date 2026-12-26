@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "type": "commonjs",
   "scripts": {
+    "test:handover": "ts-node src/modules/v2-handover/handover-context.regression.ts",
     "dev": "nest start --watch",
     "build": "nest build",
     "start": "node dist/main.js",

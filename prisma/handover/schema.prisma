@@ -1,0 +1,190 @@
+// Local acceptance only. Never share the store application's database or migration history.
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../node_modules/@bluecat/handover-uat"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("HANDOVER_UAT_URL")
+}
+
+model Round {
+  id           String    @id @db.VarChar(36)
+  storeId      String    @db.VarChar(40)
+  post         String    @db.VarChar(16)
+  outgoing     String    @db.VarChar(40)
+  incoming     String    @db.VarChar(40)
+  signedBy     String?   @db.VarChar(40)
+  version      Int
+  createdAt    DateTime  @default(now())
+  lines        Line[]
+  receipts     Receipt[]
+  previousId   String?   @unique @db.VarChar(36)
+  previous     Round?    @relation("Continuation", fields: [previousId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  following    Round?    @relation("Continuation")
+  shiftNo      Int       @default(0)
+  fieldVersion Int       @default(1)
+  control      Json?
+
+  @@index([storeId, post, createdAt])
+  @@map("uat_round")
+}
+
+model Line {
+  roundId String  @db.VarChar(36)
+  round   Round   @relation(fields: [roundId], references: [id])
+  id      String  @db.VarChar(40)
+  kind    String  @db.VarChar(16)
+  status  String  @db.VarChar(16)
+  version Int
+  owner   String  @db.VarChar(40)
+  holder  String? @db.VarChar(40)
+  details Json
+
+  @@id([roundId, id])
+  @@map("uat_line")
+}
+
+model Receipt {
+  roundId     String   @db.VarChar(36)
+  round       Round    @relation(fields: [roundId], references: [id])
+  personId    String   @db.VarChar(40)
+  operationId String   @db.VarChar(64)
+  version     Int
+  operation   Json
+  changes     Json
+  acceptedAt  DateTime
+
+  @@id([roundId, personId, operationId])
+  @@unique([roundId, version])
+  @@map("uat_receipt")
+}
+
+model Duty {
+  storeId    String    @db.VarChar(40)
+  post       String    @db.VarChar(16)
+  personId   String    @db.VarChar(40)
+  enabled    Boolean   @default(true)
+  onDuty     Boolean   @default(true)
+  canHold    Boolean   @default(false)
+  canApprove Boolean   @default(false)
+  canCollect Boolean   @default(false)
+  canSign    Boolean   @default(false)
+  revision   Int       @default(1)
+  validFrom  DateTime  @default(now())
+  validUntil DateTime?
+
+  @@id([storeId, post, personId])
+  @@map("uat_duty")
+}
+
+model DutyChange {
+  id        String   @id @default(uuid())
+  storeId   String   @db.VarChar(40)
+  post      String   @db.VarChar(16)
+  personId  String   @db.VarChar(40)
+  revision  Int
+  reason    String   @db.VarChar(200)
+  operator  String   @db.VarChar(40)
+  previous  Json
+  current   Json
+  changedAt DateTime @default(now())
+
+  @@unique([storeId, post, personId, revision])
+  @@map("uat_duty_change")
+}
+
+model WorkEvent {
+  rootId      String   @db.VarChar(36)
+  personId    String   @db.VarChar(40)
+  operationId String   @db.VarChar(64)
+  item        String   @db.VarChar(64)
+  version     Int
+  scope       String   @db.VarChar(36)
+  operation   Json
+  snapshot    Json
+  acceptedAt  DateTime
+
+  @@id([rootId, personId, operationId])
+  @@unique([rootId, item, version])
+  @@map("uat_work_event")
+}
+
+model Evidence {
+  id         String   @id @db.VarChar(36)
+  rootId     String   @db.VarChar(36)
+  actor      String   @db.VarChar(40)
+  item       String   @db.VarChar(64)
+  stage      String   @db.VarChar(24)
+  revision   Int
+  capturedAt DateTime
+  coverage   String   @db.VarChar(48)
+  digest     String   @db.VarChar(64)
+  image      Bytes    @db.MediumBlob
+
+  @@index([rootId, digest])
+  @@map("uat_evidence")
+}
+
+model Alert {
+  rootId     String    @db.VarChar(36)
+  item       String    @db.VarChar(64)
+  cycle      Int
+  level      String    @db.VarChar(24)
+  recipient  String    @db.VarChar(40)
+  dueAt      DateTime
+  createdAt  DateTime  @default(now())
+  ackAt      DateTime?
+  resolvedAt DateTime?
+
+  @@id([rootId, item, cycle, level, recipient])
+  @@map("uat_alert")
+}
+
+model FinanceForm {
+  rootId    String    @db.VarChar(36)
+  code      String    @db.VarChar(40)
+  gapId     String    @db.VarChar(40)
+  delta     String    @db.VarChar(24)
+  unit      String    @db.VarChar(8)
+  state     String    @db.VarChar(16)
+  proof     String    @db.VarChar(200)
+  actor     String    @db.VarChar(40)
+  createdAt DateTime
+  receipt   String?   @db.VarChar(80)
+  closedAt  DateTime?
+
+  valuation Json?
+
+  @@id([rootId, code])
+  @@unique([rootId, receipt])
+  @@index([rootId, gapId])
+  @@map("uat_finance_form")
+}
+
+model Reconciliation {
+  rootId      String   @db.VarChar(36)
+  operationId String   @db.VarChar(64)
+  gapId       String   @db.VarChar(40)
+  formCode    String   @db.VarChar(40)
+  receipt     String?  @db.VarChar(40)
+  actor       String   @db.VarChar(40)
+  result      String   @db.VarChar(16)
+  observed    Json
+  createdAt   DateTime
+
+  @@id([rootId, operationId])
+  @@index([rootId, formCode, createdAt])
+  @@index([rootId, receipt])
+  @@map("uat_reconciliation")
+}
+
+model EvidencePayload {
+  id     String @id @db.VarChar(36)
+  rootId String @db.VarChar(36)
+  image  Bytes? @db.MediumBlob
+
+  @@index([rootId])
+  @@map("uat_evidence_payload")
+}

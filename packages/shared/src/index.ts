@@ -100,6 +100,7 @@ export type DeviceHealthAssessment = {
 
 export * from './hardware'
 export * from './store-machine-layout';
+export * from './handover';
 
 export type DiningInsights = {
   diningLines: number;

@@ -1,0 +1,1 @@
+ALTER TABLE uat_round ADD COLUMN control JSON NULL;
