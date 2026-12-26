@@ -7,6 +7,7 @@ import { IamModule } from './modules/iam/iam.module';
 import { V2MasterDataModule } from './modules/v2-master-data/v2-master-data.module';
 import { V2OperationsModule } from './modules/v2-operations/v2-operations.module';
 import { V2RechargeContestModule } from './modules/v2-recharge-contest/v2-recharge-contest.module';
+import { V2HandoverModule } from './modules/v2-handover/v2-handover.module';
 import { V2FinanceModule } from './modules/v2-finance/v2-finance.module';
 import { V2AttendanceModule } from './modules/v2-attendance/v2-attendance.module';
 import { V2OperationalTasksModule } from './modules/v2-operational-tasks/v2-operational-tasks.module';
@@ -41,6 +42,7 @@ import redisConfig from './common/config/redis.config';
     V2RechargeContestModule,
     V2FinanceModule,
     V2AttendanceModule,
+    ...(process.env.HANDOVER_CONTEXT_ENABLED === 'true' ? [V2HandoverModule] : []),
     V2OperationalTasksModule,
     V2DeviceMonitorModule,
     LearningBankModule
